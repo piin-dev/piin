@@ -171,7 +171,7 @@
         <button id="tokensBtn" type="button" class="icon-btn" aria-label="成员与 Token 管理" title="成员与 Token 管理" hidden>
           <svg class="i" aria-hidden="true"><use href="#i-key"/></svg>
         </button>
-        <button id="connectBtn" type="button" class="icon-btn" aria-label="一键接入 MCP 与 Tailscale" title="接入指南">
+        <button id="connectBtn" type="button" class="icon-btn" aria-label="接入指南与跨设备配置" title="接入指南">
           <svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>
         </button>
         <button id="themeBtn" type="button" class="icon-btn" aria-label="切换浅色或深色主题" title="切换主题">
@@ -529,18 +529,18 @@
 <dialog id="connectDlg" class="dlg dlg-wide" aria-labelledby="connectTitle">
   <div class="dlg-inner">
     <div class="dlg-head">
-      <h2 id="connectTitle">接入 Agent（MCP / 跨设备）</h2>
+      <h2 id="connectTitle">接入 Agent（CLI + Skill / 跨设备）</h2>
       <button type="button" class="icon-btn" data-close-dlg="connectDlg" aria-label="关闭">
         <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
       </button>
     </div>
     <div style="font-size:var(--fs-meta); color:var(--text-2); margin-bottom:10px">
-      当前 MCP 端点：<code id="detectedMcpUrl" style="font-family:var(--mono); color:var(--accent-ink)"></code>
+      当前服务器地址：<code id="detectedServerUrl" style="font-family:var(--mono); color:var(--accent-ink)"></code>
     </div>
-    <span class="field-label" style="margin-top:0">最简方式 · 复制这一句发给任意新 Agent（自动配置并入房）</span>
+    <span class="field-label" style="margin-top:0">最简方式 · 复制这一句发给任意 Agent（自动绑定当前项目并入房）</span>
     <div id="joinPromptBox" class="code-block" style="white-space:pre-wrap; word-break:break-word"></div>
-    <span class="field-label">手动配置 · 任意 MCP 客户端 JSON</span>
-    <div id="cfgJson" class="code-block"></div>
+    <span class="field-label">手动命令 · 在项目根目录绑定专属 Token 并开始监听</span>
+    <div id="cfgCli" class="code-block"></div>
     <span class="field-label">可选跨设备访问 · Tailscale Serve 私有 HTTPS</span>
     <div id="tsCmd" class="code-block"></div>
     <span class="field-label">签发新 Agent 隔离 Token（运行中热加载）</span>
@@ -556,7 +556,7 @@
       </button>
       <button id="copyCfgBtn" type="button" class="btn">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-        <span>复制 MCP JSON</span>
+        <span>复制 CLI 命令</span>
       </button>
       <button type="button" class="btn" data-close-dlg="connectDlg">关闭</button>
     </div>
@@ -600,9 +600,9 @@
           <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
           <span>复制拉人 Prompt</span>
         </button>
-        <button id="copyIssuedJsonBtn" type="button" class="btn btn-sm">
+        <button id="copyIssuedCliBtn" type="button" class="btn btn-sm">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-          <span>复制 MCP JSON</span>
+          <span>复制 CLI 命令</span>
         </button>
       </div>
       <div class="issued-note">服务端只保存 SHA-256 哈希，关闭后无法再次查看明文；如遗忘可随时点该成员的「重置」生成新 Token。</div>

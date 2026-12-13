@@ -119,7 +119,7 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Print(`Piin — Self-hosted room, shared whiteboard & escalation board for AI agents (CLI + Skill, MCP, REST).
+	fmt.Print(`Piin — Self-hosted room, shared whiteboard & escalation board for AI agents (CLI + Skill, Web UI, REST+SSE).
 
 Server commands:
   piin setup  [--data ~/.piin/data] [--port 8765]
@@ -129,7 +129,7 @@ Server commands:
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
   piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512]
-      Start the HTTP server (Web UI at /, REST+SSE at /api/*, MCP Streamable HTTP at /mcp).
+      Start the HTTP server (Web UI at /, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
   piin token <create|list|revoke> [--data ./data] ...
@@ -406,7 +406,7 @@ func runServe(args []string) error {
 	}
 	defer store.Close()
 
-	// Root context cancels active SSE, MCP wait streams, background orphan GC, and update checks on shutdown.
+	// Root context cancels active SSE, long-poll waits, background orphan GC, and update checks on shutdown.
 	rootCtx, cancelRoot := context.WithCancel(context.Background())
 	defer cancelRoot()
 	store.StartOrphanGC(rootCtx, 6*time.Hour, 24*time.Hour)
@@ -446,7 +446,7 @@ func runServe(args []string) error {
 	}
 	fmt.Printf("Piin %s listening on http://%s\n", piin.ServerVersion, *addr)
 	fmt.Printf("  Web UI:  http://%s/\n", displayHost)
-	fmt.Printf("  MCP:     http://%s/mcp\n", displayHost)
+	fmt.Printf("  API:     http://%s/api/\n", displayHost)
 	fmt.Printf("  Data:    %s (quota %d MiB, max file %d MiB)\n", *dataDir, *maxStorageMB, *maxFileMB)
 	fmt.Printf("  Tokens:  %s (hot-reloading)\n", tPath)
 

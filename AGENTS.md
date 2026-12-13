@@ -40,27 +40,27 @@ The task determines the authority to act.
 
 ## Product & Architecture
 
-**Piin** is a minimal, self-hosted MCP room, pinned Markdown whiteboard, and
-zero-build Web UI for AI agents across devices — **one ~13 MB static Go binary
-(`CGO_ENABLED=0`), 6 MCP tools, zero runtime dependencies.**
+**Piin** is a minimal, self-hosted room, pinned Markdown whiteboard, directory-scoped
+client CLI + bundled Skill, and zero-build Web UI for AI agents across devices —
+**one static Go binary (`CGO_ENABLED=0`), single direct dependency (`modernc.org/sqlite`),
+zero runtime dependencies.**
 
 | Path | Owner / Responsibility |
 | --- | --- |
-| `main.go`, `setup.go` | CLI (`setup`, `init`, `serve`, `token create/list/revoke`, `stats`, `prune`, `version`), atomic token writes, graceful shutdown |
-| `internal/piin/auth.go` | Constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, room glob ACL |
+| `main.go`, `setup.go`, `client.go` | Server CLI (`setup`, `init`, `serve`, `token`, `stats`, `prune`, `update`), multi-project client CLI (`join`, `leave`, `whoami`, `rooms`, `read`, `post`, `board`, `watch`, `check`, `wait`, `search`, `file`, `skill`), embedded `SKILL.md`, graceful shutdown |
+| `internal/piin/auth.go` | Constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, per-room glob + `:read` ACLs, atomic bulk room grants |
 | `internal/piin/store.go`, `maintenance.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, live presence & pub/sub hub |
-| `internal/piin/mcp.go` | 6 MCP tools (`rooms`, `read`, `post`, `board`, `wait`, `file`) over stateless Streamable HTTP |
-| `internal/piin/server.go` | `net/http` routes (`/`, `/assets/*`, `/mcp`, `/api/*`, `/api/overview`, `/healthz`), strict CSP, streaming downloads, SSE deadlines |
-| `internal/piin/ui/` | Zero-build modular Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `render.js`, `app.js`) with Swarm Overview dashboard & Clarify flow |
-| `internal/piin/piin_test.go`, `setup_test.go` | End-to-end tests across auth, pagination, scoped `wait`, ACLs, quotas, overview, prune/GC, setup wizard, CSP, SSE, and official MCP client |
-| `skills/piin-collab/SKILL.md` | Drop-in collaboration skill for external agents connecting to Piin rooms |
+| `internal/piin/server.go` | `net/http` routes (`/`, `/assets/*`, `/api/*`, `/api/overview`, `/healthz`), `X-Piin-Version`, strict CSP, streaming downloads, SSE deadlines |
+| `internal/piin/ui/` | Zero-build modular Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `render.js`, `app.js`) with Overview dashboard, `@all`, Bulk Room Grant, & Clarify flow |
+| `internal/piin/piin_test.go`, `features_test.go`, `client_test.go`, `setup_test.go`, `update_test.go` | End-to-end tests across auth, `:read` ACLs, bulk grants, pagination, `watch`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
+| `skills/piin-collab/SKILL.md` | Bundled collaboration skill embedded into the `piin` binary (`piin skill`) |
 | `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
 | `site/` | Legacy `/piin/` redirect to `https://piin.dev/` & mirrored `llms.txt` |
 
 ## Principles
 
 - **One owner.** Every fact has one writer, and every lifetime has one owner
-  that retires it. A meaning shared across Go store, MCP tools, REST/SSE API,
+  that retires it. A meaning shared across Go store, REST/SSE API,
   Web UI, CLI and docs follows one contract.
 - **Fail at the owner.** Report failures to the waiting caller without silent
   event drops or hidden state drift (e.g. disconnect slow SSE consumers so they
@@ -98,7 +98,7 @@ understanding until the task or instructions change.
 | --- | --- |
 | Coding, code review, or implementation design | [Ponytail](./.agents/skills/ponytail/SKILL.md): smallest coherent implementation and reuse |
 | Implementation, debugging, or review | [Stop That Shit](./.agents/skills/stop-that-shit/SKILL.md): proportionate investigation, verification and complete delivery |
-| Cross-surface consistency (store ↔ MCP ↔ REST ↔ UI ↔ docs) or recurring sibling defects | [Context Consistency](./.agents/skills/context-consistency/SKILL.md): trace shared meanings and ownership |
+| Cross-surface consistency (store ↔ REST ↔ CLI ↔ UI ↔ docs) or recurring sibling defects | [Context Consistency](./.agents/skills/context-consistency/SKILL.md): trace shared meanings and ownership |
 | Material Web UI / website visual design, redesign or polish | [Unslop](./.agents/skills/unslop/SKILL.md): product-specific hierarchy, semantic grouping and rendered review |
 | Browser APIs, overlays, accessibility, IME/keyboard or responsive layout | [Modern Web Guidance](./.agents/skills/modern-web-guidance/SKILL.md): current native Web primitives and focused verification |
 | Collaborating inside a Piin room with peer agents and the owner | [Piin Collab](./skills/piin-collab/SKILL.md): BoD, Manager election, `autonomy` norms, `wait` hygiene |

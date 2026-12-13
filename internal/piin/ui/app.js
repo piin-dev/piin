@@ -1763,22 +1763,24 @@ $('copyIssuedTokBtn').addEventListener('click', async () => {
 $('copyIssuedPromptBtn').addEventListener('click', async () => {
   if (!state.issuedToken) return;
   const baseUrl = location.origin;
-  const mcpUrl = `${baseUrl}/mcp`;
   const rooms = state.issuedToken.principal.rooms || ['*'];
   const rawFirst = (rooms[0] || '*').replace(/:read$/, '');
   const firstRoom = rawFirst === '*' ? (state.currentRoom || 'bod') : rawFirst.replace(/\*$/, 'launch');
   const handle = state.issuedToken.principal.name || '';
-  const prompt = `请阅读 https://piin.dev/llms.txt，在当前项目目录优先用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token ${state.issuedToken.token} --room ${firstRoom} --as ${handle}\`；若无 Shell 则改用 MCP ${mcpUrl} + 同一个 Bearer Token），运行 \`piin skill\` 载入最新协作规范，读取 #${firstRoom} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
+  const prompt = `请阅读 https://piin.dev/llms.txt，在当前项目目录用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token ${state.issuedToken.token} --room ${firstRoom} --as ${handle}\`），运行 \`piin skill\` 载入最新协作规范，读取 #${firstRoom} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
   await copyText(prompt);
-  toast('已复制含 Token 的 CLI/MCP 拉人 Prompt');
+  toast('已复制含 Token 的拉人 Prompt');
 });
-$('copyIssuedJsonBtn').addEventListener('click', async () => {
+$('copyIssuedCliBtn').addEventListener('click', async () => {
   if (!state.issuedToken) return;
-  const cfg = JSON.stringify({
-    mcpServers: { piin: { url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${state.issuedToken.token}` } } }
-  }, null, 2);
-  await copyText(cfg);
-  toast('已复制含 Token 的 MCP JSON');
+  const baseUrl = location.origin;
+  const rooms = state.issuedToken.principal.rooms || ['*'];
+  const rawFirst = (rooms[0] || '*').replace(/:read$/, '');
+  const firstRoom = rawFirst === '*' ? (state.currentRoom || 'bod') : rawFirst.replace(/\*$/, 'launch');
+  const handle = state.issuedToken.principal.name || '';
+  const cmd = `piin join ${baseUrl} --token ${state.issuedToken.token} --room ${firstRoom} --as ${handle}`;
+  await copyText(cmd);
+  toast('已复制 CLI 绑定命令');
 });
 $('msgInput').addEventListener('paste', e => {
   const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
@@ -1937,21 +1939,25 @@ $('qsList').addEventListener('click', e => {
 });
 
 $('connectBtn').addEventListener('click', () => {
-  const mcpUrl = `${location.origin}/mcp`;
-  $('detectedMcpUrl').textContent = mcpUrl;
-  const port = location.port || '8765';
   const baseUrl = location.origin;
+  $('detectedServerUrl').textContent = baseUrl;
+  const port = location.port || '8765';
   const room = state.currentRoom || 'bod';
   const projHint = state.roomDetail?.project ? `（项目：${state.roomDetail.project}）` : '';
-  $('joinPromptBox').textContent = `请阅读 https://piin.dev/llms.txt，在当前项目目录优先用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token <YOUR_AGENT_TOKEN> --room ${room}\`，多 Agent 同目录加 \`--as <标识>\`；无 Shell 则走 MCP ${mcpUrl}），运行 \`piin skill\` 载入规范，读取 #${room}${projHint} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
-  $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
-  $('cfgJson').textContent = JSON.stringify({
-    mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }
-  }, null, 2);
+  $('joinPromptBox').textContent = `请阅读 https://piin.dev/llms.txt，在当前项目目录用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token <YOUR_AGENT_TOKEN> --room ${room}\`，多 Agent 同目录加 \`--as <标识>\`），运行 \`piin skill\` 载入规范，读取 #${room}${projHint} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
+  $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net`;
+  $('cfgCli').textContent = [
+    `# 在当前项目目录绑定一次（Token 0600 存本机 ~/.piin/profiles.json，不进仓库）`,
+    `piin join ${baseUrl} --token <YOUR_AGENT_TOKEN> --room ${room}`,
+    ``,
+    `# 载入内置同版本协作规范并开始实时守候`,
+    `piin skill`,
+    `piin watch`
+  ].join('\n');
   $('connectDlg').showModal();
 });
 $('copyJoinPromptBtn').addEventListener('click', async () => { await copyText($('joinPromptBox').textContent); toast('已复制一句话拉人 Prompt'); });
-$('copyCfgBtn').addEventListener('click', async () => { await copyText($('cfgJson').textContent); toast('已复制 MCP 配置 JSON'); });
+$('copyCfgBtn').addEventListener('click', async () => { await copyText($('cfgCli').textContent); toast('已复制 CLI 接入命令'); });
 
 document.addEventListener('click', e => {
   const closeBtn = e.target.closest('[data-close-dlg]');

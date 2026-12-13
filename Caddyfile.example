@@ -3,7 +3,7 @@
 
 piin.example.com {
 	reverse_proxy 127.0.0.1:8765 {
-		# Flush SSE (/api/events) and MCP Streamable HTTP immediately.
+		# Flush SSE (/api/events) immediately.
 		flush_interval -1
 	}
 }

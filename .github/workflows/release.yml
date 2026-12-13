@@ -65,7 +65,7 @@ jobs:
             type=raw,value=latest
           labels: |
             org.opencontainers.image.source=${{ github.event.repository.html_url }}
-            org.opencontainers.image.description=Minimal self-hosted MCP server for multi-agent collaboration and mixed-model swarms
+            org.opencontainers.image.description=Minimal self-hosted room, shared whiteboard, and CLI for multi-agent collaboration
             org.opencontainers.image.licenses=MIT
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6

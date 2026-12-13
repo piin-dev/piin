@@ -40,6 +40,7 @@ const (
 )
 
 const (
+	ServerVersion     = "0.4.0"
 	MaxMessageBytes   = 32 * 1024
 	MaxBoardBytes     = 64 * 1024
 	DefaultMaxFile    = 10 * 1024 * 1024  // 10 MiB per file
@@ -169,7 +170,7 @@ type PresenceEntry struct {
 	LastSeen string   `json:"last_seen"`
 }
 
-// Event is pushed over live SSE streams and wakes up MCP wait calls.
+// Event is pushed over live SSE streams and wakes up waiting clients.
 type Event struct {
 	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "room_deleted" | "board" | "room" | "resolved" | "presence"
 	Room      string          `json:"room,omitempty"`
@@ -671,7 +672,7 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 }
 
 // Subscribe listens for live events permitted for principal p.
-// trackListening=true marks the principal as "listening" (MCP wait); wantPresence=true delivers presence updates (SSE).
+// trackListening=true marks the principal as "listening" (watch/wait); wantPresence=true delivers presence updates (SSE).
 func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPresence bool) Subscription {
 	ch := make(chan Event, 64)
 	done := make(chan struct{})
@@ -2075,20 +2076,6 @@ func (s *Store) OpenAttachment(p *Principal, fileID string) (AttachmentMeta, *os
 		return AttachmentMeta{}, nil, err
 	}
 	return meta, f, nil
-}
-
-// GetAttachment enforces room ACL and returns metadata + raw bytes for MCP tool reads.
-func (s *Store) GetAttachment(p *Principal, fileID string) (AttachmentMeta, []byte, error) {
-	meta, f, err := s.OpenAttachment(p, fileID)
-	if err != nil {
-		return AttachmentMeta{}, nil, err
-	}
-	defer f.Close()
-	data, err := os.ReadFile(f.Name())
-	if err != nil {
-		return AttachmentMeta{}, nil, err
-	}
-	return meta, data, nil
 }
 
 // WaitResult is returned by WaitForMessages.

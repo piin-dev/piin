@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 //go:embed ui/*
@@ -27,13 +25,6 @@ var embeddedUIFS embed.FS
 // Strict CSP: zero inline scripts permitted (all JS loads via /assets/*.js ES modules).
 const uiCSPHeader = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-type ctxKeyPrincipal struct{}
-
-func principalFromContext(ctx context.Context) *Principal {
-	p, _ := ctx.Value(ctxKeyPrincipal{}).(*Principal)
-	return p
-}
-
 // HTTPHandlerOptions configures optional server capabilities.
 type HTTPHandlerOptions struct {
 	UpdateChecker  *UpdateChecker
@@ -41,7 +32,7 @@ type HTTPHandlerOptions struct {
 	SelfUpdateFunc func(ctx context.Context) (*UpdateInfo, bool, error)
 }
 
-// NewHTTPHandler builds the complete HTTP handler serving /mcp, /api/*, /healthz, and the embedded Web UI at /.
+// NewHTTPHandler builds the complete HTTP handler serving /api/*, /healthz, and the embedded Web UI at /.
 func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 	return NewHTTPHandlerWithOptions(store, auth, HTTPHandlerOptions{})
 }
@@ -49,29 +40,6 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 // NewHTTPHandlerWithOptions builds the HTTP handler with optional capabilities such as passive update notices.
 func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandlerOptions) http.Handler {
 	mux := http.NewServeMux()
-
-	// Stateless Streamable HTTP MCP handler bound per authenticated request.
-	// DisableLocalhostProtection is safe because /mcp enforces Bearer auth before reaching this handler,
-	// and disabling Host-localhost rejection allows tailscale serve, Caddy, and cloudflared proxies.
-	mcpMaxBody := store.maxFileBytes*4/3 + 2*1024*1024
-	if mcpMaxBody < 4*1024*1024 {
-		mcpMaxBody = 4 * 1024 * 1024
-	}
-	mcpHandler := mcp.NewStreamableHTTPHandler(
-		func(r *http.Request) *mcp.Server {
-			p := principalFromContext(r.Context())
-			if p == nil {
-				return nil
-			}
-			return NewMCPServer(store, p)
-		},
-		&mcp.StreamableHTTPOptions{
-			Stateless:                  true,
-			JSONResponse:               true,
-			DisableLocalhostProtection: true,
-			MaxRequestBodyBytes:        mcpMaxBody,
-		},
-	)
 
 	requireAuth := func(next func(http.ResponseWriter, *http.Request, *Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -82,8 +50,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 				return
 			}
 			w.Header().Set("X-Piin-Version", ServerVersion)
-			ctx := context.WithValue(r.Context(), ctxKeyPrincipal{}, p)
-			next(w, r.WithContext(ctx), p)
+			next(w, r, p)
 		}
 	}
 
@@ -149,11 +116,6 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(data)
 	})
-
-	// MCP Streamable HTTP endpoint (authenticated).
-	mux.Handle("/mcp", requireAuth(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
-		mcpHandler.ServeHTTP(w, r)
-	}))
 
 	// --- Symmetric REST + SSE API (/api/*) ---
 

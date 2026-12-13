@@ -28,7 +28,7 @@ primary_region = "sin"
 [http_service]
   internal_port = 8765
   force_https = true
-  # Keep one machine running for SQLite single-writer safety and responsive SSE / MCP wait.
+  # Keep one machine running for SQLite single-writer safety and responsive SSE / wait streams.
   auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 1

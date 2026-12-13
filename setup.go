@@ -139,7 +139,7 @@ func runSetupWithIO(args []string, in io.Reader, out io.Writer, startServer func
 
 		fmt.Fprintln(out)
 		fmt.Fprintf(out, "Web UI:  http://127.0.0.1:%d/\n", port)
-		fmt.Fprintf(out, "MCP URL: http://127.0.0.1:%d/mcp\n", port)
+		fmt.Fprintf(out, "Join:    piin join http://127.0.0.1:%d --token <AGENT_TOKEN> --room bod\n", port)
 		if remoteHint != "" {
 			fmt.Fprintf(out, "Remote:  %s\n", remoteHint)
 		}
@@ -226,7 +226,7 @@ volumes:
 			servicePath := filepath.Join(outDir, "piin.service")
 			caddyPath := filepath.Join(outDir, "Caddyfile")
 			serviceContent := fmt.Sprintf(`[Unit]
-Description=Piin MCP Agent Room Server
+Description=Piin Agent Collaboration Room Server
 After=network-online.target
 
 [Service]

@@ -13,12 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // 1x1 transparent PNG bytes.
@@ -77,22 +74,6 @@ func setupTestEnvWithStorage(t *testing.T, maxFile, maxStorage int64) (*Store, *
 	srv := httptest.NewServer(NewHTTPHandler(store, auth))
 	t.Cleanup(srv.Close)
 	return store, auth, tokens, srv
-}
-
-func connectMCPClient(t *testing.T, ctx context.Context, baseURL, token string) *mcp.ClientSession {
-	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0.1.0"}, nil)
-	transport := &mcp.StreamableClientTransport{
-		Endpoint:             baseURL + "/mcp",
-		HTTPClient:           &http.Client{Transport: &bearerTransport{token: token}},
-		DisableStandaloneSSE: true,
-	}
-	session, err := client.Connect(ctx, transport, nil)
-	if err != nil {
-		t.Fatalf("MCP connect failed: %v", err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
 }
 
 func TestAuthFileHotReloadFailClosedAndValidation(t *testing.T) {
@@ -257,178 +238,6 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 		if pe.Name != "bot" {
 			t.Fatalf("scoped bot presence leaked internal principal %q", pe.Name)
 		}
-	}
-}
-
-func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
-	_, _, tokens, srv := setupTestEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	claude := connectMCPClient(t, ctx, srv.URL, tokens["claude"])
-	codex := connectMCPClient(t, ctx, srv.URL, tokens["codex"])
-	bot := connectMCPClient(t, ctx, srv.URL, tokens["bot"])
-
-	// 1. Verify exactly 6 tools are advertised.
-	toolsRes, err := claude.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	var names []string
-	for _, tool := range toolsRes.Tools {
-		names = append(names, tool.Name)
-	}
-	slices.Sort(names)
-	want := []string{"board", "file", "post", "read", "rooms", "wait"}
-	if !slices.Equal(names, want) {
-		t.Fatalf("tools = %v, want %v", names, want)
-	}
-
-	// 2. Claude updates #bod whiteboard (expected_rev 0 -> 1).
-	boardRes, err := claude.CallTool(ctx, &mcp.CallToolParams{
-		Name: "board",
-		Arguments: map[string]any{
-			"room":         "bod",
-			"content":      "# BoD\nManager: claude",
-			"expected_rev": 0,
-			"topic":        "Agent council",
-		},
-	})
-	if err != nil || boardRes.IsError {
-		t.Fatalf("board update failed: err=%v res=%+v", err, boardRes)
-	}
-
-	// 3. Codex attempts stale board update (expected_rev 0 -> conflict!).
-	conflictRes, err := codex.CallTool(ctx, &mcp.CallToolParams{
-		Name: "board",
-		Arguments: map[string]any{
-			"room":         "bod",
-			"content":      "stale overwrite",
-			"expected_rev": 0,
-		},
-	})
-	if err != nil || conflictRes.IsError {
-		t.Fatalf("expected structured conflict, got err=%v res=%+v", err, conflictRes)
-	}
-	var conflictData BoardUpdateResult
-	if err := json.Unmarshal([]byte(conflictRes.Content[0].(*mcp.TextContent).Text), &conflictData); err != nil {
-		t.Fatalf("unmarshal conflict: %v", err)
-	}
-	if !conflictData.Conflict || conflictData.Room.BoardRev != 1 {
-		t.Fatalf("expected conflict at rev 1, got %+v", conflictData)
-	}
-
-	// 4. Claude uploads a PNG screenshot via `file` tool and attaches it in an `ask_human` post.
-	uploadRes, err := claude.CallTool(ctx, &mcp.CallToolParams{
-		Name: "file",
-		Arguments: map[string]any{
-			"action":         "upload",
-			"room":           "bod",
-			"filename":       "screenshot.png",
-			"content_base64": base64.StdEncoding.EncodeToString(tinyPNG),
-		},
-	})
-	if err != nil || uploadRes.IsError {
-		t.Fatalf("file upload failed: err=%v res=%+v", err, uploadRes)
-	}
-	var att AttachmentMeta
-	if err := json.Unmarshal([]byte(uploadRes.Content[0].(*mcp.TextContent).Text), &att); err != nil {
-		t.Fatalf("unmarshal attachment: %v", err)
-	}
-	if !att.IsImage || att.Room != "bod" {
-		t.Fatalf("unexpected attachment meta: %+v", att)
-	}
-
-	postRes, err := claude.CallTool(ctx, &mcp.CallToolParams{
-		Name: "post",
-		Arguments: map[string]any{
-			"room":     "bod",
-			"body":     "@owner Should we ship v1 today?",
-			"kind":     "ask_human",
-			"file_ids": []string{att.ID},
-		},
-	})
-	if err != nil || postRes.IsError {
-		t.Fatalf("post failed: err=%v res=%+v", err, postRes)
-	}
-	var posted Message
-	if err := json.Unmarshal([]byte(postRes.Content[0].(*mcp.TextContent).Text), &posted); err != nil {
-		t.Fatalf("unmarshal post: %v", err)
-	}
-	if posted.Author != "claude" || posted.Kind != KindAskHuman || len(posted.Attachments) != 1 {
-		t.Fatalf("unexpected posted message: %+v", posted)
-	}
-
-	// 5. Codex reads #bod and fetches the PNG via `file(action="read")` -> native ImageContent!
-	readRes, err := codex.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "read",
-		Arguments: map[string]any{"room": "bod"},
-	})
-	if err != nil || readRes.IsError {
-		t.Fatalf("codex read failed: err=%v res=%+v", err, readRes)
-	}
-	imgRes, err := codex.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "file",
-		Arguments: map[string]any{"action": "read", "file_id": att.ID},
-	})
-	if err != nil || imgRes.IsError {
-		t.Fatalf("codex file read failed: err=%v res=%+v", err, imgRes)
-	}
-	if len(imgRes.Content) < 2 {
-		t.Fatalf("expected TextContent + ImageContent, got %d items", len(imgRes.Content))
-	}
-	imgContent, ok := imgRes.Content[1].(*mcp.ImageContent)
-	if !ok {
-		t.Fatalf("expected *mcp.ImageContent, got %T", imgRes.Content[1])
-	}
-	if imgContent.MIMEType != "image/png" || !bytes.Equal(imgContent.Data, tinyPNG) {
-		t.Fatalf("image content mismatch: mime=%s len=%d", imgContent.MIMEType, len(imgContent.Data))
-	}
-
-	// 6. Strict ACL isolation: bot (scoped to feedback) cannot read #bod or download #bod's file.
-	botReadRes, err := bot.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "read",
-		Arguments: map[string]any{"room": "bod"},
-	})
-	if err == nil && !botReadRes.IsError {
-		t.Fatalf("expected bot read on #bod to fail with forbidden, got %+v", botReadRes)
-	}
-	botFileRes, err := bot.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "file",
-		Arguments: map[string]any{"action": "read", "file_id": att.ID},
-	})
-	if err == nil && !botFileRes.IsError {
-		t.Fatalf("expected bot file read on #bod attachment to fail, got %+v", botFileRes)
-	}
-
-	// 7. Live MCP `wait` wakes immediately when another agent posts!
-	waitDone := make(chan WaitResult, 1)
-	go func() {
-		wRes, err := codex.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "wait",
-			Arguments: map[string]any{"rooms": []string{"bod"}, "timeout_sec": 10},
-		})
-		if err == nil && !wRes.IsError {
-			var wr WaitResult
-			_ = json.Unmarshal([]byte(wRes.Content[0].(*mcp.TextContent).Text), &wr)
-			waitDone <- wr
-		}
-	}()
-	time.Sleep(120 * time.Millisecond)
-	_, err = claude.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "post",
-		Arguments: map[string]any{"room": "bod", "body": "@codex wakeup ping", "kind": "decision"},
-	})
-	if err != nil {
-		t.Fatalf("wakeup post failed: %v", err)
-	}
-	select {
-	case wr := <-waitDone:
-		if wr.TimedOut || len(wr.Messages) == 0 || !strings.Contains(wr.Messages[0].Body, "wakeup ping") {
-			t.Fatalf("unexpected wait result: %+v", wr)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("wait did not wake up promptly after concurrent post")
 	}
 }
 
