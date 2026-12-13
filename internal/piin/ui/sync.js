@@ -1,0 +1,244 @@
+// SSE live sync, explicit POST /read cursor (B5/S3), and non-destructive room catch-up (D2).
+// Refetches /api/rooms ONLY on initial load, SSE reconnect, and focus-resume — NEVER per message!
+
+import { $, state, api } from './state.js';
+import {
+  setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
+  updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState, invalidate
+} from './store.js';
+import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, scrollToBottom } from './timeline.js';
+import { renderOverview } from './overview.js';
+import { renderRoomPanel } from './panel.js';
+import { renderNav } from './nav.js';
+import { syncComposerAccess } from './composer.js';
+
+let hooks = {};
+let roomsInFlight = false;
+
+export function initSync(h) {
+  hooks = h;
+}
+
+export function setConnUI(live) {
+  state.sseConnected = live;
+  $('connDot').classList.toggle('live', live);
+  $('connText').textContent = live ? '实时' : '重连中';
+  $('offlineBanner').hidden = live;
+}
+
+export async function refreshRooms() {
+  if (roomsInFlight) return;
+  roomsInFlight = true;
+  try {
+    const data = await api('/api/rooms?include=open_questions');
+    setRoomsData(data.rooms || [], data.open_questions || []);
+    if (state.view === 'overview') {
+      await refreshOverview();
+    }
+  } finally {
+    roomsInFlight = false;
+  }
+}
+
+export async function refreshOverview() {
+  const data = await api('/api/overview');
+  state.overview = data;
+  if (Array.isArray(data.presence)) applyPresence(data.presence);
+  renderOverview();
+}
+
+// B5 / S3 FIX: Explicit POST /api/rooms/{room}/read replaces the GET ?since_id=N-1&advance=true hack!
+export function scheduleMarkRead() {
+  clearTimeout(state.markReadTimer);
+  state.markReadTimer = setTimeout(async () => {
+    if (!state.currentRoom || state.messages.length === 0 || document.hidden) return;
+    const lastId = state.messages[state.messages.length - 1].id;
+    try {
+      await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/read`, {
+        method: 'POST',
+        json: { last_read_id: lastId }
+      });
+      markRoomLocallyRead(state.currentRoom);
+    } catch (_) {}
+  }, 400);
+}
+
+// D2 FIX: Non-destructive catch-up for the currently open room (preserves board draft, composer draft, scroll!).
+export async function catchUpOpenRoom(replaceMessages = false) {
+  if (!state.currentRoom) return;
+  const room = state.currentRoom;
+  try {
+    const q = (!replaceMessages && state.messages.length > 0)
+      ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=${document.hidden ? 'false' : 'true'}`
+      : `latest=1&limit=50&advance=${document.hidden ? 'false' : 'true'}`;
+    const data = await api(`/api/rooms/${encodeURIComponent(room)}/messages?${q}`);
+    if (state.currentRoom !== room) return;
+
+    state.roomMembers = data.members || [];
+    state.roomCanPost = data.can_post !== false;
+    state.roomCanBoard = data.can_board !== false;
+    applyRoomDetail(data.room);
+    syncComposerAccess();
+
+    if (replaceMessages) {
+      state.messages = data.messages || [];
+      state.hasMoreOlder = Boolean(data.has_more);
+      state.decisionMessages = null;
+      renderTimelineFull(false);
+      scrollToBottom(false);
+    } else if (data.has_more) {
+      // Gap exceeds 100 messages (e.g. after long sleep): reload latest tail cleanly.
+      return catchUpOpenRoom(true);
+    } else if (data.messages && data.messages.length > 0) {
+      for (const m of data.messages) ingestLiveMessage(m, false);
+    }
+    if (!document.hidden) markRoomLocallyRead(room);
+  } catch (_) {}
+}
+
+export function startSSE() {
+  stopSSE();
+  if (!state.token) return;
+  const ctrl = new AbortController();
+  state.sseAbort = ctrl;
+  let backoff = 1200;
+
+  (async () => {
+    while (!ctrl.signal.aborted && state.token) {
+      try {
+        const res = await fetch('/api/events', {
+          headers: { Authorization: 'Bearer ' + state.token },
+          signal: ctrl.signal
+        });
+        if (res.status === 401) {
+          localStorage.removeItem('piin_bearer_token');
+          state.token = '';
+          state.onUnauthorized?.('会话已失效，请重新输入 Token。');
+          return;
+        }
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+
+        setConnUI(true);
+        backoff = 1200;
+        refreshRooms().catch(() => {});
+        if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false).catch(() => {});
+
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        // 40s stale-stream watchdog: server sends `: ping` every 15s; abort half-open TCP sockets cleanly!
+        let stallTimer = null;
+        const armWatchdog = () => {
+          clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => { try { reader.cancel(); } catch (_) {} }, 40000);
+        };
+        armWatchdog();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            armWatchdog();
+            buf += dec.decode(value, { stream: true });
+            let idx;
+            while ((idx = buf.indexOf('\n\n')) !== -1) {
+              const chunk = buf.slice(0, idx);
+              buf = buf.slice(idx + 2);
+              handleSSEChunk(chunk);
+            }
+          }
+        } finally {
+          clearTimeout(stallTimer);
+        }
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+      }
+      setConnUI(false);
+      await new Promise(r => setTimeout(r, backoff));
+      backoff = Math.min(backoff * 1.7, 15000);
+    }
+  })();
+}
+
+export function stopSSE() {
+  if (state.sseAbort) {
+    state.sseAbort.abort();
+    state.sseAbort = null;
+  }
+}
+
+function handleSSEChunk(chunk) {
+  const dataLines = chunk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim());
+  if (dataLines.length === 0) return;
+  let ev;
+  try { ev = JSON.parse(dataLines.join('\n')); } catch (_) { return; }
+
+  if (ev.type === 'presence' && Array.isArray(ev.presence)) {
+    applyPresence(ev.presence);
+    return;
+  }
+
+  if (ev.type === 'message' && ev.message) {
+    const m = ev.message;
+    applyIncomingMessageDelta(m);
+    if (state.view === 'room' && m.room === state.currentRoom) {
+      ingestLiveMessage(m, true);
+    }
+    return;
+  }
+
+  if ((ev.type === 'message_updated' || ev.type === 'resolved') && ev.message) {
+    const m = ev.message;
+    const { inTimeline } = updateMessageInStore(m);
+    if (inTimeline && state.view === 'room' && m.room === state.currentRoom) {
+      patchMessageNode(m);
+    }
+    return;
+  }
+
+  if (ev.type === 'message_deleted' && ev.message_id) {
+    removeMessageFromState(ev.message_id, ev.room);
+    if (state.view === 'room' && ev.room === state.currentRoom) {
+      removeMessageNode(ev.message_id);
+    }
+    return;
+  }
+
+  if (ev.type === 'room_cleared' && ev.room) {
+    if (state.view === 'room' && ev.room === state.currentRoom) {
+      catchUpOpenRoom(true);
+    }
+    refreshRooms().catch(() => {});
+    return;
+  }
+
+  if (ev.type === 'room_deleted' && ev.room) {
+    const wasCurrent = state.view === 'room' && ev.room === state.currentRoom;
+    removeRoomFromState(ev.room);
+    if (wasCurrent) {
+      state.currentRoom = null;
+      state.roomDetail = null;
+      state.messages = [];
+      state.boardEditing = false;
+      state.boardDirty = false;
+      if (state.rooms.length > 0) hooks.selectRoom?.(state.rooms[0].name);
+      else hooks.selectOverview?.();
+    }
+    return;
+  }
+
+  if ((ev.type === 'board' || ev.type === 'room') && ev.room_info) {
+    const prevRev = state.roomDetail?.board_rev || 0;
+    applyRoomDetail(ev.room_info);
+    if (ev.room_info.name === state.currentRoom && state.boardEditing) {
+      $('boardMeta').textContent = `rev ${ev.room_info.board_rev} · ${ev.room_info.board_updated_by || 'system'}`;
+      if (ev.type === 'board' && ev.room_info.board_rev > state.boardEditBaseRev && ev.room_info.board_rev !== prevRev) {
+        $('boardConflictText').textContent = `${ev.room_info.board_updated_by || '另一成员'} 刚刚把白板更新到了 rev ${ev.room_info.board_rev}。`;
+        $('boardConflictBox').hidden = false;
+      }
+    } else if (ev.room_info.name === state.currentRoom) {
+      renderRoomPanel();
+    }
+    if (state.view === 'overview') invalidate('overview');
+    renderNav();
+  }
+}

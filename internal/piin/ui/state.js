@@ -1,21 +1,17 @@
-// Shared client state, constants, API client, thumbnail cache, theme & sheet helpers.
+// Shared client state, capability helpers, join-prompt builder, API client, and platform utilities.
 
 export const $ = (id) => document.getElementById(id);
 
 export const TOKEN_KEY = 'piin_bearer_token';
 export const THEME_KEY = 'piin_theme';
 export const PANEL_KEY = 'piin_panel_open';
+export const COLLAPSED_KEY = 'piin_collapsed_groups';
 
 export const AUTONOMY_INFO = {
   'autonomous':   { label: '内部消化', desc: 'Agent 们可自行讨论、推举 Manager 并落地决策，仅在极端异常时升级。' },
-  'via-lead':     { label: '主心骨转达', desc: '由指定主心骨 Agent 统筹汇总，在主心骨自己的对话界面里直接和你互动拍板，再把最终决议写回白板。' },
-  'ask-on-major': { label: '重大问我', desc: '日常方案内部讨论消化；重大架构取舍或需要拍板时通过 ask_human 提给你。' },
+  'ask-on-major': { label: '重大问我', desc: '日常方案内部讨论消化；重大架构取舍或需要拍板时升级确认。' },
   'hands-on':     { label: '随时同步', desc: '适合高敏感或外部反馈房间，Agent 应保持紧密同步，不擅自拍板。' }
 };
-
-export function projectSlug(name) {
-  return String(name || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-}
 
 export const TEMPLATES = {
   subroom: {
@@ -39,9 +35,34 @@ export const TEMPLATES = {
 
 export const NUDGES = {
   manager: '请各位简短讨论并推举一位本房间的临时 Manager，达成一致后请 Manager 把角色分工、工作流规则与当前议题钉到白板。',
-  bod: '进入 BoD 内部闭门讨论：请先互相质疑并消化细节方案，共识用 kind="decision" 记下并同步白板；真正需要我拍板的分歧再用 kind="ask_human" 问我。',
+  bod: '进入内部闭门讨论：请先互相质疑并消化细节方案，共识用 kind="decision" 记下并同步白板；真正需要我拍板的分歧再用 kind="ask_human" 问我。',
   tidy: '请把目前为止的共识、待办与关键结论整理同步到白板，顺手清理掉已经过时的内容。'
 };
+
+export function projectSlug(name) {
+  return String(name || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+// Single helper for BoD room detection across nav, panel, and overview.
+export function isBodRoom(name, project = '') {
+  const n = String(name || '');
+  const slug = project ? projectSlug(project) : '';
+  return n === 'bod' || (slug && n === `${slug}-bod`) || n.endsWith('-bod');
+}
+
+function loadCollapsedGroups() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+    if (Array.isArray(raw)) return new Set(raw);
+  } catch (_) {}
+  return new Set();
+}
+
+export function saveCollapsedGroups() {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...state.collapsedGroups]));
+  } catch (_) {}
+}
 
 export const state = {
   token: localStorage.getItem(TOKEN_KEY) || '',
@@ -59,7 +80,14 @@ export const state = {
   roomCanPost: true,
   roomCanBoard: true,
   messages: [],
+  decisionMessages: null, // server-backed cache when filterKind === 'decision'
   editingMsgId: 0,
+  editingDraftText: '',
+  editingDraftKind: '',
+  roomLoading: false,
+  sending: false,
+  drafts: new Map(), // room -> { text, pendingFiles, resolvesID, resolvesMeta, kind }
+  collapsedGroups: loadCollapsedGroups(),
   mentionOpen: false,
   mentionIdx: 0,
   mentionRange: null,
@@ -80,9 +108,6 @@ export const state = {
   sseAbort: null,
   sseConnected: false,
   navSeq: 0,
-  refreshTimer: null,
-  refreshInFlight: false,
-  refreshDirty: false,
   markReadTimer: null,
   thumbCache: new Map(),
   activeSheet: null,
@@ -90,9 +115,48 @@ export const state = {
   previewBlob: null,
   previewFilename: '',
   lightboxFile: null,
+  askMenuTarget: null,
   qsIdx: 0,
+  qsTab: 'rooms', // 'rooms' | 'search'
+  qsSearchHits: [],
+  qsSearchBusy: false,
+  qsDecisionsOnly: false,
+  updateInfo: null,
   onUnauthorized: null
 };
+
+// Single capability helper (replaces scattered state.me?.perms?.includes(...) checks).
+export function caps() {
+  const perms = state.me?.perms || [];
+  const admin = perms.includes('admin');
+  const post = Boolean(state.roomCanPost) && perms.includes('post');
+  const board = Boolean(state.roomCanBoard) && (admin || perms.includes('board'));
+  const create = admin || perms.includes('board') || perms.includes('post');
+  return { admin, post, board, create };
+}
+
+// Single join-command & agent-prompt builder shared by Connect Guide and Issued Token box.
+export function buildCliCommand({ url, token, room, handle } = {}) {
+  const srv = url || location.origin;
+  const tok = token || '<YOUR_AGENT_TOKEN>';
+  const rm = room ? ` --room ${room}` : '';
+  const asFlag = handle ? ` --as ${handle}` : '';
+  return `piin join ${srv} --token ${tok}${rm}${asFlag}\npiin read\npiin wait`;
+}
+
+export function buildJoinPrompt({ url, token, room, handle, rooms } = {}) {
+  const srv = url || location.origin;
+  const tok = token || '<YOUR_AGENT_TOKEN>';
+  const scopedList = Array.isArray(rooms) && rooms.length > 0 ? rooms : null;
+  const firstRoom = room || (scopedList
+    ? (scopedList.map(r => r.replace(/:read$/, '')).find(r => r !== '*' && !r.includes('*')) || '')
+    : (state.currentRoom || ''));
+  const rmFlag = firstRoom ? ` --room ${firstRoom}` : '';
+  const asNote = handle ? ` --as ${handle}` : '';
+  return `请将当前项目接入 Piin 协作房（如未安装 piin CLI，先按 https://piin.dev/llms.txt 安装最新版并运行 \`piin skill\` 安装协作技能）：\n` +
+    `1. 运行 \`piin join ${srv} --token ${tok}${rmFlag}${asNote}\`（凭据自动保存在项目外 ~/.piin/profiles.json）\n` +
+    `2. 运行 \`piin read\` 查看当前房间白板与历史消息，再运行 \`piin wait\` 持续监听新消息。`;
+}
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const isCoarsePointer = () => matchMedia('(pointer: coarse)').matches;
@@ -101,6 +165,7 @@ export const isDesktop3Pane = () => window.innerWidth >= 1200;
 let toastTimer = null;
 export function toast(msg) {
   const el = $('toast');
+  if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
@@ -115,7 +180,10 @@ export function syncThemeUI() {
     delete document.documentElement.dataset.theme;
   }
   const isDark = stored === 'dark' || (!stored && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('themeBtn').innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${isDark ? 'sun' : 'moon'}"/></svg>`;
+  const btn = $('themeBtn');
+  if (btn) btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${isDark ? 'sun' : 'moon'}"/></svg>`;
+  const label = $('meThemeLabel');
+  if (label) label.textContent = isDark ? '切换为浅色主题' : '切换为深色主题';
 }
 
 export async function api(path, opts = {}) {
@@ -232,11 +300,15 @@ export function parseHash() {
   return { view: 'room', room: m[1], msgId: m[2] ? Number(m[2]) : 0 };
 }
 
+export function totalOpenAsks() {
+  return (state.rooms || []).reduce((sum, r) => sum + (Number(r.open_questions) || 0), 0);
+}
+
 export function updateDocumentTitle() {
-  const n = state.openQuestions.length;
+  const n = totalOpenAsks();
   const prefix = n > 0 ? `(${n}) ` : '';
   const part = state.view === 'overview'
-    ? '总览 · '
+    ? '收件箱 · '
     : (state.currentRoom ? `#${state.currentRoom} · ` : '');
   document.title = `${prefix}${part}Piin`;
 }

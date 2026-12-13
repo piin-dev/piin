@@ -1,4 +1,6 @@
 // Pure formatting, SVG icon helper, and XSS-safe Markdown rendering.
+// Escapes HTML BEFORE any Markdown pass and placeholders links/code spans so
+// italic/mention passes never corrupt URLs (fixes D6) and only http(s) links are allowed.
 
 const AVATAR_COLORS = ['#A8431F', '#2A62A3', '#2A7550', '#7048C2', '#8A5A12', '#22696A', '#B02A2A', '#4547B0'];
 
@@ -10,6 +12,15 @@ export function esc(str) {
 
 export function icon(id, cls = '') {
   return `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+}
+
+export function stripMd(s) {
+  return String(s || '')
+    .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
+    .replace(/[`*_~#>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function colorFor(name) {
@@ -74,13 +85,25 @@ export async function copyText(text) {
 }
 
 export function setHTMLIfChanged(el, html) {
-  if (el._lastHTML !== html) {
+  if (el && el._lastHTML !== html) {
     el.innerHTML = html;
     el._lastHTML = html;
   }
 }
 
-// XSS-proof Markdown renderer: escapes HTML first and only permits http(s) links.
+function splitTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map(c => c.trim());
+}
+
+function isTableSep(line) {
+  const s = line.trim();
+  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(s);
+}
+
+// XSS-proof Markdown renderer: supports fenced code, h1-h4, blockquotes, lists/checklists, tables, links & @mentions.
 export function renderMarkdown(raw) {
   if (!raw) return '';
   const blocks = [];
@@ -97,16 +120,38 @@ export function renderMarkdown(raw) {
   let inList = null;
   const closeList = () => { if (inList) { out.push(`</${inList}>`); inList = null; } };
 
-  for (const line of lines) {
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
     if (/^\u0000CODE(\d+)\u0000$/.test(line.trim())) {
       closeList();
       out.push(line.trim());
       continue;
     }
-    const h = line.match(/^(#{1,3})\s+(.+)$/);
+    const h = line.match(/^(#{1,4})\s+(.+)$/);
     if (h) { closeList(); out.push(`<h${h[1].length}>${renderInline(h[2])}</h${h[1].length}>`); continue; }
+
+    // Markdown pipe table
+    if (line.includes('|') && idx + 1 < lines.length && isTableSep(lines[idx + 1])) {
+      closeList();
+      const headers = splitTableRow(line);
+      idx += 2;
+      const bodyRows = [];
+      while (idx < lines.length && lines[idx].trim() && lines[idx].includes('|')) {
+        bodyRows.push(splitTableRow(lines[idx]));
+        idx++;
+      }
+      idx--;
+      out.push(
+        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${headers.map(c => `<th>${renderInline(c)}</th>`).join('')}</tr></thead><tbody>${
+          bodyRows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')
+        }</tbody></table></div>`
+      );
+      continue;
+    }
+
     const bq = line.match(/^>\s?(.*)$/);
     if (bq) { closeList(); out.push(`<blockquote>${renderInline(bq[1])}</blockquote>`); continue; }
+
     const ul = line.match(/^\s*[-*]\s+(.+)$/);
     if (ul) {
       if (inList !== 'ul') { closeList(); out.push('<ul>'); inList = 'ul'; }
@@ -119,8 +164,10 @@ export function renderMarkdown(raw) {
       }
       continue;
     }
+
     const ol = line.match(/^\s*\d+\.\s+(.+)$/);
     if (ol) { if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${renderInline(ol[1])}</li>`); continue; }
+
     if (!line.trim()) { closeList(); continue; }
     closeList();
     out.push(`<p>${renderInline(line)}</p>`);
@@ -130,17 +177,37 @@ export function renderMarkdown(raw) {
 }
 
 function renderInline(text) {
-  const codeSpans = [];
+  const tokens = [];
+  const stash = (html) => {
+    const i = tokens.length;
+    tokens.push(html);
+    return `\u0001TK${i}\u0001`;
+  };
   let s = esc(text);
-  s = s.replace(/`([^`]+)`/g, (_, c) => {
-    const i = codeSpans.length;
-    codeSpans.push(`<code>${c}</code>`);
-    return `\u0001IC${i}\u0001`;
+  // 1. Inline code spans first
+  s = s.replace(/`([^`]+)`/g, (_, c) => stash(`<code>${c}</code>`));
+  // 2. Markdown links [label](https://...) stashed BEFORE em/mention passes so href is never corrupted (D6)
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) =>
+    stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${renderInlineNoLinks(label)}</a>`)
+  );
+  // 3. Bare http(s) URLs stashed BEFORE em/mention passes (trim trailing sentence punctuation)
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>"')]+)/g, (_, pre, rawUrl) => {
+    let url = rawUrl;
+    let trail = '';
+    while (/[.,;:!?]$/.test(url)) {
+      trail = url.slice(-1) + trail;
+      url = url.slice(0, -1);
+    }
+    return pre + stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`) + trail;
   });
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = renderInlineNoLinks(s);
+  return s.replace(/\u0001TK(\d+)\u0001/g, (_, i) => tokens[Number(i)]);
+}
+
+function renderInlineNoLinks(s) {
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})/g, '$1<span class="mention">@$2</span>');
-  return s.replace(/\u0001IC(\d+)\u0001/g, (_, i) => codeSpans[Number(i)]);
+  return s;
 }

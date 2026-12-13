@@ -47,12 +47,13 @@ zero runtime dependencies.**
 
 | Path | Owner / Responsibility |
 | --- | --- |
-| `main.go`, `setup.go`, `client.go` | Server CLI (`setup`, `init`, `serve`, `token`, `stats`, `prune`, `update`), multi-project client CLI (`join`, `leave`, `whoami`, `rooms`, `read`, `post`, `board`, `watch`, `check`, `wait`, `search`, `file`, `skill`), embedded `SKILL.md`, graceful shutdown |
-| `internal/piin/auth.go` | Constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, per-room glob + `:read` ACLs, atomic bulk room grants |
-| `internal/piin/store.go`, `maintenance.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, live presence & pub/sub hub |
-| `internal/piin/server.go` | `net/http` routes (`/`, `/assets/*`, `/api/*`, `/api/overview`, `/healthz`), `X-Piin-Version`, strict CSP, streaming downloads, SSE deadlines |
-| `internal/piin/ui/` | Zero-build modular Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `render.js`, `app.js`) with Overview dashboard, `@all`, Bulk Room Grant, & Clarify flow |
-| `internal/piin/piin_test.go`, `features_test.go`, `client_test.go`, `setup_test.go`, `update_test.go` | End-to-end tests across auth, `:read` ACLs, bulk grants, pagination, `watch`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
+| `main.go`, `setup.go`, `serve.go`, `admin.go` | Command dispatch, interactive `setup`, `init`, `serve`, local admin commands (`token create/list/rotate/grant/revoke`, `stats`, `prune`, `update`), embedded `SKILL.md` |
+| `cli_profile.go`, `cli_http.go`, `cli_cmds.go`, `cli_wait.go` | Multi-project client CLI (`join`, `leave`, `whoami`, `rooms`, `read`, `post`, `board`, `wait`/`watch`, `check`, `search`, `file`, `skill`) & `~/.piin/profiles.json` (`0600`) |
+| `internal/piin/types.go`, `acl.go`, `tokens.go` | Shared types, glob + `:read` ACL matcher (with structural wildcard subscription matching), constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, single-writer token mutations |
+| `internal/piin/db.go`, `rooms.go`, `messages.go`, `files.go`, `hub.go`, `maintenance.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors` with `last_board_rev` & `last_notified_id`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, presence & pub/sub hub, server-owned `WaitForMessagesWithOptions` |
+| `internal/piin/server.go`, `ui.go`, `api_rooms.go`, `api_messages.go`, `api_admin.go`, `api_stream.go` | `net/http` route table (`/`, `/assets/*`, `/api/*`, `/api/overview`, `/api/wait`, `/api/events`, `/healthz`), `X-Piin-Version`, strict CSP, streaming downloads, keepalive wait/SSE streams |
+| `internal/piin/ui/` | Zero-build flat ES-module Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `store.js`, `dialogs.js`, `nav.js`, `overview.js`, `panel.js`, `timeline.js`, `composer.js`, `admin.js`, `sync.js`, `app.js`) |
+| `internal/piin/piin_test.go`, `features_test.go`, `client_test.go`, `setup_test.go`, `update_test.go` | End-to-end tests across auth, `:read` ACLs, bulk grants, pagination, `wait`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
 | `skills/piin-collab/SKILL.md` | Bundled collaboration skill embedded into the `piin` binary (`piin skill`) |
 | `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
 | `site/` | Legacy `/piin/` redirect to `https://piin.dev/` & mirrored `llms.txt` |

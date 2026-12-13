@@ -69,15 +69,15 @@ INSERT INTO messages (room, author, kind, body, created_at) VALUES ('bod', 'owne
 		t.Fatalf("unexpected migrated data: %+v", res)
 	}
 
-	// Updating new columns on migrated rows must work cleanly.
+	// Updating new columns on migrated rows must work cleanly (legacy "via-lead" normalizes to "ask-on-major" + orthogonal lead_agent).
 	proj := "Piin"
-	mode := AutonomyViaLead
+	mode := "via-lead"
 	lead := "antigravity"
 	updated, err := store.UpdateRoomSettings(owner, "bod", nil, &mode, &lead, &proj)
 	if err != nil {
 		t.Fatalf("UpdateRoomSettings after migration: %v", err)
 	}
-	if updated.Project != "Piin" || updated.Autonomy != AutonomyViaLead || updated.LeadAgent != "antigravity" {
+	if updated.Project != "Piin" || updated.Autonomy != AutonomyAskOnMajor || updated.LeadAgent != "antigravity" {
 		t.Fatalf("unexpected updated room: %+v", updated)
 	}
 
@@ -150,7 +150,7 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		return resp.StatusCode, out.Bytes()
 	}
 
-	// 1. Create a room with project + via-lead + lead_agent (leading @ normalized).
+	// 1. Create a room with project + legacy "via-lead" alias + lead_agent (leading @ normalized; autonomy canonicalizes to ask-on-major).
 	code, raw := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
 		"name":       "piik-dev",
 		"project":    "Piik",
@@ -164,7 +164,7 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	}
 	var detail RoomDetail
 	_ = json.Unmarshal(raw, &detail)
-	if detail.Project != "Piik" || detail.Autonomy != AutonomyViaLead || detail.LeadAgent != "antigravity" {
+	if detail.Project != "Piik" || detail.Autonomy != AutonomyAskOnMajor || detail.LeadAgent != "antigravity" {
 		t.Fatalf("unexpected room detail: %+v", detail)
 	}
 
@@ -264,12 +264,12 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatal("expected OnRestart hook to fire after successful self-update")
 	}
 
-	// 10. Prefixed sub-rooms auto-inherit parent project, autonomy, and lead_agent; admin can delete obsolete sub-rooms.
-	// Create parent room `uav` with project="UAV_MOT", autonomy="via-lead", lead_agent="claude".
+	// 10. Prefixed sub-rooms auto-inherit parent project, autonomy, and orthogonal lead_agent; admin can delete obsolete sub-rooms.
+	// Create parent room `uav` with project="UAV_MOT", autonomy="autonomous", lead_agent="claude".
 	code, _ = reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
 		"name":       "uav",
 		"project":    "UAV_MOT",
-		"autonomy":   "via-lead",
+		"autonomy":   "autonomous",
 		"lead_agent": "claude",
 	})
 	if code != http.StatusCreated {
@@ -285,7 +285,7 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	_, rawSub := reqJSON(http.MethodGet, "/api/rooms/uav-bod/messages?latest=1&limit=10", ownerTok, nil)
 	var subRead ReadResult
 	_ = json.Unmarshal(rawSub, &subRead)
-	if subRead.Room.Project != "UAV_MOT" || subRead.Room.Autonomy != AutonomyViaLead || subRead.Room.LeadAgent != "claude" {
+	if subRead.Room.Project != "UAV_MOT" || subRead.Room.Autonomy != AutonomyAutonomous || subRead.Room.LeadAgent != "claude" {
 		t.Fatalf("expected sub-room uav-bod to inherit project/autonomy/lead_agent from uav, got %+v", subRead.Room)
 	}
 
@@ -558,6 +558,146 @@ func TestPerRoomReadOnlyACLAndBulkGrantRoomAPI(t *testing.T) {
 	}
 	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
 		t.Fatalf("expected 403 after revoking #notices, got %d", code)
+	}
+}
+
+func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_v05_s_owner_123456"
+	exactXTok := "piin_v05_s_exactx_123456"
+	tokensPath := filepath.Join(dir, "tokens.json")
+	if err := WriteTokensAtomic(tokensPath, TokensFile{
+		Tokens: []TokenRecord{
+			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+			{Name: "exactx", Role: RoleAgent, TokenSHA256: HashToken(exactXTok), Rooms: []string{"piik-x"}, Perms: []string{PermRead, PermPost}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+
+	// Exact grant "piik-x" must NEVER satisfy "piik-*" subscription pattern!
+	exactP, ok := auth.Authenticate(exactXTok)
+	if !ok {
+		t.Fatal("authenticate exactx failed")
+	}
+	if exactP.CanSubscribeRoomPattern("piik-*") {
+		t.Fatal("exact grant piik-x wrongly permitted piik-* pattern subscription")
+	}
+
+	srv := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer srv.Close()
+
+	reqJSON := func(method, p, tok string, body any) (int, []byte) {
+		t.Helper()
+		var rawBody []byte
+		if body != nil {
+			rawBody, _ = json.Marshal(body)
+		}
+		req, _ := http.NewRequest(method, srv.URL+p, bytes.NewReader(rawBody))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, p, err)
+		}
+		defer resp.Body.Close()
+		var out bytes.Buffer
+		_, _ = out.ReadFrom(resp.Body)
+		return resp.StatusCode, out.Bytes()
+	}
+
+	// Create parent #piik and child #piik-bod via idempotent POST /api/rooms.
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "Piik"}); code != http.StatusCreated {
+		t.Fatalf("create piik: %d", code)
+	}
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "SHOULD-NOT-OVERWRITE"}); code != http.StatusOK {
+		t.Fatalf("idempotent re-POST piik should return 200, got %d", code)
+	}
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik-bod"}); code != http.StatusCreated {
+		t.Fatalf("create piik-bod: %d", code)
+	}
+
+	// Verify /api/rooms returns derived parent + can_board + leans out open_questions by default.
+	code, rawRooms := reqJSON(http.MethodGet, "/api/rooms", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/rooms: %d", code)
+	}
+	var roomsMap map[string]any
+	_ = json.Unmarshal(rawRooms, &roomsMap)
+	if _, hasOQ := roomsMap["open_questions"]; hasOQ {
+		t.Fatal("lean /api/rooms should omit open_questions unless ?include=open_questions")
+	}
+	var roomsPayload struct {
+		Rooms []RoomSummary `json:"rooms"`
+	}
+	_ = json.Unmarshal(rawRooms, &roomsPayload)
+	foundBod := false
+	for _, r := range roomsPayload.Rooms {
+		if r.Name == "piik" && r.Project != "Piik" {
+			t.Fatalf("idempotent POST overwrote existing project: %+v", r)
+		}
+		if r.Name == "piik-bod" {
+			foundBod = true
+			if r.Parent != "piik" || !r.CanBoard || r.Project != "Piik" {
+				t.Fatalf("unexpected piik-bod summary: %+v", r)
+			}
+		}
+	}
+	if !foundBod {
+		t.Fatal("piik-bod missing from /api/rooms")
+	}
+
+	// Post 1 decision + 3 chats, verify ?kind=decision returns ONLY the decision.
+	_, rawDec := reqJSON(http.MethodPost, "/api/rooms/piik/messages", ownerTok, map[string]any{"body": "Decided SQLite WAL", "kind": "decision"})
+	var decMsg Message
+	_ = json.Unmarshal(rawDec, &decMsg)
+	for range 3 {
+		reqJSON(http.MethodPost, "/api/rooms/piik/messages", ownerTok, map[string]any{"body": "chat noise"})
+	}
+	code, rawDecRead := reqJSON(http.MethodGet, "/api/rooms/piik/messages?latest=1&kind=decision&limit=50", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("kind=decision read: %d %s", code, rawDecRead)
+	}
+	var decRead ReadResult
+	_ = json.Unmarshal(rawDecRead, &decRead)
+	if len(decRead.Messages) != 1 || decRead.Messages[0].ID != decMsg.ID {
+		t.Fatalf("expected exactly 1 decision from ?kind=decision, got %+v", decRead.Messages)
+	}
+
+	// Verify POST /api/rooms/{room}/read advances cursor monotonically AND clamps bogus huge IDs to room max.
+	code, rawMark := reqJSON(http.MethodPost, "/api/rooms/piik/read", ownerTok, map[string]any{"last_read_id": 999999})
+	if code != http.StatusOK {
+		t.Fatalf("POST /read clamp: %d %s", code, rawMark)
+	}
+	var clampResp struct {
+		LastReadID int64 `json:"last_read_id"`
+	}
+	_ = json.Unmarshal(rawMark, &clampResp)
+	if clampResp.LastReadID >= 999999 || clampResp.LastReadID < decMsg.ID+3 {
+		t.Fatalf("expected POST /read to clamp 999999 to room max (%d), got %d", decMsg.ID+3, clampResp.LastReadID)
+	}
+	code, rawMark2 := reqJSON(http.MethodPost, "/api/rooms/piik/read", ownerTok, map[string]any{"last_read_id": decMsg.ID})
+	if code != http.StatusOK {
+		t.Fatalf("second POST /read: %d %s", code, rawMark2)
+	}
+	var markResp struct {
+		LastReadID int64 `json:"last_read_id"`
+	}
+	_ = json.Unmarshal(rawMark2, &markResp)
+	if markResp.LastReadID != clampResp.LastReadID {
+		t.Fatalf("expected monotonic cursor %d, got %d", clampResp.LastReadID, markResp.LastReadID)
 	}
 }
 

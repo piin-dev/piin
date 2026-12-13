@@ -271,8 +271,16 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 		{"/assets/app.css", "text/css"},
 		{"/assets/app.js", "text/javascript"},
 		{"/assets/state.js", "text/javascript"},
-		{"/assets/render.js", "text/javascript"},
+		{"/assets/store.js", "text/javascript"},
 		{"/assets/markdown.js", "text/javascript"},
+		{"/assets/dialogs.js", "text/javascript"},
+		{"/assets/nav.js", "text/javascript"},
+		{"/assets/overview.js", "text/javascript"},
+		{"/assets/panel.js", "text/javascript"},
+		{"/assets/timeline.js", "text/javascript"},
+		{"/assets/composer.js", "text/javascript"},
+		{"/assets/admin.js", "text/javascript"},
+		{"/assets/sync.js", "text/javascript"},
 	} {
 		aResp, err := http.Get(srv.URL + asset.path)
 		if err != nil || aResp.StatusCode != http.StatusOK || !strings.Contains(aResp.Header.Get("Content-Type"), asset.wantCT) {

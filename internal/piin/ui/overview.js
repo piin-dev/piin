@@ -1,0 +1,310 @@
+// Inbox-first Overview dashboard: vertical project-grouped asks triage, live presence patched in place,
+// active workflow cards with unread & ask badges, recent decisions, and collapsible screenshots.
+
+import { $, AUTONOMY_INFO, state, caps, api, toast } from './state.js';
+import { esc, icon, stripMd, colorFor, formatTime, setHTMLIfChanged } from './markdown.js';
+import { openLightbox, openNewSubroomDialog, openOrCreateProjectBod } from './dialogs.js';
+import { updateMessageInStore } from './store.js';
+
+let hooks = {};
+export function initOverview(h) {
+  hooks = h;
+  wireOverview();
+}
+
+function parseBoardSummary(board) {
+  const text = String(board || '');
+  const kvs = [];
+  const kvRe = /^\s*[-*]\s*\*\*(Manager|Phase|Stage|Goal|当前\s*Manager|阶段|目标)\*\*\s*[:：]\s*(.+)$/i;
+  let total = 0, done = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(kvRe);
+    if (m && kvs.length < 3) {
+      kvs.push({ key: m[1].replace(/^当前\s*/, ''), val: m[2].replace(/[`*_]/g, '').trim() });
+    }
+    if (/^\s*[-*]\s*\[[xX]\]\s+/.test(line)) { total++; done++; }
+    else if (/^\s*[-*]\s*\[\s\]\s+/.test(line)) { total++; }
+  }
+  return { kvs, total, done };
+}
+
+function renderPresenceChipsHTML(presence) {
+  if (!presence || presence.length === 0) {
+    return `<span class="ov-empty ov-empty-inline">当前暂无活跃或蹲守中的 Agent</span>`;
+  }
+  return presence.map(p => {
+    const listen = p.status === 'listening';
+    const rTag = p.rooms?.length ? `#${p.rooms[0]}` : (listen ? '监听中' : formatTime(p.last_seen));
+    return `
+      <span class="ov-agent">
+        <span class="avatar" style="background:${colorFor(p.name)}" aria-hidden="true">${esc(p.name.slice(0, 2))}</span>
+        <span class="dot live ${listen ? 'pulse' : ''}" aria-hidden="true"></span>
+        <strong>${esc(p.name)}</strong>
+        <span class="room-tag">${esc(rTag)}</span>
+      </span>
+    `;
+  }).join('');
+}
+
+// Patches ONLY the presence section inside Overview without rebuilding the entire dashboard!
+export function patchOverviewPresence() {
+  if (state.view !== 'overview') return;
+  const list = state.presence || [];
+  const heading = $('ovPresenceHeading');
+  const box = $('ovPresenceBox');
+  if (heading) heading.textContent = `在线 Agent · ${list.length}`;
+  if (box) setHTMLIfChanged(box, renderPresenceChipsHTML(list));
+}
+
+export function renderOverview() {
+  const host = $('overviewView');
+  const data = state.overview;
+  if (!host || !data) return;
+
+  const allRooms = data.rooms || [];
+  const byName = new Map(allRooms.map(r => [r.name, r]));
+  const effectiveProj = (r) => {
+    const direct = (r?.project || '').trim();
+    if (direct) return direct;
+    if (r?.parent && byName.has(r.parent)) return (byName.get(r.parent).project || '').trim();
+    return '';
+  };
+  const projBuckets = [...new Set(allRooms.map(r => effectiveProj(r) || '__general__'))].sort((a, b) => {
+    if (a === '__general__') return 1;
+    if (b === '__general__') return -1;
+    return a.localeCompare(b);
+  });
+  if (state.overviewProject && !projBuckets.includes(state.overviewProject)) {
+    state.overviewProject = '';
+  }
+  const hasMultiProj = projBuckets.filter(b => b !== '__general__').length > 0 && projBuckets.length >= 2;
+  const roomProject = (roomName) => effectiveProj(byName.get(roomName)) || '__general__';
+  const matchRoom = (roomName) => !state.overviewProject || roomProject(roomName) === state.overviewProject;
+  const rooms = allRooms.filter(r => !state.overviewProject || (effectiveProj(r) || '__general__') === state.overviewProject);
+
+  const activeRealProj = (state.overviewProject && state.overviewProject !== '__general__') ? state.overviewProject : '';
+  const projBarHTML = !hasMultiProj ? '' : `
+    <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
+      <div class="ov-proj-pills">
+        <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
+        ${projBuckets.map(b => {
+          const label = b === '__general__' ? '通用' : b;
+          const cnt = allRooms.filter(r => (effectiveProj(r) || '__general__') === b).length;
+          return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
+        }).join('')}
+      </div>
+      ${activeRealProj && caps().create ? `
+        <div class="ov-proj-actions">
+          <button type="button" class="btn btn-sm" data-project-bod="${esc(activeRealProj)}">${icon('landmark', 'i-sm')}<span>进入/创建 ${esc(activeRealProj)} BoD</span></button>
+          <button type="button" class="btn btn-sm btn-ghost" data-new-subroom="${esc(activeRealProj)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  // Vertical inbox grouped by project (P0-6 — replaces horizontal scroll carousel!)
+  const asks = (data.open_questions || []).filter(q => matchRoom(q.room));
+  let needsHTML = '';
+  if (asks.length === 0) {
+    needsHTML = `
+      <section class="ov-inbox-clear" aria-label="收件箱状态">
+        ${icon('check-circle', 'i-sm glyph-dec')}
+        <span>当前没有待你拍板的提问，各项目 Agent 正在按既定自主度推进。</span>
+      </section>
+    `;
+  } else {
+    const askGroups = new Map();
+    for (const q of asks) {
+      const pk = roomProject(q.room);
+      if (!askGroups.has(pk)) askGroups.set(pk, []);
+      askGroups.get(pk).push(q);
+    }
+    const gKeys = Array.from(askGroups.keys()).sort((a, b) => a === '__general__' ? 1 : (b === '__general__' ? -1 : a.localeCompare(b)));
+    needsHTML = `
+      <section aria-label="待你拍板">
+        <h2 class="ov-h">待你拍板 · ${asks.length}</h2>
+        <div class="ov-inbox-list">
+          ${gKeys.map(gk => {
+            const label = gk === '__general__' ? '通用' : gk;
+            const list = askGroups.get(gk);
+            return `
+              ${gKeys.length > 1 ? `<div class="ov-inbox-group-label">${esc(label)}</div>` : ''}
+              ${list.map(q => `
+                <div class="ov-ask-row">
+                  <button type="button" class="ov-ask-main" data-jump-room="${esc(q.room)}" data-jump-msg="${q.id}">
+                    <div class="needs-meta">
+                      <span><strong>#${esc(q.room)}</strong> · ${esc(q.author)}</span>
+                      <time datetime="${esc(q.created_at)}">${formatTime(q.created_at)}</time>
+                    </div>
+                    <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
+                  </button>
+                  <div class="ov-ask-actions">
+                    <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}" data-ov-reply-author="${esc(q.author)}">去回复</button>
+                    <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="直接标为已解决">已解决</button>
+                  </div>
+                </div>
+              `).join('')}
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  const presence = state.presence?.length ? state.presence : (data.presence || []);
+  const pulseHTML = `
+    <section aria-label="在线 Agent">
+      <h2 id="ovPresenceHeading" class="ov-h">在线 Agent · ${presence.length}</h2>
+      <div id="ovPresenceBox" class="ov-pulse">${renderPresenceChipsHTML(presence)}</div>
+    </section>
+  `;
+
+  const cardsHTML = rooms.length === 0
+    ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个工作流房间。</div>`
+    : `<div class="ov-grid">${rooms.map(r => {
+        const normAuto = r.autonomy === 'via-lead' ? 'ask-on-major' : r.autonomy;
+        const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
+        const modeLabel = r.lead_agent ? `${info.label} · @${r.lead_agent}` : info.label;
+        const parsed = parseBoardSummary(r.board);
+        const pct = parsed.total > 0 ? Math.round((parsed.done / parsed.total) * 100) : 0;
+        const agents = r.active_agents || [];
+        return `
+          <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
+            <div class="ov-card-head">
+              <span class="ov-card-title">
+                <span><span class="room-hash">#</span>${esc(r.name)}</span>
+                ${r.project ? `<span class="token-tag">${esc(r.project)}</span>` : ''}
+              </span>
+              <span class="room-badges">
+                ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
+                ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} 待拍板</span>` : ''}
+              </span>
+            </div>
+            ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
+            ${parsed.kvs.length > 0 ? `
+              <dl class="ov-kv">
+                ${parsed.kvs.map(kv => `<dt>${esc(kv.key)}</dt><dd>${esc(kv.val)}</dd>`).join('')}
+              </dl>
+            ` : ''}
+            ${parsed.total > 0 ? `
+              <div class="ov-progress" aria-label="白板清单进度 ${parsed.done}/${parsed.total}">
+                <div class="ov-bar"><i style="width:${pct}%"></i></div>
+                <span>${parsed.done}/${parsed.total}</span>
+              </div>
+            ` : ''}
+            <div class="ov-card-foot">
+              <div class="ov-stack" aria-hidden="true">
+                ${agents.slice(0, 4).map(a => `<span class="avatar" style="background:${colorFor(a.name)}">${esc(a.name.slice(0, 2))}</span>`).join('')}
+              </div>
+              <span class="ov-card-meta">
+                <span>${esc(modeLabel)}</span>
+                <span>·</span>
+                <span>${r.last_message_at ? formatTime(r.last_message_at) : (r.board_rev > 0 ? `rev ${r.board_rev}` : '空闲')}</span>
+              </span>
+            </div>
+          </button>
+        `;
+      }).join('')}</div>`;
+
+  const decisions = (data.recent_decisions || []).filter(d => matchRoom(d.room)).slice(0, 8);
+  const decHTML = decisions.length === 0
+    ? `<div class="ov-empty">暂无已记为 decision 的决议。</div>`
+    : `<ol class="ov-decisions">${decisions.map(d => `
+        <li>
+          <button type="button" class="ov-dec-btn" data-jump-room="${esc(d.room)}" data-jump-msg="${d.id}">
+            <div class="ov-dec-meta">#${esc(d.room)} · ${esc(d.author)} · <time class="msg-time" datetime="${esc(d.created_at)}">${formatTime(d.created_at)}</time></div>
+            <div class="ov-dec-body">${esc(stripMd(d.body))}</div>
+          </button>
+        </li>
+      `).join('')}</ol>`;
+
+  const wasShotsOpen = Boolean(host.querySelector('.ov-shots-details')?.open);
+  const shots = (data.recent_media || []).filter(a => matchRoom(a.room)).slice(0, 9);
+  const shotsHTML = shots.length === 0 ? '' : `
+    <details class="ov-shots-details" ${wasShotsOpen ? 'open' : ''}>
+      <summary class="ov-h">最近截图 · ${shots.length} <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+      <div class="ov-shots">${shots.map(a => `
+        <button type="button" class="att-img-btn" data-open-img="${esc(a.id)}" data-filename="${esc(a.filename)}">
+          <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+          <div class="att-img-cap">#${esc(a.room)} · ${esc(a.filename)}</div>
+        </button>
+      `).join('')}</div>
+    </details>
+  `;
+
+  host.innerHTML = `
+    <div class="ov-col">
+      ${projBarHTML}
+      ${needsHTML}
+      ${pulseHTML}
+      <section aria-label="活跃房间">
+        <h2 class="ov-h">工作流 · ${rooms.length}</h2>
+        ${cardsHTML}
+      </section>
+      <section aria-label="最近决议">
+        <h2 class="ov-h">最近决议</h2>
+        ${decHTML}
+      </section>
+      ${shotsHTML}
+    </div>
+  `;
+  hooks.hydrateImages?.(host);
+}
+
+function wireOverview() {
+  $('overviewView').addEventListener('click', async (e) => {
+    const projPill = e.target.closest('[data-ov-proj]');
+    if (projPill) {
+      state.overviewProject = projPill.dataset.ovProj;
+      renderOverview();
+      return;
+    }
+    const bodBtn = e.target.closest('[data-project-bod]');
+    if (bodBtn) {
+      openOrCreateProjectBod(bodBtn.dataset.projectBod);
+      return;
+    }
+    const subBtn = e.target.closest('[data-new-subroom]');
+    if (subBtn) {
+      openNewSubroomDialog(subBtn.dataset.newSubroom);
+      return;
+    }
+    const resBtn = e.target.closest('[data-ov-resolve-id]');
+    if (resBtn) {
+      const id = Number(resBtn.dataset.ovResolveId);
+      resBtn.disabled = true;
+      try {
+        const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
+        updateMessageInStore(updated);
+        toast('已标为已解决');
+      } catch (err) {
+        resBtn.disabled = false;
+        toast(err.message);
+      }
+      return;
+    }
+    const repBtn = e.target.closest('[data-ov-reply-id]');
+    if (repBtn) {
+      const room = repBtn.dataset.ovReplyRoom;
+      const id = Number(repBtn.dataset.ovReplyId);
+      const author = repBtn.dataset.ovReplyAuthor;
+      await hooks.jumpToMessage?.(room, id);
+      hooks.primeAskReply?.(id, author, true);
+      return;
+    }
+    const jump = e.target.closest('[data-jump-room]');
+    if (jump) {
+      hooks.jumpToMessage?.(jump.dataset.jumpRoom, Number(jump.dataset.jumpMsg));
+      return;
+    }
+    const card = e.target.closest('[data-ov-room]');
+    if (card) {
+      hooks.selectRoom?.(card.dataset.ovRoom);
+      return;
+    }
+    const imgBtn = e.target.closest('[data-open-img]');
+    if (imgBtn) {
+      openLightbox(imgBtn.dataset.openImg, imgBtn.dataset.filename);
+    }
+  });
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -264,23 +265,26 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		}{out: out, err: wErr}
 	}()
 
-	// Poll /api/rooms until piik-codex shows up as `listening` via /api/events?listen=1.
+	// Poll /api/rooms until piik-codex shows up as `listening` in #piik's active_agents (and ?include=presence).
 	sawListening := false
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/rooms", nil)
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/rooms?include=presence", nil)
 		req.Header.Set("Authorization", "Bearer "+claudeTok)
 		resp, rErr := ts.Client().Do(req)
 		if rErr == nil {
 			var payload struct {
+				Rooms    []piin.RoomSummary   `json:"rooms"`
 				Presence []piin.PresenceEntry `json:"presence"`
 			}
 			_ = json.NewDecoder(resp.Body).Decode(&payload)
 			_ = resp.Body.Close()
-			for _, pr := range payload.Presence {
-				if pr.Name == "piik-codex" && pr.Status == "listening" {
-					sawListening = true
-					break
+			for _, rm := range payload.Rooms {
+				for _, ag := range rm.ActiveAgents {
+					if ag.Name == "piik-codex" && ag.Status == "listening" {
+						sawListening = true
+						break
+					}
 				}
 			}
 			if sawListening {
@@ -290,7 +294,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if !sawListening {
-		t.Fatalf("expected piin watch to register live listening presence via /api/events?listen=1")
+		t.Fatalf("expected piin watch to register live listening presence via /api/wait")
 	}
 
 	// Claude posts into a brand-new sibling sub-room `piik-bod` — Codex's project-scoped watch MUST wake immediately!
@@ -331,8 +335,9 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 	watchSkip, err := captureStdout(t, func() error {
 		return runWatchCmd([]string{"--as", "codex", "--mention-only", "--timeout", "1"})
 	})
-	if err != nil || !strings.Contains(watchSkip, "timed out") {
-		t.Fatalf("expected --mention-only to ignore unmentioned message, got err=%v out=%q", err, watchSkip)
+	var ec exitCodeError
+	if !errors.As(err, &ec) || ec.code != 124 || !strings.Contains(watchSkip, "timed out") {
+		t.Fatalf("expected --mention-only timeout to exit 124, got err=%v out=%q", err, watchSkip)
 	}
 	checkStillUnread, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
@@ -485,7 +490,7 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		}{out: out, err: wErr}
 	}()
 
-	// Wait until watcher shows listening presence.
+	// Wait until watcher shows listening presence in #demo's active_agents.
 	sawListening := false
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -494,14 +499,16 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		resp, rErr := ts.Client().Do(req)
 		if rErr == nil {
 			var payload struct {
-				Presence []piin.PresenceEntry `json:"presence"`
+				Rooms []piin.RoomSummary `json:"rooms"`
 			}
 			_ = json.NewDecoder(resp.Body).Decode(&payload)
 			_ = resp.Body.Close()
-			for _, pr := range payload.Presence {
-				if pr.Name == "watcher" && pr.Status == "listening" {
-					sawListening = true
-					break
+			for _, rm := range payload.Rooms {
+				for _, ag := range rm.ActiveAgents {
+					if ag.Name == "watcher" && ag.Status == "listening" {
+						sawListening = true
+						break
+					}
 				}
 			}
 			if sawListening {
@@ -630,5 +637,189 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for watch to wake on @all in notices:read")
+	}
+}
+
+func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "server-data")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_v05_owner_token_123456"
+	agentTok := "piin_v05_agent_token_123456"
+	peerTok := "piin_v05_peer_token_123456"
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
+		Tokens: []piin.TokenRecord{
+			{Name: "owner", Role: piin.RoleHuman, TokenSHA256: piin.HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}},
+			{Name: "alpha", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(agentTok), Rooms: []string{"proj", "proj-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "beta", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(peerTok), Rooms: []string{"proj", "proj-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := piin.NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	// B3: CLI `piin token revoke --name owner` must refuse to revoke the last admin.
+	if _, err := captureStdout(t, func() error {
+		return runToken([]string{"revoke", "--name", "owner", "--tokens", tokensPath})
+	}); err == nil {
+		t.Fatal("expected CLI token revoke of last admin to fail")
+	}
+
+	profilesPath := filepath.Join(root, "profiles.json")
+	t.Setenv("PIIN_PROFILES_PATH", profilesPath)
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
+	t.Setenv("CODEX_CI", "")
+	t.Setenv("CODEX_SANDBOX", "")
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_AGENT", "")
+	t.Setenv("GEMINI_CLI", "")
+	t.Setenv("PIIN_AS", "")
+
+	projDir := filepath.Join(root, "repos", "proj")
+	_ = os.MkdirAll(projDir, 0o755)
+	origWD, _ := os.Getwd()
+	defer func() { _ = os.Chdir(origWD) }()
+	_ = os.Chdir(projDir)
+
+	// Bind two aliased profiles to the same directory.
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", agentTok, "--room", "proj", "--as", "alpha"})
+	}); err != nil {
+		t.Fatalf("join alpha: %v", err)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", peerTok, "--room", "proj", "--as", "beta"})
+	}); err != nil {
+		t.Fatalf("join beta: %v", err)
+	}
+
+	// B4: Ambiguous directory without --as or harness env must error loudly listing aliases.
+	if _, err := captureStdout(t, func() error { return runWhoami(nil) }); err == nil || !strings.Contains(err.Error(), "alpha") || !strings.Contains(err.Error(), "beta") {
+		t.Fatalf("expected ambiguous profile error listing alpha & beta, got %v", err)
+	}
+
+	// B1: Agent posts ask_human; after beta reads it, beta's `check --quiet` MUST emit 0 bytes (open ask is for human).
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "alpha", "--kind", "ask-human", "Need owner decision"})
+	}); err != nil {
+		t.Fatalf("post ask-human: %v", err)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runReadCmd([]string{"--as", "beta", "proj"})
+	}); err != nil {
+		t.Fatalf("beta read: %v", err)
+	}
+	agentCheck, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "beta", "--quiet"})
+	})
+	if err != nil || agentCheck != "" {
+		t.Fatalf("expected 0 bytes from agent check --quiet while ask_human is open, got err=%v out=%q", err, agentCheck)
+	}
+	// Human owner with 0 unread DOES still see the open ask_human in `check --quiet`.
+	if _, err := captureStdout(t, func() error {
+		return runReadCmd([]string{"--url", ts.URL, "--token", ownerTok, "proj"})
+	}); err != nil {
+		t.Fatalf("owner read: %v", err)
+	}
+	ownerCheck, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--url", ts.URL, "--token", ownerTok, "--all", "--quiet"})
+	})
+	if err != nil || !strings.Contains(ownerCheck, "1 ask_human") {
+		t.Fatalf("expected human check --quiet to report open ask_human, got err=%v out=%q", err, ownerCheck)
+	}
+
+	// B2: `post --resolves 9999` fails loudly and does not insert a message.
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "beta", "--resolves", "9999", "bogus resolve"})
+	}); err == nil {
+		t.Fatal("expected post --resolves 9999 to fail")
+	}
+
+	// DX-1: `piin read` prints board once after update, then skips unchanged board on second read.
+	bFile := filepath.Join(root, "b.md")
+	_ = os.WriteFile(bFile, []byte("# Unique Board Marker XYZ"), 0o600)
+	if _, err := captureStdout(t, func() error {
+		return runBoardCmd([]string{"--as", "alpha", "--set-file", bFile, "--rev", "0"})
+	}); err != nil {
+		t.Fatalf("board set: %v", err)
+	}
+	r1, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj"}) })
+	if err != nil || !strings.Contains(r1, "Unique Board Marker XYZ") {
+		t.Fatalf("expected first read after board change to print board, got err=%v out=%q", err, r1)
+	}
+	r2, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj"}) })
+	if err != nil || strings.Contains(r2, "Unique Board Marker XYZ") || !strings.Contains(r2, "unchanged") {
+		t.Fatalf("expected second read with unchanged board to omit full board, got err=%v out=%q", err, r2)
+	}
+
+	// DX-9: `piin file get` refuses silent overwrite unless -f is passed.
+	srcFile := filepath.Join(root, "sample.txt")
+	_ = os.WriteFile(srcFile, []byte("file-contents-123"), 0o600)
+	upOut, err := captureStdout(t, func() error {
+		return runFileCmd([]string{"upload", "--as", "alpha", "--json", srcFile})
+	})
+	if err != nil {
+		t.Fatalf("file upload: %v", err)
+	}
+	var att piin.AttachmentMeta
+	if err := json.Unmarshal([]byte(upOut), &att); err != nil || att.ID == "" {
+		t.Fatalf("parse uploaded meta: err=%v out=%q", err, upOut)
+	}
+	destFile := filepath.Join(root, "existing.txt")
+	_ = os.WriteFile(destFile, []byte("do-not-clobber"), 0o600)
+	if _, err := captureStdout(t, func() error {
+		return runFileCmd([]string{"get", "--as", "alpha", att.ID, "-o", destFile})
+	}); err == nil {
+		t.Fatal("expected file get without -f to refuse overwriting existing file")
+	}
+	if _, err := captureStdout(t, func() error {
+		return runFileCmd([]string{"get", "--as", "alpha", att.ID, "-o", destFile, "-f"})
+	}); err != nil {
+		t.Fatalf("expected file get -f to overwrite cleanly, got %v", err)
+	}
+
+	// Mention-only no-skip cursor check: unmentioned noise before a mention MUST NOT be marked read!
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "alpha", "noise before mention"})
+	}); err != nil {
+		t.Fatalf("post noise: %v", err)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "alpha", "@beta please inspect"})
+	}); err != nil {
+		t.Fatalf("post mention: %v", err)
+	}
+	wOut, err := captureStdout(t, func() error {
+		return runWaitCmd([]string{"--as", "beta", "--mention-only", "--timeout", "2"})
+	})
+	if err != nil || !strings.Contains(wOut, "please inspect") {
+		t.Fatalf("expected wait --mention-only to return mention, got err=%v out=%q", err, wOut)
+	}
+	// Calling wait --mention-only a SECOND time must NOT spin/re-deliver the same mention (last_notified_id watermark),
+	// while check --quiet MUST still see all 2 unread messages (noise + mention)!
+	wOut2, err := captureStdout(t, func() error {
+		return runWaitCmd([]string{"--as", "beta", "--mention-only", "--timeout", "1"})
+	})
+	var ec2 exitCodeError
+	if !errors.As(err, &ec2) || ec2.code != 124 || !strings.Contains(wOut2, "timed out") {
+		t.Fatalf("expected second wait --mention-only to exit 124 (not re-deliver already-notified mention), got err=%v out=%q", err, wOut2)
+	}
+	checkAfterMention, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "beta", "--quiet"})
+	})
+	if err != nil || !strings.Contains(checkAfterMention, "#proj (2 unread)") {
+		t.Fatalf("expected mention-only NOT to advance cursor past unmentioned noise, got err=%v out=%q", err, checkAfterMention)
 	}
 }

@@ -11,48 +11,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
-
-// Permission constants for fine-grained principal capabilities.
-const (
-	PermRead  = "read"
-	PermPost  = "post"
-	PermBoard = "board"
-	PermAdmin = "admin"
-)
-
-// Role constants distinguish humans from automated agents in UI/presence.
-const (
-	RoleHuman = "human"
-	RoleAgent = "agent"
-)
-
-var validSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
-// ValidRoomName checks whether a room slug is safe and canonical.
-func ValidRoomName(name string) bool {
-	return validSlugRe.MatchString(name)
-}
-
-// ValidPrincipalName checks whether a principal handle is safe and canonical.
-func ValidPrincipalName(name string) bool {
-	return validSlugRe.MatchString(name)
-}
-
-// ValidPerm checks whether a permission name is recognized.
-func ValidPerm(perm string) bool {
-	switch perm {
-	case PermRead, PermPost, PermBoard, PermAdmin:
-		return true
-	default:
-		return false
-	}
-}
 
 // TokenRecord is the on-disk JSON schema for a single token in tokens.json.
 // Only sha256 hashes of bearer tokens are stored on disk.
@@ -67,82 +30,6 @@ type TokenRecord struct {
 // TokensFile is the JSON structure of tokens.json.
 type TokensFile struct {
 	Tokens []TokenRecord `json:"tokens"`
-}
-
-// Principal represents an authenticated caller bound strictly to its Bearer token.
-type Principal struct {
-	Name  string   `json:"name"`
-	Role  string   `json:"role"`
-	Rooms []string `json:"rooms"`
-	Perms []string `json:"perms"`
-}
-
-// ParseRoomGrant splits a TokenRecord room entry into its glob pattern and optional read-only cap.
-// Supported forms: "*", "piik", "piik-*", "notices:read", "piik-*:read", "*:read".
-// Unknown suffixes after ':' fail validation loudly so typos never silently broaden access.
-func ParseRoomGrant(raw string) (pattern string, readOnly bool, ok bool) {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	if s == "" {
-		return "", false, false
-	}
-	if idx := strings.IndexByte(s, ':'); idx >= 0 {
-		if s[idx+1:] != PermRead {
-			return "", false, false
-		}
-		pattern = s[:idx]
-		readOnly = true
-	} else {
-		pattern = s
-	}
-	if pattern == "" || strings.Contains(pattern, ":") {
-		return "", false, false
-	}
-	return pattern, readOnly, true
-}
-
-// CanAccessRoom checks whether the principal's room grant list permits accessing room.
-func (p *Principal) CanAccessRoom(room string) bool {
-	for _, entry := range p.Rooms {
-		pat, _, ok := ParseRoomGrant(entry)
-		if ok && matchGlob(pat, room) {
-			return true
-		}
-	}
-	return false
-}
-
-// HasRoomPerm checks whether the principal has perm on room, honoring per-room ":read" caps.
-// When multiple entries match room, the union of granted permissions applies.
-func (p *Principal) HasRoomPerm(room, perm string) bool {
-	if !p.HasPerm(perm) {
-		return false
-	}
-	for _, entry := range p.Rooms {
-		pat, readOnly, ok := ParseRoomGrant(entry)
-		if !ok || !matchGlob(pat, room) {
-			continue
-		}
-		if perm == PermRead || !readOnly {
-			return true
-		}
-	}
-	return false
-}
-
-// HasWildcardRooms reports whether the principal has broad "*" (or "*:read") room access.
-func (p *Principal) HasWildcardRooms() bool {
-	for _, entry := range p.Rooms {
-		pat, _, ok := ParseRoomGrant(entry)
-		if ok && pat == "*" {
-			return true
-		}
-	}
-	return false
-}
-
-// HasPerm checks whether the principal has the requested permission.
-func (p *Principal) HasPerm(perm string) bool {
-	return slices.Contains(p.Perms, perm)
 }
 
 // GenerateToken returns a cryptographically random bearer token with a readable prefix.
@@ -254,20 +141,20 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 	for i, rec := range records {
 		name := strings.TrimSpace(rec.Name)
 		if !ValidPrincipalName(name) {
-			return nil, fmt.Errorf("tokens[%d]: invalid principal name %q (expected [a-z0-9][a-z0-9._-]{0,63})", i, rec.Name)
+			return nil, fmt.Errorf("%w: tokens[%d]: invalid principal name %q (expected [a-z0-9][a-z0-9._-]{0,63})", ErrInvalidInput, i, rec.Name)
 		}
 		if _, dup := seenNames[name]; dup {
-			return nil, fmt.Errorf("tokens[%d]: duplicate principal name %q", i, name)
+			return nil, fmt.Errorf("%w: tokens[%d]: duplicate principal name %q", ErrConflict, i, name)
 		}
 		seenNames[name] = struct{}{}
 
 		hashHex := strings.ToLower(strings.TrimSpace(rec.TokenSHA256))
 		hashBytes, err := hex.DecodeString(hashHex)
 		if err != nil || len(hashBytes) != sha256.Size {
-			return nil, fmt.Errorf("tokens[%d] (%s): invalid token_sha256", i, name)
+			return nil, fmt.Errorf("%w: tokens[%d] (%s): invalid token_sha256", ErrInvalidInput, i, name)
 		}
 		if _, dup := seenHashes[hashHex]; dup {
-			return nil, fmt.Errorf("tokens[%d] (%s): duplicate token_sha256", i, name)
+			return nil, fmt.Errorf("%w: tokens[%d] (%s): duplicate token_sha256", ErrConflict, i, name)
 		}
 		seenHashes[hashHex] = struct{}{}
 
@@ -276,7 +163,7 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 			role = RoleAgent
 		}
 		if role != RoleHuman && role != RoleAgent {
-			return nil, fmt.Errorf("tokens[%d] (%s): invalid role %q", i, name, role)
+			return nil, fmt.Errorf("%w: tokens[%d] (%s): invalid role %q", ErrInvalidInput, i, name, role)
 		}
 
 		perms := rec.Perms
@@ -287,7 +174,7 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 			for _, perm := range perms {
 				perm = strings.ToLower(strings.TrimSpace(perm))
 				if !ValidPerm(perm) {
-					return nil, fmt.Errorf("tokens[%d] (%s): unknown perm %q (expected read|post|board|admin)", i, name, perm)
+					return nil, fmt.Errorf("%w: tokens[%d] (%s): unknown perm %q (expected read|post|board|admin)", ErrInvalidInput, i, name, perm)
 				}
 				if !slices.Contains(cleanPerms, perm) {
 					cleanPerms = append(cleanPerms, perm)
@@ -298,13 +185,13 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 
 		rooms := rec.Rooms
 		if len(rooms) == 0 {
-			return nil, fmt.Errorf("tokens[%d] (%s): rooms list cannot be empty", i, name)
+			return nil, fmt.Errorf("%w: tokens[%d] (%s): rooms list cannot be empty", ErrInvalidInput, i, name)
 		}
 		cleanRooms := make([]string, 0, len(rooms))
 		for _, entry := range rooms {
 			pat, readOnly, ok := ParseRoomGrant(entry)
 			if !ok {
-				return nil, fmt.Errorf("tokens[%d] (%s): invalid room grant %q (use room/glob or <room>:read)", i, name, entry)
+				return nil, fmt.Errorf("%w: tokens[%d] (%s): invalid room grant %q (use room/glob or <room>:read)", ErrInvalidInput, i, name, entry)
 			}
 			norm := pat
 			if readOnly {
@@ -382,7 +269,6 @@ func (a *Authenticator) Authenticate(rawToken string) (*Principal, bool) {
 	if rawToken == "" {
 		return nil, false
 	}
-	// Best-effort hot reload; deletion fails closed, transient parse error keeps last valid snapshot.
 	_ = a.reloadIfNeeded(false)
 
 	digest := sha256.Sum256([]byte(rawToken))
@@ -418,25 +304,12 @@ func (a *Authenticator) AuthenticateRequest(r *http.Request) (*Principal, error)
 	return p, nil
 }
 
-// RoomMember is a minimal ACL-safe principal summary returned for @mention autocomplete.
-type RoomMember struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
-}
-
 // ListPrincipals returns all configured principals (metadata only, never token hashes).
 func (a *Authenticator) ListPrincipals() []Principal {
 	_ = a.reloadIfNeeded(false)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	out := make([]Principal, 0, len(a.entries))
-	for _, e := range a.entries {
-		p := e.principal
-		p.Rooms = slices.Clone(p.Rooms)
-		p.Perms = slices.Clone(p.Perms)
-		out = append(out, p)
-	}
-	return out
+	return clonePrincipals(a.entries)
 }
 
 // ListRoomMembers returns only principals permitted to access room (name + role only, zero ACL leak).
@@ -451,6 +324,54 @@ func (a *Authenticator) ListRoomMembers(room string) []RoomMember {
 		}
 	}
 	return out
+}
+
+func clonePrincipals(entries []compiledEntry) []Principal {
+	out := make([]Principal, 0, len(entries))
+	for _, e := range entries {
+		p := e.principal
+		p.Rooms = slices.Clone(p.Rooms)
+		p.Perms = slices.Clone(p.Perms)
+		out = append(out, p)
+	}
+	return out
+}
+
+func findCompiledPrincipal(entries []compiledEntry, handle string) (Principal, error) {
+	for _, e := range entries {
+		if e.principal.Name == handle {
+			p := e.principal
+			p.Rooms = slices.Clone(p.Rooms)
+			p.Perms = slices.Clone(p.Perms)
+			return p, nil
+		}
+	}
+	return Principal{}, fmt.Errorf("internal error locating principal %q", handle)
+}
+
+func findRecordIndex(recs []TokenRecord, handle string) int {
+	for i := range recs {
+		if strings.ToLower(strings.TrimSpace(recs[i].Name)) == handle {
+			return i
+		}
+	}
+	return -1
+}
+
+func countAdmins(entries []compiledEntry) int {
+	n := 0
+	for _, e := range entries {
+		if !e.principal.HasPerm(PermAdmin) {
+			continue
+		}
+		for _, r := range e.principal.Rooms {
+			if _, ro, ok := ParseRoomGrant(r); ok && !ro {
+				n++
+				break
+			}
+		}
+	}
+	return n
 }
 
 func (a *Authenticator) loadRecordsForWriteLocked() ([]TokenRecord, error) {
@@ -480,14 +401,35 @@ func (a *Authenticator) loadRecordsForWriteLocked() ([]TokenRecord, error) {
 	return recs, nil
 }
 
-func (a *Authenticator) commitRecordsLocked(recs []TokenRecord) error {
-	entries, err := compileRecords(recs)
+// mutate is the single writer for tokens.json: locks writeMu, loads records, applies fn,
+// validates schema + last-admin invariant, writes atomically, and updates memory.
+func (a *Authenticator) mutate(requireAdmin bool, fn func([]TokenRecord) ([]TokenRecord, error)) ([]compiledEntry, error) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+
+	recs, err := a.loadRecordsForWriteLocked()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	beforeEntries, _ := compileRecords(recs)
+	hadAdmin := countAdmins(beforeEntries) > 0
+	next, err := fn(recs)
+	if err != nil {
+		return nil, err
+	}
+	if len(next) == 0 {
+		return nil, fmt.Errorf("%w: refusing to leave zero tokens", ErrInvalidInput)
+	}
+	entries, err := compileRecords(next)
+	if err != nil {
+		return nil, err
+	}
+	if requireAdmin && hadAdmin && countAdmins(entries) == 0 {
+		return nil, fmt.Errorf("%w: at least one admin principal must remain", ErrInvalidInput)
 	}
 	if a.filePath != "" {
-		if err := WriteTokensAtomic(a.filePath, TokensFile{Tokens: recs}); err != nil {
-			return err
+		if err := WriteTokensAtomic(a.filePath, TokensFile{Tokens: next}); err != nil {
+			return nil, err
 		}
 		info, _ := os.Stat(a.filePath)
 		a.mu.Lock()
@@ -498,53 +440,29 @@ func (a *Authenticator) commitRecordsLocked(recs []TokenRecord) error {
 			a.fileSize = info.Size()
 		}
 		a.mu.Unlock()
-		return nil
+		return entries, nil
 	}
 	a.mu.Lock()
 	a.entries = entries
 	a.mu.Unlock()
-	return nil
-}
-
-func countAdmins(entries []compiledEntry) int {
-	n := 0
-	for _, e := range entries {
-		if !e.principal.HasPerm(PermAdmin) {
-			continue
-		}
-		for _, r := range e.principal.Rooms {
-			if _, ro, ok := ParseRoomGrant(r); ok && !ro {
-				n++
-				break
-			}
-		}
-	}
-	return n
+	return entries, nil
 }
 
 // CreateToken issues a new Bearer token (or replaces when replace=true) and writes tokens.json atomically.
 func (a *Authenticator) CreateToken(name, role string, rooms, perms []string, replace bool) (Principal, string, error) {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if !ValidPrincipalName(handle) {
-		return Principal{}, "", fmt.Errorf("invalid principal name %q (use lowercase letters, digits, -, _, .)", name)
+		return Principal{}, "", fmt.Errorf("%w: invalid principal name %q (use lowercase letters, digits, -, _, .)", ErrInvalidInput, name)
 	}
 	r := strings.ToLower(strings.TrimSpace(role))
 	if r == "" {
 		r = RoleAgent
 	}
 	if len(rooms) == 0 {
-		return Principal{}, "", errors.New("rooms cannot be empty")
+		return Principal{}, "", fmt.Errorf("%w: rooms cannot be empty", ErrInvalidInput)
 	}
 	if len(perms) == 0 {
 		perms = []string{PermRead, PermPost, PermBoard}
-	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	recs, err := a.loadRecordsForWriteLocked()
-	if err != nil {
-		return Principal{}, "", err
 	}
 	rawTok, err := GenerateToken()
 	if err != nil {
@@ -558,176 +476,93 @@ func (a *Authenticator) CreateToken(name, role string, rooms, perms []string, re
 		Perms:       slices.Clone(perms),
 	}
 
-	replaced := false
-	for i := range recs {
-		if strings.ToLower(strings.TrimSpace(recs[i].Name)) == handle {
+	entries, err := a.mutate(true, func(recs []TokenRecord) ([]TokenRecord, error) {
+		if idx := findRecordIndex(recs, handle); idx >= 0 {
 			if !replace {
-				return Principal{}, "", fmt.Errorf("principal %q already exists", handle)
+				return nil, fmt.Errorf("%w: principal %q already exists", ErrConflict, handle)
 			}
-			recs[i] = rec
-			replaced = true
-			break
+			recs[idx] = rec
+			return recs, nil
 		}
-	}
-	if !replaced {
-		recs = append(recs, rec)
-	}
-
-	entries, err := compileRecords(recs)
+		return append(recs, rec), nil
+	})
 	if err != nil {
 		return Principal{}, "", err
 	}
-	if countAdmins(entries) == 0 {
-		return Principal{}, "", errors.New("at least one admin principal must remain")
-	}
-	if err := a.commitRecordsLocked(recs); err != nil {
-		return Principal{}, "", err
-	}
-	for _, e := range entries {
-		if e.principal.Name == handle {
-			return e.principal, rawTok, nil
-		}
-	}
-	return Principal{}, "", errors.New("internal error locating created principal")
+	p, err := findCompiledPrincipal(entries, handle)
+	return p, rawTok, err
 }
 
 // UpdateToken updates a principal's role, rooms, and/or perms without invalidating its current Bearer token.
 func (a *Authenticator) UpdateToken(name string, role *string, rooms, perms []string) (Principal, error) {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if handle == "" {
-		return Principal{}, errors.New("principal name is required")
+		return Principal{}, fmt.Errorf("%w: principal name is required", ErrInvalidInput)
 	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	recs, err := a.loadRecordsForWriteLocked()
+	entries, err := a.mutate(true, func(recs []TokenRecord) ([]TokenRecord, error) {
+		idx := findRecordIndex(recs, handle)
+		if idx == -1 {
+			return nil, fmt.Errorf("%w: principal %q not found", ErrNotFound, handle)
+		}
+		if role != nil {
+			recs[idx].Role = strings.ToLower(strings.TrimSpace(*role))
+		}
+		if rooms != nil {
+			recs[idx].Rooms = slices.Clone(rooms)
+		}
+		if perms != nil {
+			recs[idx].Perms = slices.Clone(perms)
+		}
+		return recs, nil
+	})
 	if err != nil {
 		return Principal{}, err
 	}
-	idx := -1
-	for i := range recs {
-		if strings.ToLower(strings.TrimSpace(recs[i].Name)) == handle {
-			idx = i
-			break
-		}
-	}
-	if idx == -1 {
-		return Principal{}, fmt.Errorf("principal %q not found", handle)
-	}
-	if role != nil {
-		recs[idx].Role = strings.ToLower(strings.TrimSpace(*role))
-	}
-	if rooms != nil {
-		recs[idx].Rooms = slices.Clone(rooms)
-	}
-	if perms != nil {
-		recs[idx].Perms = slices.Clone(perms)
-	}
-
-	entries, err := compileRecords(recs)
-	if err != nil {
-		return Principal{}, err
-	}
-	if countAdmins(entries) == 0 {
-		return Principal{}, errors.New("refusing to remove admin permission from the last admin principal")
-	}
-	if err := a.commitRecordsLocked(recs); err != nil {
-		return Principal{}, err
-	}
-	for _, e := range entries {
-		if e.principal.Name == handle {
-			return e.principal, nil
-		}
-	}
-	return Principal{}, errors.New("internal error locating updated principal")
+	return findCompiledPrincipal(entries, handle)
 }
 
 // RotateToken generates a fresh Bearer token for an existing principal, immediately invalidating the old one.
 func (a *Authenticator) RotateToken(name string) (Principal, string, error) {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if handle == "" {
-		return Principal{}, "", errors.New("principal name is required")
-	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	recs, err := a.loadRecordsForWriteLocked()
-	if err != nil {
-		return Principal{}, "", err
-	}
-	idx := -1
-	for i := range recs {
-		if strings.ToLower(strings.TrimSpace(recs[i].Name)) == handle {
-			idx = i
-			break
-		}
-	}
-	if idx == -1 {
-		return Principal{}, "", fmt.Errorf("principal %q not found", handle)
+		return Principal{}, "", fmt.Errorf("%w: principal name is required", ErrInvalidInput)
 	}
 	rawTok, err := GenerateToken()
 	if err != nil {
 		return Principal{}, "", err
 	}
-	recs[idx].TokenSHA256 = HashToken(rawTok)
-
-	entries, err := compileRecords(recs)
+	entries, err := a.mutate(false, func(recs []TokenRecord) ([]TokenRecord, error) {
+		idx := findRecordIndex(recs, handle)
+		if idx == -1 {
+			return nil, fmt.Errorf("%w: principal %q not found", ErrNotFound, handle)
+		}
+		recs[idx].TokenSHA256 = HashToken(rawTok)
+		return recs, nil
+	})
 	if err != nil {
 		return Principal{}, "", err
 	}
-	if err := a.commitRecordsLocked(recs); err != nil {
-		return Principal{}, "", err
-	}
-	for _, e := range entries {
-		if e.principal.Name == handle {
-			return e.principal, rawTok, nil
-		}
-	}
-	return Principal{}, "", errors.New("internal error locating rotated principal")
+	p, err := findCompiledPrincipal(entries, handle)
+	return p, rawTok, err
 }
 
 // RevokeToken removes a principal immediately; refuses to revoke actorSelf or the last remaining admin.
 func (a *Authenticator) RevokeToken(name, actorSelf string) error {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if handle == "" {
-		return errors.New("principal name is required")
+		return fmt.Errorf("%w: principal name is required", ErrInvalidInput)
 	}
 	if actorSelf != "" && strings.EqualFold(handle, strings.TrimSpace(actorSelf)) {
-		return errors.New("cannot revoke your own active session token")
+		return fmt.Errorf("%w: cannot revoke your own active session token", ErrInvalidInput)
 	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	recs, err := a.loadRecordsForWriteLocked()
-	if err != nil {
-		return err
-	}
-	kept := make([]TokenRecord, 0, len(recs))
-	found := false
-	for _, r := range recs {
-		if strings.ToLower(strings.TrimSpace(r.Name)) == handle {
-			found = true
-			continue
+	_, err := a.mutate(true, func(recs []TokenRecord) ([]TokenRecord, error) {
+		idx := findRecordIndex(recs, handle)
+		if idx == -1 {
+			return nil, fmt.Errorf("%w: principal %q not found", ErrNotFound, handle)
 		}
-		kept = append(kept, r)
-	}
-	if !found {
-		return fmt.Errorf("principal %q not found", handle)
-	}
-	if len(kept) == 0 {
-		return errors.New("refusing to revoke the last remaining token")
-	}
-	entries, err := compileRecords(kept)
-	if err != nil {
-		return err
-	}
-	if countAdmins(entries) == 0 {
-		return errors.New("refusing to revoke the last remaining admin principal")
-	}
-	return a.commitRecordsLocked(kept)
+		return append(recs[:idx], recs[idx+1:]...), nil
+	})
+	return err
 }
 
 // GrantRoomAccess atomically applies a room grant (read | write | revoke) across the selected
@@ -735,14 +570,11 @@ func (a *Authenticator) RevokeToken(name, actorSelf string) error {
 func (a *Authenticator) GrantRoomAccess(room, mode string, principals []string) ([]Principal, int, error) {
 	targetRoom := strings.ToLower(strings.TrimSpace(room))
 	if !ValidRoomPattern(targetRoom) {
-		return nil, 0, fmt.Errorf("invalid room pattern %q", room)
+		return nil, 0, fmt.Errorf("%w: invalid room pattern %q", ErrInvalidInput, room)
 	}
 	m := strings.ToLower(strings.TrimSpace(mode))
 	if m != "read" && m != "write" && m != "revoke" {
-		return nil, 0, fmt.Errorf("invalid mode %q (expected read | write | revoke)", mode)
-	}
-	if len(principals) == 0 {
-		return nil, 0, errors.New("select at least one principal")
+		return nil, 0, fmt.Errorf("%w: invalid mode %q (expected read | write | revoke)", ErrInvalidInput, mode)
 	}
 	wantSet := make(map[string]struct{}, len(principals))
 	for _, pName := range principals {
@@ -751,102 +583,55 @@ func (a *Authenticator) GrantRoomAccess(room, mode string, principals []string) 
 		}
 	}
 	if len(wantSet) == 0 {
-		return nil, 0, errors.New("select at least one principal")
-	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	recs, err := a.loadRecordsForWriteLocked()
-	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("%w: select at least one principal", ErrInvalidInput)
 	}
 
 	readEntry := targetRoom + ":" + PermRead
 	updated := 0
-	for i := range recs {
-		handle := strings.ToLower(strings.TrimSpace(recs[i].Name))
-		if _, ok := wantSet[handle]; !ok {
-			continue
-		}
-		// Leave full-wildcard "*" principals untouched when granting a narrower room.
-		hasFullWildcard := false
-		for _, r := range recs[i].Rooms {
-			if pat, ro, ok := ParseRoomGrant(r); ok && pat == "*" && !ro {
-				hasFullWildcard = true
-				break
-			}
-		}
-		if hasFullWildcard && (m == "read" || m == "write") {
-			continue
-		}
-
-		next := make([]string, 0, len(recs[i].Rooms)+1)
-		for _, r := range recs[i].Rooms {
-			pat, _, ok := ParseRoomGrant(r)
-			if ok && pat == targetRoom {
+	entries, err := a.mutate(true, func(recs []TokenRecord) ([]TokenRecord, error) {
+		for i := range recs {
+			handle := strings.ToLower(strings.TrimSpace(recs[i].Name))
+			if _, ok := wantSet[handle]; !ok {
 				continue
 			}
-			next = append(next, r)
-		}
-		switch m {
-		case "read":
-			next = append(next, readEntry)
-		case "write":
-			next = append(next, targetRoom)
-		case "revoke":
-			if len(next) == 0 {
-				return nil, 0, fmt.Errorf("cannot revoke %q from %q: principal would have no remaining rooms", targetRoom, recs[i].Name)
+			hasFullWildcard := false
+			for _, r := range recs[i].Rooms {
+				if pat, ro, ok := ParseRoomGrant(r); ok && pat == "*" && !ro {
+					hasFullWildcard = true
+					break
+				}
+			}
+			if hasFullWildcard && (m == "read" || m == "write") {
+				continue
+			}
+
+			next := make([]string, 0, len(recs[i].Rooms)+1)
+			for _, r := range recs[i].Rooms {
+				pat, _, ok := ParseRoomGrant(r)
+				if ok && pat == targetRoom {
+					continue
+				}
+				next = append(next, r)
+			}
+			switch m {
+			case "read":
+				next = append(next, readEntry)
+			case "write":
+				next = append(next, targetRoom)
+			case "revoke":
+				if len(next) == 0 {
+					return nil, fmt.Errorf("%w: cannot revoke %q from %q: principal would have no remaining rooms", ErrInvalidInput, targetRoom, recs[i].Name)
+				}
+			}
+			if !slices.Equal(recs[i].Rooms, next) {
+				recs[i].Rooms = next
+				updated++
 			}
 		}
-		if !slices.Equal(recs[i].Rooms, next) {
-			recs[i].Rooms = next
-			updated++
-		}
-	}
-
-	entries, err := compileRecords(recs)
+		return recs, nil
+	})
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := a.commitRecordsLocked(recs); err != nil {
-		return nil, 0, err
-	}
-	out := make([]Principal, 0, len(entries))
-	for _, e := range entries {
-		p := e.principal
-		p.Rooms = slices.Clone(p.Rooms)
-		p.Perms = slices.Clone(p.Perms)
-		out = append(out, p)
-	}
-	return out, updated, nil
-}
-
-// matchGlob matches simple '*' wildcards iteratively in O(n*m) without backtracking explosions.
-func matchGlob(pattern, value string) bool {
-	if pattern == "*" {
-		return true
-	}
-	p, v := 0, 0
-	starIdx, matchIdx := -1, 0
-	for v < len(value) {
-		if p < len(pattern) && pattern[p] == value[v] {
-			p++
-			v++
-		} else if p < len(pattern) && pattern[p] == '*' {
-			starIdx = p
-			matchIdx = v
-			p++
-		} else if starIdx != -1 {
-			p = starIdx + 1
-			matchIdx++
-			v = matchIdx
-		} else {
-			return false
-		}
-	}
-	for p < len(pattern) && pattern[p] == '*' {
-		p++
-	}
-	return p == len(pattern)
+	return clonePrincipals(entries), updated, nil
 }

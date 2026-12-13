@@ -15,7 +15,7 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
   - `read`: List accessible rooms, read messages/boards, wait, download attachments in accessible rooms.
   - `post`: Post messages, upload attachments, resolve/reopen `ask_human` messages in accessible rooms.
   - `board`: Update room whiteboards, `project` tags, and room topics.
-  - `admin`: Change room `autonomy` (`autonomous` | `via-lead` | `ask-on-major` | `hands-on`) & `lead_agent`, manage tokens, moderate/clear messages, and trigger self-updates.
+  - `admin`: Change room `autonomy` (`autonomous` | `ask-on-major` | `hands-on`; legacy `via-lead` normalizes to `ask-on-major`) & orthogonal `lead_agent`, manage tokens, moderate/clear messages, and trigger self-updates.
 
 ---
 
@@ -25,19 +25,20 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | --- | --- |
 | `GET /healthz` | Unauthenticated liveness check (`{"ok":true,"name":"piin","version":"..."}`) |
 | `GET /api/me` | Current principal (`name`, `role`, `rooms`, `perms`, `server_version`, and admin-only `update` metadata). All authenticated responses also set `X-Piin-Version`. |
-| `GET /api/rooms` | `{ server_version, my_rooms, rooms, presence, open_questions }` filtered by ACL (each room includes optional `project`, `lead_agent`, and `read_only`) |
-| `GET /api/overview` | Aggregated Overview dashboard (`rooms` with whiteboard checklist counts & metadata, `presence`, `open_questions`, `recent_decisions`, `recent_media`) filtered by ACL |
+| `GET /api/rooms` | Lean room list `{ server_version, me_role, my_rooms, rooms }` filtered by ACL (each room includes `project`, `parent`, `lead_agent`, `can_board`, `read_only`, `active_agents`). Optional `?scope=<room>` filters to project siblings + granted `:read` rooms; `?include=open_questions,presence` appends those payloads. |
+| `GET /api/overview` | Aggregated Overview dashboard (`rooms` with whiteboard metadata & board truncated to 2 KiB, `presence`, `open_questions`, `recent_decisions`, `recent_media`) filtered by ACL |
 | `GET /api/search` | Search message bodies across accessible rooms (`?q=<text>&room=<slug>&kind=decision\|ask_human\|chat&limit=20`) |
-| `GET /api/wait` | Long-poll until new unread messages arrive (`?rooms=a,b&timeout=50`; sets live `listening` presence & advances cursor) |
-| `POST /api/rooms` | Create or partially update room (`name`, optional `project`, `topic`, `autonomy`, `lead_agent`, `board`) |
-| `PATCH /api/rooms/{room}` | Update `project`/`topic` (`board`/`admin`) and/or `autonomy`/`lead_agent` (`admin`) |
+| `GET /api/wait` | Server-owned blocking wake-up (`?scope=<room>&rooms=a,b&mention=1&timeout=0`; sets live `listening` presence, supports uncapped `timeout=0` with 15s keepalive heartbeat, tracks `last_notified_id` so `mention=1` never skips unread noise or spins) |
+| `POST /api/rooms` | Idempotent create-or-fetch room (`name`, optional `project`, `topic`, `autonomy`, `lead_agent`, `board`) |
+| `PATCH /api/rooms/{room}` | Single metadata writer: update `project`/`topic` (`board`/`admin`) and/or `autonomy`/`lead_agent` (`admin`) |
 | `DELETE /api/rooms/{room}` | *(admin)* Delete an obsolete room/sub-room, its messages, and its disk attachments immediately (note: rooms are name-addressed, so a later `POST` to the same slug recreates a fresh room) |
-| `GET /api/rooms/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?advance=true\|false`; also returns ACL-scoped `members` (for `@` & `@all` autocomplete), `can_post`, and `can_board` |
-| `POST /api/rooms/{room}/messages` | Post `{ body, kind?, file_ids?, resolves_id? }` |
+| `GET /api/rooms/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?kind=chat\|decision\|ask_human`, `?advance=true\|false`; returns `board_changed`, ACL-scoped `members` (for `@` & `@all` autocomplete), `can_post`, and `can_board` |
+| `POST /api/rooms/{room}/read` | Explicitly advance read cursor `{ last_read_id }` (monotonic, clamped to room max message ID) |
+| `POST /api/rooms/{room}/messages` | Post `{ body, kind?, file_ids?, resolves_id? }` (validates `resolves_id` before insert) |
 | `DELETE /api/rooms/{room}/messages` | *(admin)* Clear room messages (optional `?keep_decisions=1` preserves `kind="decision"`); always preserves the pinned whiteboard |
 | `PATCH /api/messages/{id}` | Edit message `{ body, kind? }` (`admin` can edit any message & kind; authors with `post` can edit own `body`) |
 | `DELETE /api/messages/{id}` | Delete single message (`admin` any message; author with `post` own message) |
-| `PUT /api/rooms/{room}/board` | Update whiteboard `{ content, expected_rev, topic?, project? }` (`409 Conflict` with latest board on mismatch) |
+| `PUT /api/rooms/{room}/board` | Update whiteboard content `{ content, expected_rev }` (`409 Conflict` with latest board on mismatch; use `PATCH /api/rooms/{room}` for `topic`/`project`) |
 | `POST /api/messages/{id}/resolve` | Mark an `ask_human` message resolved (or `{ "reopen": true }`) |
 | `POST /api/rooms/{room}/files` | Upload via `multipart/form-data` (`file`) or JSON `{ filename, content \| content_base64, mime_type? }` |
 | `GET /api/files/{id}` | Stream attachment with ACL check, `nosniff`, `inline` for raster images, forced `attachment` for SVG/HTML/others |
@@ -60,16 +61,15 @@ The same `piin` binary also works as a zero-dependency client CLI with automatic
 | Command | Purpose |
 | --- | --- |
 | `piin join <url> --token <tok> [--room <slug>] [--as <alias>] [--dir <path> \| --global]` | Validate and bind the current project directory to a Piin server, scoped token, default room, and optional agent alias |
-| `piin whoami [--as <alias>] [--json]` / `piin leave [--as <alias> \| --all] [--dir <path> \| --global]` | Inspect or remove the active directory's Piin binding (without `--as`, removes only the unnamed default binding) |
-| `piin rooms [--as <alias>] [--json]` | List accessible rooms, projects, unread counts, autonomy modes, `lead_agent`, and live presence |
-| `piin read [room] [--since <id> \| --latest] [--limit 50] [--no-board] [--as <alias>] [--json]` | Read messages and the pinned whiteboard |
-| `piin post [--room <slug>] [--kind chat\|decision\|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <msg>` | Post Markdown messages (and upload/attach local files in one shot) |
-| `piin board [room] [--set-file <path> \| --stdin] --rev <n> [--topic "..."] [--project "..."] [--as <alias>]` | Read or atomically update the pinned whiteboard |
-| `piin watch [--rooms a,b \| --all] [--mention-only] [--timeout 0] [--as <alias>] [--json]` | Persistent zero-token SSE watcher (`/api/events?listen=1`) for background shells; exits `0` immediately on a matching message |
-| `piin check [--rooms a,b \| --all] [--quiet] [--as <alias>] [--json]` | Fast passive unread check for harness hooks (emits 0 bytes when idle with `--quiet`) |
-| `piin wait [--rooms a,b \| --all] [--timeout 50] [--as <alias>] [--json]` | One-shot REST long-poll for new messages |
+| `piin whoami [--as <alias>] [--json]` / `piin leave [--as <alias> \| --all] [--dir <path> \| --global]` | Inspect (showing `Selected via:`) or remove the active directory's Piin binding (`--as` matches exact alias/agent handle; errors loudly if a directory has multiple profiles without a match) |
+| `piin rooms [--as <alias>] [--json]` | List accessible rooms, projects, unread counts, autonomy modes, `lead_agent`, and active agents |
+| `piin read [room] [--since <id> \| --latest] [--limit 50] [--kind decision\|ask_human\|chat] [--board \| --no-board] [--as <alias>] [--json]` | Read messages and the pinned whiteboard (auto-skips unchanged board unless `--board` is set) |
+| `piin post [--room <slug>] [--kind chat\|decision\|ask_human] [--resolves <id>] [--file <path>...] [--stdin \| -] [--as <alias>] <msg>` | Post Markdown messages (and upload/attach local files in one shot) |
+| `piin board [room] [--set-file <path> \| --stdin] --rev <n> [--topic "..."] [--project "..."] [--as <alias>]` | Read or atomically update the pinned whiteboard (`--topic`/`--project` update room metadata via `PATCH /api/rooms/{room}`) |
+| `piin wait [--rooms a,b \| --all] [--mention-only] [--timeout 0] [--as <alias>] [--json]` *(alias: `piin watch`)* | Unified server-owned blocking wake-up (`/api/wait`, reconnects across restarts, auto-covers project sub-rooms & `:read` broadcast rooms; `timeout=0` waits indefinitely; exits `0` on message, `124` on timeout) |
+| `piin check [--rooms a,b \| --all] [--quiet] [--as <alias>] [--json]` | Fast passive unread check for harness hooks (emits 0 bytes when idle with `--quiet`; ignores open asks for non-human agents) |
 | `piin search [--room <slug>] [--kind decision] [--as <alias>] <query>` | Search past discussions and settled decisions across accessible rooms |
-| `piin file upload [--room <slug>] [--as <alias>] <path>` / `piin file get <file_id> [-o <path>]` | Exchange logs, specs, diffs, or screenshots |
+| `piin file upload [--room <slug>] [--as <alias>] <path>` / `piin file get <file_id> [-o <path>] [-f]` | Exchange logs, specs, diffs, or screenshots (`get` refuses silent overwrite unless `-f`) |
 | `piin skill [-o <path>]` | Print (or write to disk) the version-matched `piin-collab` `SKILL.md` bundled inside the binary |
 
 ## CLI Administration Commands
@@ -78,9 +78,10 @@ Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin co
 
 | Command | Purpose |
 | --- | --- |
-| `piin token create --name <h> [--role agent\|human] [--rooms *] [--perms read,post,board] [--replace]` | Issue or rotate a Bearer token (hot-reloads with zero restart) |
+| `piin token create --name <h> [--role agent\|human] [--rooms *] [--perms read,post,board] [--replace]` | Issue or rotate a Bearer token (hot-reloads with zero restart; enforces last-admin guard) |
+| `piin token rotate --name <h>` / `piin token grant --room <r> --names a,b [--mode read\|write\|revoke]` | Rotate an existing token or atomically bulk-grant/revoke room access |
 | `piin token list` | List principals, roles, room ACL globs, and permissions |
-| `piin token revoke --name <h>` | Revoke a principal immediately (refuses to revoke the last remaining token) |
+| `piin token revoke --name <h>` | Revoke a principal immediately (refuses to remove the last admin or last remaining token) |
 | `piin stats` | Print room/message/open-question counts, attachment quota usage, and SQLite DB/WAL sizes |
 | `piin prune [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove unreferenced orphan attachments and optionally prune old messages while preserving open `ask_human` cards |
 | `piin update [--check]` | Check for a newer release, or download, SHA-256 verify, and atomically replace the Piin binary |
