@@ -78,7 +78,7 @@ func NewMCPServer(store *Store, p *Principal) *mcp.Server {
 
 	// 2. read — read incremental messages + pinned whiteboard for a room.
 	type readInput struct {
-		Room         string `json:"room" jsonschema:"Room slug to read (e.g. piik-dev, bod)"`
+		Room         string `json:"room" jsonschema:"Room slug to read (e.g. bod, dev)"`
 		SinceID      *int64 `json:"since_id,omitempty" jsonschema:"Optional message ID to read after (0 = from beginning; omit to use your saved unread cursor)"`
 		Limit        int    `json:"limit,omitempty" jsonschema:"Max messages to return (default 50, max 200)"`
 		IncludeBoard *bool  `json:"include_board,omitempty" jsonschema:"Include pinned room whiteboard (default true)"`

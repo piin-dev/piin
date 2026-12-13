@@ -37,6 +37,8 @@ export const NUDGES = {
 export const state = {
   token: localStorage.getItem(TOKEN_KEY) || '',
   me: null,
+  view: 'room',
+  overview: null,
   rooms: [],
   openQuestions: [],
   presence: [],
@@ -203,14 +205,17 @@ export function syncDesktopPanelPref() {
 }
 
 export function parseHash() {
+  if (location.hash === '#overview') return { view: 'overview' };
   const m = location.hash.match(/^#room\/([a-z0-9][a-z0-9._-]{0,63})(?:\/(\d+))?$/);
   if (!m) return null;
-  return { room: m[1], msgId: m[2] ? Number(m[2]) : 0 };
+  return { view: 'room', room: m[1], msgId: m[2] ? Number(m[2]) : 0 };
 }
 
 export function updateDocumentTitle() {
   const n = state.openQuestions.length;
   const prefix = n > 0 ? `(${n}) ` : '';
-  const roomPart = state.currentRoom ? `#${state.currentRoom} · ` : '';
-  document.title = `${prefix}${roomPart}Piin`;
+  const part = state.view === 'overview'
+    ? '总览 · '
+    : (state.currentRoom ? `#${state.currentRoom} · ` : '');
+  document.title = `${prefix}${part}Piin`;
 }

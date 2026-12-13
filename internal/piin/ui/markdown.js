@@ -108,7 +108,17 @@ export function renderMarkdown(raw) {
     const bq = line.match(/^>\s?(.*)$/);
     if (bq) { closeList(); out.push(`<blockquote>${renderInline(bq[1])}</blockquote>`); continue; }
     const ul = line.match(/^\s*[-*]\s+(.+)$/);
-    if (ul) { if (inList !== 'ul') { closeList(); out.push('<ul>'); inList = 'ul'; } out.push(`<li>${renderInline(ul[1])}</li>`); continue; }
+    if (ul) {
+      if (inList !== 'ul') { closeList(); out.push('<ul>'); inList = 'ul'; }
+      const chk = ul[1].match(/^\[([ xX])\]\s+(.+)$/);
+      if (chk) {
+        const done = chk[1].toLowerCase() === 'x';
+        out.push(`<li class="md-task${done ? ' done' : ''}"><span class="md-chk" aria-hidden="true">${done ? '✓' : ''}</span><span>${renderInline(chk[2])}</span></li>`);
+      } else {
+        out.push(`<li>${renderInline(ul[1])}</li>`);
+      }
+      continue;
+    }
     const ol = line.match(/^\s*\d+\.\s+(.+)$/);
     if (ol) { if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${renderInline(ol[1])}</li>`); continue; }
     if (!line.trim()) { closeList(); continue; }

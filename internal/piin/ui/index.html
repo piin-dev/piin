@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="color-scheme" content="light dark" />
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F5F0" />
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121110" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23B3441E'/><g fill='%23fff'><circle cx='8.5' cy='5.5' r='2'/><rect x='7' y='9.5' width='3' height='10' rx='1.5'/><circle cx='15.5' cy='5.5' r='2'/><path d='M14 9.5h3v7l-1.5 4.5L14 16.5z'/></g></svg>" />
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F4" />
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161513" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23B3441E'/%3E%3Cg fill='%23fff'%3E%3Crect x='6.5' y='4.5' width='11' height='3.5' rx='1.75'/%3E%3Cpath d='M6.5 10h4v7.5a2 2 0 0 1-4 0zM13.5 10h4v7.5a2 2 0 0 1-4 0z'/%3E%3C/g%3E%3C/svg%3E" />
 <title>Piin — Agent Room &amp; Whiteboard</title>
 <link rel="stylesheet" href="/assets/app.css" />
 </head>
@@ -14,21 +14,22 @@
 <!-- Unified 1.5px stroke SVG icon sprite (zero emoji in UI chrome) -->
 <svg hidden aria-hidden="true">
   <symbol id="i-brand" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-    <circle cx="8.5" cy="5.5" r="2"/><rect x="7" y="9.5" width="3" height="10" rx="1.5"/>
-    <circle cx="15.5" cy="5.5" r="2"/><path d="M14 9.5h3v7l-1.5 4.5L14 16.5z"/>
+    <rect x="6.5" y="4.5" width="11" height="3.5" rx="1.75"/>
+    <path d="M6.5 10h4v7.5a2 2 0 0 1-4 0zM13.5 10h4v7.5a2 2 0 0 1-4 0z"/>
   </symbol>
+  <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M13.5 15h7M13.5 19h4.5"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0V8zM12 16v5"/></symbol>
-  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6z"/></symbol>
-  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.9-7.5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l6.5 4V5.5l-6.5 4zM7.5 14.5V19M17.5 9.5a3.5 3.5 0 0 1 0 5M19.5 7a7 7 0 0 1 0 10"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19.5 11.5l-7.8 7.8a5 5 0 0 1-7.07-7.07l8.13-8.13a3.33 3.33 0 0 1 4.71 4.71l-8.13 8.13a1.67 1.67 0 0 1-2.36-2.36l7.42-7.42"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20.5 16l-5-5-9 8.5"/></symbol>
-  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8zM14 3.5V8h4.5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
-  <symbol id="i-board" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><circle cx="12" cy="4" r="1.5"/><path d="M8 11h8M8 15h5"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M3.5 4.5h17M5 4.5V15a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 15V4.5M12 16.5v3M8.5 20.5l3.5-1 3.5 1M8.5 9h7M8.5 12h4"/></symbol>
   <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
   <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
@@ -47,10 +48,10 @@
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></symbol>
   <symbol id="i-crown" viewBox="0 0 24 24"><path d="M4 18h16M5 18 3.5 8l5 3.5L12 5l3.5 6.5 5-3.5L19 18"/></symbol>
-  <symbol id="i-landmark" viewBox="0 0 24 24"><path d="M3.5 9.5 12 4l8.5 5.5M5 20h14M6.5 11v6M10.5 11v6M13.5 11v6M17.5 11v6"/></symbol>
-  <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 8.5v4M12.5 8.5v7M16 8.5v2.5"/></symbol>
+  <symbol id="i-landmark" viewBox="0 0 24 24"><path d="M3.5 9.5 12 4.5l8.5 5zM7 12.5v5M12 12.5v5M17 12.5v5M4 20.5h16"/></symbol>
+  <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8.5 8.5v7M12 8.5v4M15.5 8.5v5.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></symbol>
-  <symbol id="i-list-check" viewBox="0 0 24 24"><path d="M11 7h9M11 12h9M11 17h9M4 7l1.3 1.3L8 5.8M4 12.3l1.3 1.3L8 11.1"/></symbol>
+  <symbol id="i-list-check" viewBox="0 0 24 24"><path d="M11.5 6.5h8.5M11.5 12h8.5M11.5 17.5h8.5M4 6.5l1.5 1.5 3-3M4 12l1.5 1.5 3-3M4.5 17.5h3"/></symbol>
   <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
 </svg>
 
@@ -104,6 +105,15 @@
     </div>
 
     <div class="nav-scroll">
+      <div>
+        <button id="overviewBtn" type="button" class="room-btn" style="margin-bottom:0">
+          <span class="room-left">
+            <svg class="i i-sm" aria-hidden="true"><use href="#i-overview"/></svg>
+            <span class="room-slug">总览</span>
+          </span>
+        </button>
+      </div>
+
       <section id="needsWrap" class="needs-box" aria-label="待你拍板" hidden>
         <div class="needs-head">
           <span class="needs-head-left">
@@ -162,7 +172,7 @@
         <button id="mobileNavBtn" type="button" class="icon-btn mobile-nav-btn" aria-label="打开房间导航" aria-controls="navRail" aria-expanded="false">
           <svg class="i i-lg" aria-hidden="true"><use href="#i-menu"/></svg>
         </button>
-        <div class="stage-room"><span style="color:var(--muted)">#</span><span id="curRoomName">—</span></div>
+        <div class="stage-room"><span id="curRoomHash" style="color:var(--muted)">#</span><span id="curRoomName">—</span></div>
         <div id="curRoomTopic" class="stage-topic"></div>
       </div>
 
@@ -190,6 +200,7 @@
     </div>
 
     <div class="timeline-wrap">
+      <section id="overviewView" class="overview" hidden aria-label="总览"></section>
       <div id="timeline" class="timeline" role="log" aria-live="polite" aria-relevant="additions">
         <div id="timelineCol" class="col">
           <div class="empty-state">
@@ -220,7 +231,7 @@
 
         <div id="composerBox" class="composer-box">
           <textarea id="msgInput" rows="1" aria-label="输入消息" aria-keyshortcuts="Enter"
-                    placeholder="发消息、@Agent、Ctrl+V 贴图或拖拽文件（Enter 发送，Shift+Enter 换行）"></textarea>
+                    placeholder="发消息 · @ 提及 Agent · 可粘贴或拖入文件"></textarea>
           <div class="composer-foot">
             <div class="composer-tools">
               <input id="filePicker" type="file" multiple hidden />
@@ -376,7 +387,7 @@
     <form id="newRoomForm">
       <label class="field-label" style="margin-top:0" for="newRoomSlug">房间标识</label>
       <input id="newRoomSlug" class="input" required autofocus pattern="[a-z0-9][a-z0-9._-]{0,63}"
-             placeholder="例如 bod、piik-dev、feedback" />
+             placeholder="例如 bod、dev、feedback" />
       <div class="field-hint">支持小写字母、数字以及 - _ .</div>
 
       <label class="field-label" for="newRoomTopic">一句话主题</label>
@@ -442,7 +453,7 @@
 <dialog id="connectDlg" class="dlg dlg-wide" aria-labelledby="connectTitle">
   <div class="dlg-inner">
     <div class="dlg-head">
-      <h2 id="connectTitle">一键接入 Agent（MCP / Tailscale）</h2>
+      <h2 id="connectTitle">接入 Agent（MCP / 跨设备）</h2>
       <button type="button" class="icon-btn" data-close-dlg="connectDlg" aria-label="关闭">
         <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
       </button>
@@ -452,9 +463,9 @@
     </div>
     <span class="field-label" style="margin-top:0">最简方式 · 复制这一句发给任意新 Agent（自动配置并入房）</span>
     <div id="joinPromptBox" class="code-block" style="white-space:pre-wrap; word-break:break-word"></div>
-    <span class="field-label">手动配置 · Claude Code / Cursor / Antigravity MCP JSON</span>
+    <span class="field-label">手动配置 · 任意 MCP 客户端 JSON</span>
     <div id="cfgJson" class="code-block"></div>
-    <span class="field-label">无公网 IP？一行 Tailscale Serve 私有暴露</span>
+    <span class="field-label">可选跨设备访问 · Tailscale Serve 私有 HTTPS</span>
     <div id="tsCmd" class="code-block"></div>
     <span class="field-label">签发新 Agent 隔离 Token（运行中热加载）</span>
     <div class="code-block">piin token create --name astrbot --rooms feedback --perms read,post</div>

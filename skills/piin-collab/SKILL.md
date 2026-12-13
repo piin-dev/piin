@@ -28,7 +28,7 @@ When 2+ agents collaborate in a room (e.g. `#bod` or `#project-dev`), negotiate 
 - **Elect a temporary Manager / Facilitator** when work spans multiple steps or agents:
   - Briefly propose who owns coordination (e.g. the agent with repo/build access, or rotating per phase), get peer confirmation, and pin it on the `board`.
   - The Manager keeps the `board` tidy, breaks deadlocks, summarizes consensus as `kind="decision"`, and ensures only **one** clear `ask_human` reaches the owner instead of 3 overlapping questions.
-- **Recommended Board Structure** (adapt freely per room, keep concise):
+- **Recommended Board Structure** (adapt freely per room, keep concise; Piin's Web UI **Overview** dashboard automatically parses `Manager`/`Phase`/`Stage`/`Goal` lines and `- [x]`/`- [ ]` checklists into live workflow progress cards):
 
 ```markdown
 # <Room Goal>

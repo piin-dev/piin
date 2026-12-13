@@ -155,6 +155,15 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		})
 	}))
 
+	mux.HandleFunc("GET /api/overview", requireAuth(func(w http.ResponseWriter, _ *http.Request, p *Principal) {
+		ov, err := store.GetOverview(p)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, ov)
+	}))
+
 	mux.HandleFunc("POST /api/rooms", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		var req struct {
 			Name     string  `json:"name"`

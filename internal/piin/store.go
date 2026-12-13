@@ -74,6 +74,21 @@ type RoomSummary struct {
 	ActiveAgents   []PresenceEntry `json:"active_agents,omitempty"`
 }
 
+// OverviewRoom extends RoomSummary with the room's pinned Markdown whiteboard for dashboard cards.
+type OverviewRoom struct {
+	RoomSummary
+	Board string `json:"board"`
+}
+
+// OverviewResult aggregates cross-room workflows, presence, open questions, decisions, and visual artifacts.
+type OverviewResult struct {
+	Rooms           []OverviewRoom   `json:"rooms"`
+	Presence        []PresenceEntry  `json:"presence"`
+	OpenQuestions   []Message        `json:"open_questions"`
+	RecentDecisions []Message        `json:"recent_decisions"`
+	RecentMedia     []AttachmentMeta `json:"recent_media"`
+}
+
 // RoomDetail holds full room metadata including the pinned Markdown board.
 type RoomDetail struct {
 	Name           string `json:"name"`
@@ -282,6 +297,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
 CREATE INDEX IF NOT EXISTS idx_messages_open_asks ON messages(room, id) WHERE kind = 'ask_human' AND resolved_at = '';
+CREATE INDEX IF NOT EXISTS idx_messages_decisions ON messages(room, id) WHERE kind = 'decision';
 
 CREATE TABLE IF NOT EXISTS attachments (
 	id TEXT PRIMARY KEY,
@@ -927,6 +943,113 @@ LIMIT 100
 	}
 	defer rows.Close()
 	return s.scanMessages(rows, p)
+}
+
+// GetOverview returns a single-shot, ACL-scoped cross-room dashboard payload for the Web UI Overview.
+func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
+	summaries, err := s.ListRooms(p)
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	openQuestions, err := s.ListOpenQuestions(p)
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	res := OverviewResult{
+		Rooms:           make([]OverviewRoom, 0, len(summaries)),
+		Presence:        s.Presence(p),
+		OpenQuestions:   openQuestions,
+		RecentDecisions: []Message{},
+		RecentMedia:     []AttachmentMeta{},
+	}
+	if len(summaries) == 0 {
+		return res, nil
+	}
+
+	roomNames := make([]string, len(summaries))
+	args := make([]any, len(summaries))
+	for i, r := range summaries {
+		roomNames[i] = r.Name
+		args[i] = r.Name
+	}
+	ph := sqlInPlaceholders(len(roomNames))
+
+	boards := make(map[string]string, len(roomNames))
+	bRows, err := s.db.Query(fmt.Sprintf(`SELECT name, board FROM rooms WHERE name IN (%s)`, ph), args...)
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	for bRows.Next() {
+		var name, board string
+		if err := bRows.Scan(&name, &board); err != nil {
+			_ = bRows.Close()
+			return OverviewResult{}, err
+		}
+		boards[name] = board
+	}
+	if err := bRows.Err(); err != nil {
+		_ = bRows.Close()
+		return OverviewResult{}, err
+	}
+	_ = bRows.Close()
+
+	for _, r := range summaries {
+		res.Rooms = append(res.Rooms, OverviewRoom{
+			RoomSummary: r,
+			Board:       boards[r.Name],
+		})
+	}
+
+	dRows, err := s.db.Query(fmt.Sprintf(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+FROM messages
+WHERE room IN (%s) AND kind = 'decision'
+ORDER BY id DESC
+LIMIT 8
+`, ph), args...)
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	decisions, err := s.scanMessages(dRows, p)
+	_ = dRows.Close()
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	if decisions != nil {
+		res.RecentDecisions = decisions
+	}
+
+	aRows, err := s.db.Query(fmt.Sprintf(`
+SELECT id, room, uploader, filename, mime_type, size_bytes, sha256, created_at
+FROM attachments
+WHERE room IN (%s)
+ORDER BY created_at DESC
+LIMIT 24
+`, ph), args...)
+	if err != nil {
+		return OverviewResult{}, err
+	}
+	for aRows.Next() {
+		var a AttachmentMeta
+		if err := aRows.Scan(&a.ID, &a.Room, &a.Uploader, &a.Filename, &a.MIMEType, &a.SizeBytes, &a.SHA256, &a.CreatedAt); err != nil {
+			_ = aRows.Close()
+			return OverviewResult{}, err
+		}
+		a.IsImage = IsSafeInlineImage(a.MIMEType)
+		if a.IsImage {
+			res.RecentMedia = append(res.RecentMedia, a)
+			if len(res.RecentMedia) >= 9 {
+				break
+			}
+		}
+	}
+	if err := aRows.Err(); err != nil {
+		_ = aRows.Close()
+		return OverviewResult{}, err
+	}
+	_ = aRows.Close()
+
+	return res, nil
 }
 
 // ReadRoom reads messages from a room in either forward (SinceID/saved cursor) or tail (Latest/BeforeID) mode.

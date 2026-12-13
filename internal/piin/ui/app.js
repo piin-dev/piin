@@ -14,7 +14,8 @@ import {
   renderNav, renderPresence, renderStageEmpty, renderStageHeader,
   renderHeaderBadges, renderRoomPanel, matchesFilter, renderTimelineFull,
   renderMessageHTML, hydrateImages, syncSendState, renderPendingFiles,
-  renderResolvingBar, syncComposerMode, autoGrowInput, renderQuickSwitcher
+  renderResolvingBar, syncComposerMode, autoGrowInput, renderQuickSwitcher,
+  renderOverview
 } from './render.js';
 
 // --- Theme & Auth Callbacks ---
@@ -23,6 +24,19 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (!localStorage.getItem(THEME_KEY)) syncThemeUI();
 });
 state.onUnauthorized = (msg) => showLogin(msg);
+
+function navigateOverview(replace = false) {
+  if (location.hash === '#overview') {
+    selectOverview();
+    return;
+  }
+  if (replace) {
+    history.replaceState(null, '', '#overview');
+    selectOverview();
+  } else {
+    location.hash = '#overview';
+  }
+}
 
 function navigateTo(room, msgId = 0, replace = false) {
   const hash = msgId ? `#room/${room}/${msgId}` : `#room/${room}`;
@@ -90,7 +104,9 @@ async function bootstrap() {
   await refreshRoomsImmediate();
 
   const target = parseHash();
-  if (target && state.rooms.some(r => r.name === target.room)) {
+  if (target?.view === 'overview') {
+    await selectOverview();
+  } else if (target?.room && state.rooms.some(r => r.name === target.room)) {
     await selectRoom(target.room, target.msgId);
   } else if (state.rooms.length > 0) {
     navigateTo(state.rooms[0].name, 0, true);
@@ -117,9 +133,53 @@ async function refreshRoomsImmediate() {
     renderNav();
     updateDocumentTitle();
     renderHeaderBadges();
+    if (state.view === 'overview') refreshOverviewImmediate().catch(() => {});
   } finally {
     state.refreshInFlight = false;
     if (state.refreshDirty) scheduleRefreshRooms(400);
+  }
+}
+
+async function refreshOverviewImmediate() {
+  const data = await api('/api/overview');
+  state.overview = data;
+  if (state.view === 'overview') renderOverview();
+}
+
+async function selectOverview() {
+  if (state.boardEditing && state.boardDirty) {
+    if (!confirm('白板有未保存的修改，确定切换到总览并放弃编辑吗？')) {
+      if (state.currentRoom) history.replaceState(null, '', `#room/${state.currentRoom}`);
+      return;
+    }
+  }
+  const seq = ++state.navSeq;
+  state.view = 'overview';
+  state.boardEditing = false;
+  state.boardDirty = false;
+  closeSheet(false);
+
+  $('appView').classList.add('overview-mode');
+  $('curRoomHash').hidden = true;
+  $('curRoomName').textContent = '总览';
+  $('curRoomTopic').textContent = '跨房间工作流、在线阵容、决议与截图';
+  $('curRoomTopic').hidden = false;
+  $('stageControls').hidden = true;
+  $('composerWrap').hidden = true;
+  $('timeline').hidden = true;
+  $('newMsgPill').hidden = true;
+  $('overviewView').hidden = false;
+  renderNav();
+  updateDocumentTitle();
+
+  try {
+    const data = await api('/api/overview');
+    if (seq !== state.navSeq || state.view !== 'overview') return;
+    state.overview = data;
+    renderOverview();
+  } catch (err) {
+    if (seq !== state.navSeq) return;
+    $('overviewView').innerHTML = `<div class="empty-state"><h2>加载总览失败</h2><p>${esc(err.message)}</p></div>`;
   }
 }
 
@@ -132,7 +192,7 @@ async function selectRoom(name, highlightMsgID = 0) {
   }
 
   const seq = ++state.navSeq;
-  if (name === state.currentRoom && state.messages.length > 0 && highlightMsgID) {
+  if (state.view === 'room' && name === state.currentRoom && state.messages.length > 0 && highlightMsgID) {
     await jumpToMessage(highlightMsgID);
     return;
   }
@@ -140,15 +200,21 @@ async function selectRoom(name, highlightMsgID = 0) {
   const prevSummary = state.rooms.find(r => r.name === name);
   const prevUnread = prevSummary ? prevSummary.unread_count : 0;
 
+  state.view = 'room';
   state.currentRoom = name;
   state.boardEditing = false;
   state.boardDirty = false;
   state.resolvesID = 0;
   state.resolvesMeta = null;
   state.unseenBelow = 0;
+  $('appView').classList.remove('overview-mode');
+  $('overviewView').hidden = true;
+  $('timeline').hidden = false;
+  $('curRoomHash').hidden = false;
   $('newMsgPill').hidden = true;
   renderResolvingBar();
   closeSheet(false);
+  syncDesktopPanelPref();
 
   revokeThumbs($('lightboxDlg').open && state.lightboxFile ? state.lightboxFile.id : null);
 
@@ -355,6 +421,10 @@ function handleSSEChunk(chunk) {
       state.presenceSig = sig;
       state.presence = ev.presence;
       renderPresence();
+      if (state.view === 'overview' && state.overview) {
+        state.overview.presence = ev.presence;
+        renderOverview();
+      }
     }
     return;
   }
@@ -733,7 +803,34 @@ $('headerAskBtn').addEventListener('click', () => {
 });
 
 window.addEventListener('resize', () => { if (isDesktop3Pane() && state.activeSheet) closeSheet(false); syncDesktopPanelPref(); });
-window.addEventListener('hashchange', () => { const t = parseHash(); if (t) selectRoom(t.room, t.msgId); });
+window.addEventListener('hashchange', () => {
+  const t = parseHash();
+  if (!t) return;
+  if (t.view === 'overview') selectOverview();
+  else selectRoom(t.room, t.msgId);
+});
+
+$('overviewBtn').addEventListener('click', () => navigateOverview());
+$('overviewView').addEventListener('click', async e => {
+  const imgBtn = e.target.closest('[data-open-img]');
+  if (imgBtn) {
+    const fid = imgBtn.dataset.openImg, fname = imgBtn.dataset.filename;
+    try {
+      const { url, blob } = await fetchThumb(fid);
+      state.lightboxFile = { id: fid, filename: fname, blob };
+      $('lightboxImg').src = url;
+      $('lightboxImg').alt = fname;
+      $('lightboxCap').textContent = fname;
+      $('lightboxDlg').setAttribute('aria-label', fname);
+      $('lightboxDlg').showModal();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const jump = e.target.closest('[data-jump-room]');
+  if (jump) { navigateTo(jump.dataset.jumpRoom, Number(jump.dataset.jumpMsg)); return; }
+  const card = e.target.closest('[data-ov-room]');
+  if (card) navigateTo(card.dataset.ovRoom);
+});
 
 $('roomsList').addEventListener('click', e => { const b = e.target.closest('[data-room]'); if (b) navigateTo(b.dataset.room); });
 $('needsList').addEventListener('click', e => { const b = e.target.closest('[data-jump-room]'); if (b) navigateTo(b.dataset.jumpRoom, Number(b.dataset.jumpMsg)); });

@@ -6,7 +6,17 @@ import {
   dayKey, dayLabel, setHTMLIfChanged, renderMarkdown
 } from './markdown.js';
 
+function stripMd(s) {
+  return String(s || '').replace(/[`*_~]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 export function renderNav() {
+  const ovBtn = $('overviewBtn');
+  if (ovBtn) {
+    if (state.view === 'overview') ovBtn.setAttribute('aria-current', 'page');
+    else ovBtn.removeAttribute('aria-current');
+  }
+
   const needs = state.openQuestions || [];
   if (needs.length > 0) {
     $('needsWrap').hidden = false;
@@ -17,7 +27,7 @@ export function renderNav() {
           <span>#${esc(q.room)} · ${esc(q.author)}</span>
           <time datetime="${esc(q.created_at)}">${formatTime(q.created_at)}</time>
         </div>
-        <div class="needs-text">${esc(q.body.replace(/\s+/g, ' '))}</div>
+        <div class="needs-text">${esc(stripMd(q.body))}</div>
       </button>
     `).join('') + (needs.length > 5 ? `<div style="font-size:var(--fs-meta);color:var(--ask-ink);padding:5px 4px 1px">还有 ${needs.length - 5} 个待拍板</div>` : '');
     setHTMLIfChanged($('needsList'), html);
@@ -28,7 +38,7 @@ export function renderNav() {
   const roomsHTML = state.rooms.length === 0
     ? `<div style="padding:8px 6px;font-size:var(--fs-meta);color:var(--muted)">暂无房间，点上方「+」新建</div>`
     : state.rooms.map(r => {
-        const isCurrent = r.name === state.currentRoom;
+        const isCurrent = state.view === 'room' && r.name === state.currentRoom;
         const badges = [];
         const srBits = [];
         if (r.open_questions > 0) {
@@ -377,4 +387,138 @@ export function renderQuickSwitcher() {
         </button>
       `).join('');
   if (list.length > 0) $('qsInput').setAttribute('aria-activedescendant', `qs-opt-${state.qsIdx}`);
+}
+
+function parseBoardSummary(board) {
+  const text = String(board || '');
+  const kvs = [];
+  const kvRe = /^\s*[-*]\s*\*\*(Manager|Phase|Stage|Goal|当前\s*Manager|阶段|目标)\*\*\s*[:：]\s*(.+)$/i;
+  let total = 0, done = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(kvRe);
+    if (m && kvs.length < 3) {
+      kvs.push({ key: m[1].replace(/^当前\s*/, ''), val: m[2].replace(/[`*_]/g, '').trim() });
+    }
+    if (/^\s*[-*]\s*\[[xX]\]\s+/.test(line)) { total++; done++; }
+    else if (/^\s*[-*]\s*\[\s\]\s+/.test(line)) { total++; }
+  }
+  return { kvs, total, done };
+}
+
+export function renderOverview() {
+  const host = $('overviewView');
+  const data = state.overview;
+  if (!host || !data) return;
+
+  const asks = data.open_questions || [];
+  const needsHTML = asks.length === 0 ? '' : `
+    <h2 class="ov-h">待你拍板 · ${asks.length}</h2>
+    <section class="ov-needs" aria-label="待你拍板">
+      ${asks.map(q => `
+        <button type="button" class="ov-ask" data-jump-room="${esc(q.room)}" data-jump-msg="${q.id}">
+          <div class="needs-meta">
+            <span>#${esc(q.room)} · ${esc(q.author)}</span>
+            <time datetime="${esc(q.created_at)}">${formatTime(q.created_at)}</time>
+          </div>
+          <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
+        </button>
+      `).join('')}
+    </section>
+  `;
+
+  const presence = data.presence || [];
+  const pulseHTML = `
+    <h2 class="ov-h">在线 Agent · ${presence.length}</h2>
+    <section class="ov-pulse" aria-label="在线 Agent">
+      ${presence.length === 0
+        ? `<span class="ov-empty" style="margin-top:0">当前暂无活跃或蹲守中的 Agent</span>`
+        : presence.map(p => {
+            const listen = p.status === 'listening';
+            const rTag = p.rooms?.length ? `#${p.rooms[0]}` : (listen ? '监听中' : formatTime(p.last_seen));
+            return `
+              <span class="ov-agent">
+                <span class="avatar" style="background:${colorFor(p.name)}" aria-hidden="true">${esc(p.name.slice(0, 2))}</span>
+                <span class="dot live ${listen ? 'pulse' : ''}" aria-hidden="true"></span>
+                <strong>${esc(p.name)}</strong>
+                <span class="room-tag">${esc(rTag)}</span>
+              </span>
+            `;
+          }).join('')}
+    </section>
+  `;
+
+  const rooms = data.rooms || [];
+  const cardsHTML = rooms.length === 0
+    ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个工作流房间。</div>`
+    : `<div class="ov-grid">${rooms.map(r => {
+        const info = AUTONOMY_INFO[r.autonomy] || AUTONOMY_INFO['ask-on-major'];
+        const parsed = parseBoardSummary(r.board);
+        const pct = parsed.total > 0 ? Math.round((parsed.done / parsed.total) * 100) : 0;
+        const agents = r.active_agents || [];
+        return `
+          <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
+            <div class="ov-card-head">
+              <span><span style="color:var(--muted);font-weight:500">#</span>${esc(r.name)}</span>
+              <span class="pill">${esc(info.label)}</span>
+            </div>
+            ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
+            ${parsed.kvs.length > 0 ? `
+              <dl class="ov-kv">
+                ${parsed.kvs.map(kv => `<dt>${esc(kv.key)}</dt><dd>${esc(kv.val)}</dd>`).join('')}
+              </dl>
+            ` : ''}
+            ${parsed.total > 0 ? `
+              <div class="ov-progress" aria-label="白板清单进度 ${parsed.done}/${parsed.total}">
+                <div class="ov-bar"><i style="width:${pct}%"></i></div>
+                <span>${parsed.done}/${parsed.total}</span>
+              </div>
+            ` : ''}
+            <div class="ov-card-foot">
+              <div class="ov-stack" aria-hidden="true">
+                ${agents.slice(0, 4).map(a => `<span class="avatar" style="background:${colorFor(a.name)}">${esc(a.name.slice(0, 2))}</span>`).join('')}
+              </div>
+              <span style="display:inline-flex;align-items:center;gap:8px">
+                ${r.open_questions > 0 ? `<span style="color:var(--ask-ink);font-weight:600">${r.open_questions} 待拍板</span>` : ''}
+                <span>${r.last_message_at ? formatTime(r.last_message_at) : (r.board_rev > 0 ? `rev ${r.board_rev}` : '空闲')}</span>
+              </span>
+            </div>
+          </button>
+        `;
+      }).join('')}</div>`;
+
+  const decisions = (data.recent_decisions || []).slice(0, 8);
+  const decHTML = decisions.length === 0
+    ? `<div class="ov-empty">暂无已记为 decision 的决议。</div>`
+    : `<ol class="ov-decisions">${decisions.map(d => `
+        <li>
+          <button type="button" class="ov-dec-btn" data-jump-room="${esc(d.room)}" data-jump-msg="${d.id}">
+            <div class="ov-dec-meta">#${esc(d.room)} · ${esc(d.author)} · <time class="msg-time" style="margin-left:0" datetime="${esc(d.created_at)}">${formatTime(d.created_at)}</time></div>
+            <div class="ov-dec-body">${esc(stripMd(d.body))}</div>
+          </button>
+        </li>
+      `).join('')}</ol>`;
+
+  const shots = (data.recent_media || []).slice(0, 9);
+  const shotsHTML = shots.length === 0
+    ? `<div class="ov-empty">暂无上传的图片或截图。</div>`
+    : `<div class="ov-shots">${shots.map(a => `
+        <button type="button" class="att-img-btn" data-open-img="${esc(a.id)}" data-filename="${esc(a.filename)}">
+          <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+          <div class="att-img-cap">#${esc(a.room)} · ${esc(a.filename)}</div>
+        </button>
+      `).join('')}</div>`;
+
+  host.innerHTML = `
+    <div class="ov-col">
+      ${needsHTML}
+      ${pulseHTML}
+      <h2 class="ov-h">工作流 · ${rooms.length}</h2>
+      ${cardsHTML}
+      <div class="ov-split">
+        <section><h2 class="ov-h">最近决议</h2>${decHTML}</section>
+        <section><h2 class="ov-h">最近截图</h2>${shotsHTML}</section>
+      </div>
+    </div>
+  `;
+  hydrateImages(host);
 }
