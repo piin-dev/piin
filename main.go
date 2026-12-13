@@ -87,6 +87,14 @@ func main() {
 		if err := runWaitCmd(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "watch":
+		if err := runWatchCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "check":
+		if err := runCheckCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "search":
 		if err := runSearchCmd(os.Args[2:]); err != nil {
 			fatal(err)
@@ -130,31 +138,39 @@ Server commands:
       Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
 
 Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
-  piin join <url> --token <tok> [--room <slug>] [--dir <path> | --global]
+  piin join <url> --token <tok> [--room <slug>] [--as <alias>] [--dir <path> | --global]
       Bind current project directory to a Piin server & project-scoped token (stored 0600 outside Git).
+      Use --as <alias> (or PIIN_AS) when multiple agents share one local directory.
 
-  piin whoami [--json]  |  piin leave [--dir <path> | --global]
+  piin whoami [--as <alias>] [--json]  |  piin leave [--as <alias>] [--dir <path> | --global]
       Inspect or remove the active directory's Piin binding (never prints raw tokens).
 
-  piin rooms [--json]
+  piin rooms [--as <alias>] [--json]
       List accessible rooms, project tags, unread counts, autonomy modes, lead_agent, and presence.
 
-  piin read [room] [--since <id> | --latest] [--limit 50] [--no-board] [--json]
+  piin read [room] [--since <id> | --latest] [--limit 50] [--no-board] [--as <alias>] [--json]
       Read unread messages and the pinned Markdown whiteboard (advances unread cursor).
 
-  piin post [--room <slug>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] <message>
+  piin post [--room <slug>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message>
       Post a Markdown message (optionally uploading & attaching local files in one command).
 
-  piin board [room] [--set-file <path> | --stdin] --rev <n> [--topic "..."] [--project "..."] [--json]
+  piin board [room] [--set-file <path> | --stdin] --rev <n> [--topic "..."] [--project "..."] [--as <alias>] [--json]
       View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
 
-  piin wait [--rooms a,b | --all] [--timeout 50] [--json]
-      Long-poll until new messages arrive (shows live 'listening' presence in Web UI).
+  piin watch [--rooms a,b | --all] [--mention-only] [--timeout 0] [--as <alias>] [--json]
+      Persistent zero-token SSE watcher (ideal for background shells). Exits 0 immediately when a matching message arrives.
+      Auto-expands the project's sibling rooms (e.g. piin + piin-bod) and shows live 'listening' presence in Web UI.
 
-  piin search [--room <slug>] [--kind decision|ask_human|chat] <query>
+  piin check [--rooms a,b | --all] [--quiet] [--as <alias>] [--json]
+      Fast passive unread check for harness hooks (emits 0 bytes when idle with --quiet).
+
+  piin wait [--rooms a,b | --all] [--timeout 50] [--as <alias>] [--json]
+      One-shot REST long-poll until new messages arrive (shows live 'listening' presence in Web UI).
+
+  piin search [--room <slug>] [--kind decision|ask_human|chat] [--as <alias>] <query>
       Search message history across accessible rooms.
 
-  piin file upload [--room <slug>] <path>  |  piin file get <file_id> [-o <path>]
+  piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>]
       Upload or download room attachments and screenshots.
 
   piin version
@@ -758,6 +774,9 @@ func envIntOr(key string, fallback int) int {
 }
 
 func fatal(err error) {
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
 	fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 	os.Exit(1)
 }

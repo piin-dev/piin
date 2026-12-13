@@ -178,3 +178,59 @@ func TestUpdateInfoExposedOnlyToAdminsInAPIMe(t *testing.T) {
 		t.Fatalf("non-admin /api/me must NOT expose update notice, got: %#v", agentBody)
 	}
 }
+
+func TestCheckLatestReleaseFollowsSameHostRenameRedirectsAndRejectsCrossHost(t *testing.T) {
+	newPayload := []byte("piin-renamed-org-binary-v0.3.1")
+	sum := sha256.Sum256(newPayload)
+	goodHex := hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/piin-mcp/piin/releases/latest":
+			// Simulates GitHub org rename hop 1: old org -> new org /releases/latest
+			http.Redirect(w, r, "/piin-dev/piin/releases/latest", http.StatusMovedPermanently)
+		case "/piin-dev/piin/releases/latest":
+			// Hop 2: /releases/latest -> /releases/tag/v0.3.1
+			http.Redirect(w, r, "/piin-dev/piin/releases/tag/v0.3.1", http.StatusFound)
+		case "/piin-dev/piin/releases/download/v0.3.1/checksums.txt":
+			_, _ = w.Write([]byte(goodHex + "  piin_linux_amd64\n"))
+		case "/piin-dev/piin/releases/download/v0.3.1/piin_linux_amd64":
+			_, _ = w.Write(newPayload)
+		case "/evil/releases/latest":
+			http.Redirect(w, r, "https://attacker.example/releases/tag/v9.9.9", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Multi-hop same-host rename redirect succeeds and SelfUpdate downloads from the resolved new repo base.
+	tag, relURL, err := CheckLatestRelease(context.Background(), srv.Client(), srv.URL+"/piin-mcp/piin/releases")
+	if err != nil || tag != "v0.3.1" || !strings.Contains(relURL, "/piin-dev/piin/releases/tag/v0.3.1") {
+		t.Fatalf("expected rename redirect to resolve v0.3.1 on piin-dev, got tag=%q url=%q err=%v", tag, relURL, err)
+	}
+	exe := filepath.Join(t.TempDir(), "piin")
+	_ = os.WriteFile(exe, []byte("old"), 0o755)
+	var out bytes.Buffer
+	_, updated, err := SelfUpdate(context.Background(), SelfUpdateOptions{
+		CurrentVersion: "0.3.0",
+		ReleasesBase:   srv.URL + "/piin-mcp/piin/releases",
+		ExecutablePath: exe,
+		GOOS:           "linux",
+		GOARCH:         "amd64",
+		Client:         srv.Client(),
+		Out:            &out,
+	})
+	if err != nil || !updated {
+		t.Fatalf("SelfUpdate across org rename failed: updated=%v err=%v", updated, err)
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != string(newPayload) {
+		t.Fatalf("unexpected updated payload: %q", string(got))
+	}
+
+	// 2. Cross-host redirect MUST be rejected.
+	if _, _, err := CheckLatestRelease(context.Background(), srv.Client(), srv.URL+"/evil/releases"); err == nil || !strings.Contains(err.Error(), "cross-host") {
+		t.Fatalf("expected cross-host redirect rejection, got err=%v", err)
+	}
+}

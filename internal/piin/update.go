@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -131,11 +132,16 @@ func parseSemver(raw string) (maj, min, pat int, pre string, ok bool) {
 
 // CheckLatestRelease discovers the latest GitHub release tag via the /releases/latest
 // HTTP redirect Location header — zero GitHub API rate-limit consumption and tiny payload.
+// Follows up to 4 same-host redirects so org/repo renames (e.g. piin-mcp -> piin-dev) stay seamless.
 func CheckLatestRelease(ctx context.Context, client *http.Client, releasesBase string) (tag string, releaseURL string, err error) {
 	if releasesBase == "" {
 		releasesBase = defaultReleasesBase
 	}
 	releasesBase = strings.TrimRight(releasesBase, "/")
+	baseParsed, err := url.Parse(releasesBase)
+	if err != nil || baseParsed.Host == "" {
+		return "", "", fmt.Errorf("invalid releases base %q", releasesBase)
+	}
 	if client == nil {
 		client = &http.Client{Timeout: 4 * time.Second}
 	}
@@ -144,41 +150,49 @@ func CheckLatestRelease(ctx context.Context, client *http.Client, releasesBase s
 		return http.ErrUseLastResponse
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, releasesBase+"/latest", nil)
-	if err != nil {
-		return "", "", err
-	}
-	req.Header.Set("User-Agent", "piin/"+ServerVersion)
-	resp, err := noRedirect.Do(req)
-	if err != nil {
-		return "", "", err
-	}
-	_ = resp.Body.Close()
+	curURL := releasesBase + "/latest"
+	for hop := 0; hop < 4; hop++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, curURL, nil)
+		if err != nil {
+			return "", "", err
+		}
+		req.Header.Set("User-Agent", "piin/"+ServerVersion)
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			return "", "", err
+		}
+		_ = resp.Body.Close()
 
-	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
-		return "", "", fmt.Errorf("unexpected status %d checking latest release", resp.StatusCode)
+		if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+			return "", "", fmt.Errorf("unexpected status %d checking latest release", resp.StatusCode)
+		}
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		if loc == "" {
+			return "", "", errors.New("missing redirect Location header")
+		}
+		curParsed, _ := url.Parse(curURL)
+		locParsed, err := url.Parse(loc)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid redirect location %q", loc)
+		}
+		resolved := curParsed.ResolveReference(locParsed)
+		if !strings.EqualFold(resolved.Host, baseParsed.Host) {
+			return "", "", fmt.Errorf("refusing cross-host release redirect to %q", resolved.Host)
+		}
+		resolvedStr := resolved.String()
+		if idx := strings.LastIndex(resolvedStr, "/tag/"); idx >= 0 {
+			tag = strings.TrimSpace(resolvedStr[idx+len("/tag/"):])
+			if cut := strings.IndexAny(tag, "?#/"); cut >= 0 {
+				tag = tag[:cut]
+			}
+			if _, _, _, _, ok := parseSemver(tag); !ok {
+				return "", "", fmt.Errorf("invalid release tag %q", tag)
+			}
+			return tag, resolvedStr, nil
+		}
+		curURL = resolvedStr
 	}
-	loc := strings.TrimSpace(resp.Header.Get("Location"))
-	if loc == "" {
-		return "", "", errors.New("missing redirect Location header")
-	}
-	idx := strings.LastIndex(loc, "/tag/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("unexpected release redirect %q", loc)
-	}
-	tag = strings.TrimSpace(loc[idx+len("/tag/"):])
-	if cut := strings.IndexAny(tag, "?#/"); cut >= 0 {
-		tag = tag[:cut]
-	}
-	if _, _, _, _, ok := parseSemver(tag); !ok {
-		return "", "", fmt.Errorf("invalid release tag %q", tag)
-	}
-	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
-		releaseURL = loc
-	} else {
-		releaseURL = releasesBase + "/tag/" + tag
-	}
-	return tag, releaseURL, nil
+	return "", "", errors.New("too many redirects checking latest release")
 }
 
 // UpdateChecker runs quiet, periodic background release checks without ever blocking server requests.
@@ -414,7 +428,11 @@ func SelfUpdate(ctx context.Context, opts SelfUpdateOptions) (*UpdateInfo, bool,
 		}
 	}
 
-	dlBase := fmt.Sprintf("%s/download/%s", opts.ReleasesBase, tag)
+	dlReleasesBase := opts.ReleasesBase
+	if idx := strings.LastIndex(relURL, "/tag/"); idx > 0 {
+		dlReleasesBase = relURL[:idx]
+	}
+	dlBase := fmt.Sprintf("%s/download/%s", dlReleasesBase, tag)
 
 	// 1. Download and parse checksums.txt first.
 	fmt.Fprintf(opts.Out, "Downloading checksums for %s...\n", tag)

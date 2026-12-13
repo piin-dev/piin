@@ -62,10 +62,11 @@ func NewMCPServer(store *Store, p *Principal) *mcp.Server {
 	// 1. rooms — list visible rooms, unread counts, autonomy modes, and active agents.
 	type roomsInput struct{}
 	type roomsOutput struct {
-		Me       string          `json:"me"`
-		Role     string          `json:"role"`
-		Rooms    []RoomSummary   `json:"rooms"`
-		Presence []PresenceEntry `json:"presence"`
+		Me            string          `json:"me"`
+		Role          string          `json:"role"`
+		ServerVersion string          `json:"server_version,omitempty"`
+		Rooms         []RoomSummary   `json:"rooms"`
+		Presence      []PresenceEntry `json:"presence"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "rooms",
@@ -76,10 +77,11 @@ func NewMCPServer(store *Store, p *Principal) *mcp.Server {
 			return nil, roomsOutput{}, safeToolErr(err)
 		}
 		return nil, roomsOutput{
-			Me:       p.Name,
-			Role:     p.Role,
-			Rooms:    list,
-			Presence: store.Presence(p),
+			Me:            p.Name,
+			Role:          p.Role,
+			ServerVersion: ServerVersion,
+			Rooms:         list,
+			Presence:      store.Presence(p),
 		}, nil
 	})
 

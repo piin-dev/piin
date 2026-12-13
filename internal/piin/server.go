@@ -81,6 +81,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 				writeJSONError(w, http.StatusUnauthorized, err.Error())
 				return
 			}
+			w.Header().Set("X-Piin-Version", ServerVersion)
 			ctx := context.WithValue(r.Context(), ctxKeyPrincipal{}, p)
 			next(w, r.WithContext(ctx), p)
 		}
@@ -181,6 +182,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
+			"server_version": ServerVersion,
 			"rooms":          rooms,
 			"presence":       store.Presence(p),
 			"open_questions": openQuestions,
@@ -809,7 +811,8 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			return nil
 		}
 
-		sub := store.Subscribe(p, rooms, false, true)
+		trackListening := r.URL.Query().Get("listen") == "1" || strings.EqualFold(r.URL.Query().Get("listen"), "true")
+		sub := store.Subscribe(p, rooms, trackListening, true)
 		defer sub.Cancel()
 
 		if err := writeSSE(": connected\n\n"); err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -328,6 +329,109 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	_ = json.Unmarshal(rawWait, &waitResp)
 	if waitResp.TimedOut || len(waitResp.Messages) == 0 {
 		t.Fatalf("expected /api/wait to return unread uav message, got %+v", waitResp)
+	}
+}
+
+func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	agent := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+
+	// 1. Underscore in room slug (`uav_mot-bod`) must NOT wildcard-match `uavXmot-sub` via SQLite LIKE.
+	projOther := "UAV_OTHER"
+	topicOther := "Other"
+	autoOther := AutonomyHandsOn
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "uavXmot-sub", Topic: &topicOther, Project: &projOther, Autonomy: &autoOther}); err != nil {
+		t.Fatalf("create uavXmot-sub: %v", err)
+	}
+	if _, err := store.PostMessage(agent, PostInput{Room: "uav_mot-bod", Body: "Isolated room with underscore", Kind: KindChat}); err != nil {
+		t.Fatalf("post to uav_mot-bod: %v", err)
+	}
+	res, err := store.ReadRoom(owner, "uav_mot-bod", ReadOptions{Latest: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("read uav_mot-bod: %v", err)
+	}
+	if res.Room.Project != "" || res.Room.Autonomy != AutonomyAskOnMajor {
+		t.Fatalf("underscore wildcard leaked project/autonomy from uavXmot-sub into uav_mot-bod: %+v", res.Room)
+	}
+
+	// 2. DeleteRoom immediately removes disk attachment files; Prune also sweeps unindexed dangling f_* files.
+	att, err := store.SaveAttachment(agent, "uav_mot-bod", "spec.txt", "text/plain", []byte("attachment payload"))
+	if err != nil {
+		t.Fatalf("SaveAttachment: %v", err)
+	}
+	attDiskPath := filepath.Join(dir, "files", att.ID)
+	if _, err := os.Stat(attDiskPath); err != nil {
+		t.Fatalf("expected attachment file on disk: %v", err)
+	}
+	if err := store.DeleteRoom(owner, "uav_mot-bod"); err != nil {
+		t.Fatalf("DeleteRoom: %v", err)
+	}
+	if _, err := os.Stat(attDiskPath); !os.IsNotExist(err) {
+		t.Fatalf("expected DeleteRoom to remove disk attachment %s, got err=%v", attDiskPath, err)
+	}
+
+	// Plant an unindexed orphan f_* file on disk and verify Prune sweeps it.
+	danglingPath := filepath.Join(dir, "files", "f_dangling_orphan_blob")
+	if err := os.WriteFile(danglingPath, []byte("stale-bytes"), 0o600); err != nil {
+		t.Fatalf("write dangling blob: %v", err)
+	}
+	rep, err := store.Prune(PruneOptions{OrphanOlderThan: 0})
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if rep.PrunedAttachments < 1 {
+		t.Fatalf("expected Prune to sweep unindexed dangling blob, report=%+v", rep)
+	}
+	if _, err := os.Stat(danglingPath); !os.IsNotExist(err) {
+		t.Fatalf("dangling blob still exists after Prune: %v", err)
+	}
+
+	// 3. Codex repro #38: parent project rename must take precedence over older sibling sub-rooms.
+	projFirst := "First"
+	projSecond := "Second"
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample", Project: &projFirst}); err != nil {
+		t.Fatalf("create sample: %v", err)
+	}
+	if _, err := store.PostMessage(agent, PostInput{Room: "sample-ui-docs", Body: "docs", Kind: KindChat}); err != nil {
+		t.Fatalf("post sample-ui-docs: %v", err)
+	}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample", Project: &projSecond}); err != nil {
+		t.Fatalf("rename sample project: %v", err)
+	}
+	if _, err := store.PostMessage(agent, PostInput{Room: "sample-ui-tests", Body: "tests", Kind: KindChat}); err != nil {
+		t.Fatalf("post sample-ui-tests: %v", err)
+	}
+	testsRoom, err := store.ReadRoom(owner, "sample-ui-tests", ReadOptions{Latest: true, Limit: 5})
+	if err != nil {
+		t.Fatalf("read sample-ui-tests: %v", err)
+	}
+	if testsRoom.Room.Project != "Second" {
+		t.Fatalf("expected sample-ui-tests to inherit renamed parent project 'Second', got %q", testsRoom.Room.Project)
+	}
+
+	// 4. Scoped presence isolation: uav-scoped wildcard listener must NOT appear in sample's ActiveAgents.
+	uavAgent := &Principal{Name: "uav-agent", Role: RoleAgent, Rooms: []string{"uav", "uav-*"}, Perms: []string{PermRead, PermPost}}
+	sub := store.Subscribe(uavAgent, nil, true, false)
+	defer sub.Cancel()
+	roomsList, err := store.ListRooms(owner)
+	if err != nil {
+		t.Fatalf("ListRooms: %v", err)
+	}
+	for _, r := range roomsList {
+		if r.Name == "sample" {
+			for _, a := range r.ActiveAgents {
+				if a.Name == "uav-agent" {
+					t.Fatalf("uav-scoped listener leaked into #sample ActiveAgents: %+v", r.ActiveAgents)
+				}
+			}
+		}
 	}
 }
 

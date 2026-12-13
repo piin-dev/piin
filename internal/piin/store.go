@@ -188,8 +188,9 @@ type Subscription struct {
 type presenceState struct {
 	name      string
 	role      string
+	principal *Principal
 	lastSeen  time.Time
-	listeners map[int64][]string // subID -> watched rooms (empty = all)
+	listeners map[int64][]string // subID -> watched rooms (empty = all allowed)
 }
 
 type subscriber struct {
@@ -485,6 +486,7 @@ func (s *Store) Touch(p *Principal) {
 		st = &presenceState{
 			name:      p.Name,
 			role:      p.Role,
+			principal: p,
 			listeners: make(map[int64][]string),
 		}
 		s.presence[p.Name] = st
@@ -493,6 +495,7 @@ func (s *Store) Touch(p *Principal) {
 		changed = true
 	}
 	st.role = p.Role
+	st.principal = p
 	st.lastSeen = now
 	s.hubMu.Unlock()
 	if changed {
@@ -505,6 +508,41 @@ func (s *Store) Presence(p *Principal) []PresenceEntry {
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
 	return s.presenceLocked(p, "")
+}
+
+// principalsShareScopedRooms reports whether two non-wildcard principals share at least one room scope
+// (e.g. ["piik", "piik-*"] and ["piik-bod"]). Never returns true when target has wildcard "*" access so
+// restricted tokens (such as external feedback bots) cannot infer global internal agents.
+func principalsShareScopedRooms(viewer, target *Principal) bool {
+	if viewer == nil || target == nil || target.HasWildcardRooms() {
+		return false
+	}
+	for _, pat := range target.Rooms {
+		pat = strings.TrimSpace(pat)
+		if pat == "" || pat == "*" {
+			continue
+		}
+		if strings.HasSuffix(pat, "*") {
+			prefix := strings.TrimSuffix(pat, "*")
+			if prefix != "" && viewer.CanAccessRoom(prefix+"x") {
+				return true
+			}
+			continue
+		}
+		if viewer.CanAccessRoom(pat) {
+			return true
+		}
+	}
+	for _, pat := range viewer.Rooms {
+		pat = strings.TrimSpace(pat)
+		if pat == "" || pat == "*" || strings.HasSuffix(pat, "*") {
+			continue
+		}
+		if target.CanAccessRoom(pat) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceEntry {
@@ -531,13 +569,13 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 			}
 		}
 
-		// Scoped viewers (e.g. external feedback bot) only see themselves or principals actively listening
-		// to rooms the viewer can access — never internal-only principals.
+		// Scoped viewers (e.g. external feedback bot or project-scoped agents) only see themselves
+		// or principals actively listening to overlapping rooms — never unrelated or global-only principals.
 		if !viewerBroad && viewer.Name != st.name {
 			if !listening || (len(roomSet) == 0 && !hasWildcardListener) {
 				continue
 			}
-			if hasWildcardListener && len(roomSet) == 0 && filterRoom == "" {
+			if hasWildcardListener && len(roomSet) == 0 && filterRoom == "" && !principalsShareScopedRooms(viewer, st.principal) {
 				continue
 			}
 		}
@@ -548,7 +586,14 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 			}
 			matches := false
 			for _, rooms := range st.listeners {
-				if len(rooms) == 0 || slices.Contains(rooms, filterRoom) {
+				if len(rooms) == 0 {
+					if st.principal == nil || st.principal.CanAccessRoom(filterRoom) {
+						matches = true
+						break
+					}
+					continue
+				}
+				if slices.Contains(rooms, filterRoom) {
 					matches = true
 					break
 				}
@@ -618,10 +663,11 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 	if trackListening {
 		st, ok := s.presence[p.Name]
 		if !ok {
-			st = &presenceState{name: p.Name, role: p.Role, listeners: make(map[int64][]string)}
+			st = &presenceState{name: p.Name, role: p.Role, principal: p, listeners: make(map[int64][]string)}
 			s.presence[p.Name] = st
 		}
 		st.role = p.Role
+		st.principal = p
 		st.lastSeen = time.Now().UTC()
 		st.listeners[id] = cleanRooms
 	}
@@ -707,11 +753,14 @@ func (s *Store) broadcastPresence() {
 	}
 }
 
-// inferSubroomDefaultsTx inherits project, autonomy, and lead_agent when creating a prefixed sub-room
-// (e.g. "piik-bod" or "piik-webrtc" inherits from existing "piik" or sibling "piik-*").
+// inferSubroomDefaultsTx inherits project, autonomy, and lead_agent at creation time when creating a
+// prefixed sub-room (e.g. "piik-bod" or "piik-webrtc" inherits from existing "piik" or an unambiguous
+// sibling "piik-*"). Existing sub-rooms keep their creation snapshot and are not silently mutated.
 // Inheriting autonomy & lead_agent ensures sub-rooms cannot weaken the human's project boundary.
 func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAgent string) {
 	autonomy = AutonomyAskOnMajor
+	// Pass 1: check all exact ancestor rooms longest-to-shortest first so a parent project rename
+	// is never shadowed by older sibling sub-rooms.
 	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
 		prefix := name[:idx]
 		var p, a, l string
@@ -721,14 +770,39 @@ func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAge
 			}
 			return p, a, l
 		}
-		if err := tx.QueryRow(
-			`SELECT project, autonomy, lead_agent FROM rooms WHERE name LIKE ? AND project != '' ORDER BY created_at ASC LIMIT 1`,
-			prefix+"-%",
-		).Scan(&p, &a, &l); err == nil {
-			if !ValidAutonomy(a) {
-				a = AutonomyAskOnMajor
+	}
+	// Pass 2: if no exact ancestor exists, fall back to prefix siblings only when all tagged siblings agree.
+	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
+		prefix := name[:idx] + "-"
+		rows, err := tx.Query(
+			`SELECT project, autonomy, lead_agent FROM rooms WHERE INSTR(name, ?) = 1 AND project != '' ORDER BY created_at ASC`,
+			prefix,
+		)
+		if err != nil {
+			continue
+		}
+		var firstP, firstA, firstL string
+		found := false
+		ambiguous := false
+		for rows.Next() {
+			var p, a, l string
+			if rows.Scan(&p, &a, &l) != nil {
+				continue
 			}
-			return p, a, l
+			if !found {
+				firstP, firstA, firstL = p, a, l
+				found = true
+			} else if !strings.EqualFold(firstP, p) {
+				ambiguous = true
+				break
+			}
+		}
+		_ = rows.Close()
+		if found && !ambiguous {
+			if !ValidAutonomy(firstA) {
+				firstA = AutonomyAskOnMajor
+			}
+			return firstP, firstA, firstL
 		}
 	}
 	return "", autonomy, ""
@@ -1744,11 +1818,25 @@ func (s *Store) DeleteRoom(p *Principal, room string) error {
 	if _, err := getRoomDetailTx(tx, room); err != nil {
 		return err
 	}
+	// Collect attachment IDs before ON DELETE CASCADE removes their DB rows so disk files are reclaimed immediately.
+	var fileIDs []string
+	if aRows, qErr := tx.Query(`SELECT id FROM attachments WHERE room = ?`, room); qErr == nil {
+		for aRows.Next() {
+			var id string
+			if aRows.Scan(&id) == nil && id != "" {
+				fileIDs = append(fileIDs, id)
+			}
+		}
+		_ = aRows.Close()
+	}
 	if _, err := tx.Exec(`DELETE FROM rooms WHERE name = ?`, room); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	for _, id := range fileIDs {
+		_ = os.Remove(filepath.Join(s.filesDir, id))
 	}
 	s.publish(Event{Type: "room_deleted", Room: room})
 	return nil

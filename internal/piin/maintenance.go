@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -133,6 +134,7 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	knownIDs := make(map[string]struct{})
 	var toDelete []attRow
 	for aRows.Next() {
 		var a attRow
@@ -140,6 +142,7 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 			_ = aRows.Close()
 			return rep, err
 		}
+		knownIDs[a.id] = struct{}{}
 		if _, ok := referenced[a.id]; ok {
 			continue
 		}
@@ -164,6 +167,30 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 			return rep, err
 		}
 		_ = os.Remove(filepath.Join(s.filesDir, a.id))
+	}
+
+	// Also sweep unindexed dangling f_* blobs on disk (e.g. left by interrupted writes or legacy room deletes).
+	if entries, err := os.ReadDir(s.filesDir); err == nil {
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasPrefix(ent.Name(), "f_") {
+				continue
+			}
+			if _, ok := knownIDs[ent.Name()]; ok {
+				continue
+			}
+			info, err := ent.Info()
+			if err != nil {
+				continue
+			}
+			if opts.OrphanOlderThan > 0 && now.Sub(info.ModTime().UTC()) < opts.OrphanOlderThan {
+				continue
+			}
+			rep.PrunedAttachments++
+			rep.FreedBytes += info.Size()
+			if !opts.DryRun {
+				_ = os.Remove(filepath.Join(s.filesDir, ent.Name()))
+			}
+		}
 	}
 
 	if opts.Vacuum && !opts.DryRun {

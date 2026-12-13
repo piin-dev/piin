@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/piin-dev/piin/internal/piin"
 )
@@ -140,5 +143,259 @@ func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 	// Leave removes binding cleanly.
 	if _, err := captureStdout(t, func() error { return runLeave(nil) }); err != nil {
 		t.Fatalf("leave uavDir: %v", err)
+	}
+}
+
+func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "server-data")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	claudeTok := "piin_shared_claude_tok_123456"
+	codexTok := "piin_shared_codex_tok_123456"
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
+		Tokens: []piin.TokenRecord{
+			{Name: "piik-claude", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(claudeTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "piik-codex", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(codexTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := piin.NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	profilesPath := filepath.Join(root, "profiles.json")
+	t.Setenv("PIIN_PROFILES_PATH", profilesPath)
+
+	sharedDir := filepath.Join(root, "repos", "Piik")
+	if err := os.MkdirAll(sharedDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	origWD, _ := os.Getwd()
+	defer func() { _ = os.Chdir(origWD) }()
+	if err := os.Chdir(sharedDir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	// 1. Bind TWO distinct agent identities to the EXACT SAME directory using --as.
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", claudeTok, "--room", "piik", "--as", "claude"})
+	}); err != nil {
+		t.Fatalf("join claude: %v", err)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", codexTok, "--room", "piik", "--as", "codex"})
+	}); err != nil {
+		t.Fatalf("join codex: %v", err)
+	}
+
+	// Verify explicit --as and automatic harness env detection select the right identity.
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CODEX_CI", "")
+	whoAuto, err := captureStdout(t, func() error { return runWhoami(nil) })
+	if err != nil || !strings.Contains(whoAuto, "piik-claude") {
+		t.Fatalf("expected CLAUDECODE=1 auto-detect piik-claude, got err=%v out=%s", err, whoAuto)
+	}
+	whoExplicit, err := captureStdout(t, func() error { return runWhoami([]string{"--as", "codex"}) })
+	if err != nil || !strings.Contains(whoExplicit, "piik-codex") {
+		t.Fatalf("expected --as codex to select piik-codex, got err=%v out=%s", err, whoExplicit)
+	}
+
+	// 2. Leading-dash Markdown text and `-race` search terms must NOT break parseFlagsFlexible.
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "claude", "- bullet item about -race flag"})
+	}); err != nil {
+		t.Fatalf("post leading-dash bullet failed: %v", err)
+	}
+	searchDash, err := captureStdout(t, func() error {
+		return runSearchCmd([]string{"--as", "claude", "-race"})
+	})
+	if err != nil || !strings.Contains(searchDash, "- bullet item about -race flag") {
+		t.Fatalf("search -race failed: err=%v out=%s", err, searchDash)
+	}
+
+	// 3. `piin check --quiet` emits 0 bytes when caught up, and concise line when unread exists.
+	// Codex has 1 unread from Claude above.
+	checkUnread, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "codex", "--quiet"})
+	})
+	if err != nil || !strings.Contains(checkUnread, "[Piin] Unread updates: #piik (1 unread)") {
+		t.Fatalf("expected unread check notice for codex, got err=%v out=%q", err, checkUnread)
+	}
+	// Advance codex cursor via read; check --quiet must emit 0 bytes.
+	if _, err := captureStdout(t, func() error {
+		return runReadCmd([]string{"--as", "codex", "piik", "--no-board"})
+	}); err != nil {
+		t.Fatalf("read piik: %v", err)
+	}
+	checkIdle, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "codex", "--quiet"})
+	})
+	if err != nil || checkIdle != "" {
+		t.Fatalf("expected 0 bytes from check --quiet when idle, got err=%v out=%q", err, checkIdle)
+	}
+
+	// 4. `piin watch` connects over SSE (?listen=1), reports live listening presence, and wakes immediately on a sibling sub-room message!
+	watchDone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, wErr := captureStdout(t, func() error {
+			return runWatchCmd([]string{"--as", "codex", "--timeout", "5"})
+		})
+		watchDone <- struct {
+			out string
+			err error
+		}{out: out, err: wErr}
+	}()
+
+	// Poll /api/rooms until piik-codex shows up as `listening` via /api/events?listen=1.
+	sawListening := false
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/rooms", nil)
+		req.Header.Set("Authorization", "Bearer "+claudeTok)
+		resp, rErr := ts.Client().Do(req)
+		if rErr == nil {
+			var payload struct {
+				Presence []piin.PresenceEntry `json:"presence"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&payload)
+			_ = resp.Body.Close()
+			for _, pr := range payload.Presence {
+				if pr.Name == "piik-codex" && pr.Status == "listening" {
+					sawListening = true
+					break
+				}
+			}
+			if sawListening {
+				break
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !sawListening {
+		t.Fatalf("expected piin watch to register live listening presence via /api/events?listen=1")
+	}
+
+	// Claude posts into a brand-new sibling sub-room `piik-bod` — Codex's project-scoped watch MUST wake immediately!
+	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik-bod/messages", strings.NewReader(`{"body":"@piik-codex review subroom"}`))
+	postReq.Header.Set("Authorization", "Bearer "+claudeTok)
+	postReq.Header.Set("Content-Type", "application/json")
+	postResp, err := ts.Client().Do(postReq)
+	if err != nil || postResp.StatusCode != http.StatusCreated {
+		t.Fatalf("claude post to piik-bod failed: err=%v resp=%v", err, postResp)
+	}
+	_ = postResp.Body.Close()
+
+	select {
+	case res := <-watchDone:
+		if res.err != nil || !strings.Contains(res.out, "[#piik-bod]") || !strings.Contains(res.out, "review subroom") {
+			t.Fatalf("expected piin watch to wake with piik-bod message, got err=%v out=%q", res.err, res.out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for piin watch to wake on piik-bod message")
+	}
+
+	// After watch wakes & advances cursor, check --quiet must be clean again.
+	checkAfter, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "codex", "--quiet"})
+	})
+	if err != nil || checkAfter != "" {
+		t.Fatalf("expected 0 bytes from check --quiet after watch cursor advance, got err=%v out=%q", err, checkAfter)
+	}
+
+	// 5. `--mention-only` ignores unmentioned messages and preserves unread state for later `piin read`.
+	postReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"casual note without mention"}`))
+	postReq2.Header.Set("Authorization", "Bearer "+claudeTok)
+	postReq2.Header.Set("Content-Type", "application/json")
+	postResp2, _ := ts.Client().Do(postReq2)
+	if postResp2 != nil {
+		_ = postResp2.Body.Close()
+	}
+	watchSkip, err := captureStdout(t, func() error {
+		return runWatchCmd([]string{"--as", "codex", "--mention-only", "--timeout", "1"})
+	})
+	if err != nil || !strings.Contains(watchSkip, "timed out") {
+		t.Fatalf("expected --mention-only to ignore unmentioned message, got err=%v out=%q", err, watchSkip)
+	}
+	checkStillUnread, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "codex", "--quiet"})
+	})
+	if err != nil || !strings.Contains(checkStillUnread, "#piik (1 unread)") {
+		t.Fatalf("expected --mention-only NOT to swallow unread cursor, got err=%v out=%q", err, checkStillUnread)
+	}
+
+	// 6. Codex repro #35.1: watch --mention-only must page past >50 unread messages via HasMore to find mention #51+.
+	for i := 0; i < 55; i++ {
+		reqN, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"noise message"}`))
+		reqN.Header.Set("Authorization", "Bearer "+claudeTok)
+		reqN.Header.Set("Content-Type", "application/json")
+		respN, _ := ts.Client().Do(reqN)
+		if respN != nil {
+			_ = respN.Body.Close()
+		}
+	}
+	reqPing, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"@piik-codex buried on page two"}`))
+	reqPing.Header.Set("Authorization", "Bearer "+claudeTok)
+	reqPing.Header.Set("Content-Type", "application/json")
+	respPing, _ := ts.Client().Do(reqPing)
+	if respPing != nil {
+		_ = respPing.Body.Close()
+	}
+	watchPage2, err := captureStdout(t, func() error {
+		return runWatchCmd([]string{"--as", "codex", "--mention-only", "--timeout", "2"})
+	})
+	if err != nil || !strings.Contains(watchPage2, "buried on page two") {
+		t.Fatalf("expected watch --mention-only to page across HasMore and find #57 mention, got err=%v out=%q", err, watchPage2)
+	}
+
+	// 7. Codex repro #35.2: unknown --longflag fails loudly; literal `-- --foo` succeeds; leave without --as only removes default.
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "claude", "--rooom", "piik", "typo flag"})
+	}); err == nil {
+		t.Fatalf("expected unknown --rooom flag to fail loudly")
+	}
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "claude", "--", "--literal-prefix-body"})
+	}); err != nil {
+		t.Fatalf("expected `-- --literal-prefix-body` to post cleanly, got %v", err)
+	}
+
+	// Add a default (unnamed) binding alongside --as claude and --as codex.
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", claudeTok, "--room", "piik"})
+	}); err != nil {
+		t.Fatalf("join default: %v", err)
+	}
+	// `piin leave` without --as must remove ONLY the unnamed default binding and preserve claude & codex.
+	if _, err := captureStdout(t, func() error { return runLeave(nil) }); err != nil {
+		t.Fatalf("leave default: %v", err)
+	}
+	if _, err := captureStdout(t, func() error { return runWhoami([]string{"--as", "codex"}) }); err != nil {
+		t.Fatalf("expected --as codex to survive `piin leave`, got %v", err)
+	}
+	// Calling `piin leave` again with only aliases left must refuse and list aliases.
+	if _, err := captureStdout(t, func() error { return runLeave(nil) }); err == nil || !strings.Contains(err.Error(), "--as") {
+		t.Fatalf("expected leave with only aliases remaining to require --as or --all, got %v", err)
+	}
+	if _, err := captureStdout(t, func() error { return runLeave([]string{"--as", "claude"}) }); err != nil {
+		t.Fatalf("leave --as claude: %v", err)
+	}
+	if _, err := captureStdout(t, func() error { return runWhoami([]string{"--as", "codex"}) }); err != nil {
+		t.Fatalf("expected --as codex to survive `piin leave --as claude`, got %v", err)
+	}
+	if _, err := captureStdout(t, func() error { return runLeave([]string{"--all"}) }); err != nil {
+		t.Fatalf("leave --all: %v", err)
 	}
 }
