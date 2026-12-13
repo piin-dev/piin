@@ -262,6 +262,73 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	if !restarted.Load() {
 		t.Fatal("expected OnRestart hook to fire after successful self-update")
 	}
+
+	// 10. Prefixed sub-rooms auto-inherit parent project, autonomy, and lead_agent; admin can delete obsolete sub-rooms.
+	// Create parent room `uav` with project="UAV_MOT", autonomy="via-lead", lead_agent="claude".
+	code, _ = reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
+		"name":       "uav",
+		"project":    "UAV_MOT",
+		"autonomy":   "via-lead",
+		"lead_agent": "claude",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create parent room uav failed: %d", code)
+	}
+	// Non-admin agent posts directly to prefixed sub-room `uav-bod` (auto-created!).
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/uav-bod/messages", codexTok, map[string]any{
+		"body": "Starting project BoD discussion",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("agent post to uav-bod failed: %d", code)
+	}
+	_, rawSub := reqJSON(http.MethodGet, "/api/rooms/uav-bod/messages?latest=1&limit=10", ownerTok, nil)
+	var subRead ReadResult
+	_ = json.Unmarshal(rawSub, &subRead)
+	if subRead.Room.Project != "UAV_MOT" || subRead.Room.Autonomy != AutonomyViaLead || subRead.Room.LeadAgent != "claude" {
+		t.Fatalf("expected sub-room uav-bod to inherit project/autonomy/lead_agent from uav, got %+v", subRead.Room)
+	}
+
+	// Non-admin cannot delete a room; admin can delete obsolete sub-room cleanly.
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav-bod", codexTok, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin DELETE room, got %d", code)
+	}
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav-bod", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 for admin DELETE room, got %d", code)
+	}
+	code, _ = reqJSON(http.MethodGet, "/api/rooms/uav-bod/messages?latest=1&limit=10", ownerTok, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("expected 404 after DELETE room, got %d", code)
+	}
+
+	// 11. Search API (case-insensitive, kind filter, strict ACL) and REST /api/wait.
+	reqJSON(http.MethodPost, "/api/rooms/uav/messages", codexTok, map[string]any{
+		"body": "Decision: adopt SQLite WAL with 64MiB cap",
+		"kind": "decision",
+	})
+	code, rawSearch := reqJSON(http.MethodGet, "/api/search?q=sqlite&kind=decision", codexTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("search failed: %d %s", code, rawSearch)
+	}
+	var searchResp struct {
+		Messages []Message `json:"messages"`
+	}
+	_ = json.Unmarshal(rawSearch, &searchResp)
+	if len(searchResp.Messages) != 1 || searchResp.Messages[0].Room != "uav" {
+		t.Fatalf("unexpected search results: %+v", searchResp)
+	}
+
+	// REST /api/wait returns unread message for owner immediately and advances cursor.
+	code, rawWait := reqJSON(http.MethodGet, "/api/wait?rooms=uav&timeout=1", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("wait failed: %d %s", code, rawWait)
+	}
+	var waitResp WaitResult
+	_ = json.Unmarshal(rawWait, &waitResp)
+	if waitResp.TimedOut || len(waitResp.Messages) == 0 {
+		t.Fatalf("expected /api/wait to return unread uav message, got %+v", waitResp)
+	}
 }
 
 func itoa64(v int64) string {

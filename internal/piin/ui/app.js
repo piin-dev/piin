@@ -1,7 +1,7 @@
 // Application controller: bootstrap, SSE stream, navigation, uploads, board edits, and events.
 
 import {
-  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, AUTONOMY_INFO, TEMPLATES, NUDGES,
+  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, AUTONOMY_INFO, TEMPLATES, NUDGES, projectSlug,
   state, prefersReducedMotion, isCoarsePointer, isDesktop3Pane,
   toast, syncThemeUI, api, fetchThumb, fetchRawBlob, revokeThumbs,
   triggerDownloadBlob, openSheet, closeSheet, syncDesktopPanelPref,
@@ -534,6 +534,19 @@ function handleSSEChunk(chunk) {
     return;
   }
 
+  if (ev.type === 'room_deleted' && ev.room) {
+    state.rooms = state.rooms.filter(r => r.name !== ev.room);
+    state.openQuestions = state.openQuestions.filter(q => q.room !== ev.room);
+    renderNav();
+    if (state.view === 'room' && state.currentRoom === ev.room) {
+      state.currentRoom = null;
+      toast(`房间 #${ev.room} 已被删除`);
+      navigateOverview(true);
+    }
+    scheduleRefreshRooms(150);
+    return;
+  }
+
   if (ev.type === 'resolved' && ev.message) {
     const m = ev.message;
     if (m.resolved_at) {
@@ -980,6 +993,10 @@ window.addEventListener('hashchange', () => {
 
 $('overviewBtn').addEventListener('click', () => navigateOverview());
 $('overviewView').addEventListener('click', async e => {
+  const bodBtn = e.target.closest('[data-project-bod]');
+  if (bodBtn) { await openOrCreateProjectBod(bodBtn.dataset.projectBod); return; }
+  const subBtn = e.target.closest('[data-new-subroom]');
+  if (subBtn) { openNewRoomDialog(subBtn.dataset.newSubroom); return; }
   const projBtn = e.target.closest('[data-ov-proj]');
   if (projBtn) {
     state.overviewProject = projBtn.dataset.ovProj;
@@ -1006,7 +1023,14 @@ $('overviewView').addEventListener('click', async e => {
   if (card) navigateTo(card.dataset.ovRoom);
 });
 
-$('roomsList').addEventListener('click', e => { const b = e.target.closest('[data-room]'); if (b) navigateTo(b.dataset.room); });
+$('roomsList').addEventListener('click', async e => {
+  const bodBtn = e.target.closest('[data-project-bod]');
+  if (bodBtn) { await openOrCreateProjectBod(bodBtn.dataset.projectBod); return; }
+  const subBtn = e.target.closest('[data-new-subroom]');
+  if (subBtn) { openNewRoomDialog(subBtn.dataset.newSubroom); return; }
+  const b = e.target.closest('[data-room]');
+  if (b) navigateTo(b.dataset.room);
+});
 $('needsList').addEventListener('click', e => { const b = e.target.closest('[data-jump-room]'); if (b) navigateTo(b.dataset.jumpRoom, Number(b.dataset.jumpMsg)); });
 
 $('projectBtn')?.addEventListener('click', () => {
@@ -1119,6 +1143,31 @@ $('clearKeepDecisionsBtn')?.addEventListener('click', () => runClearRoomMessages
 $('clearAllMsgsBtn')?.addEventListener('click', () => {
   if (!confirm(`确定清空 #${state.currentRoom} 的全部消息（包括决议）吗？共享白板仍会保留。`)) return;
   runClearRoomMessages(false);
+});
+$('deleteRoomBtn')?.addEventListener('click', async () => {
+  if (!state.currentRoom) return;
+  const room = state.currentRoom;
+  if (!confirm(`确定永久删除房间 #${room} 吗？该房间的所有消息与白板都将彻底删除且无法恢复。`)) return;
+  $('deleteRoomBtn').disabled = true;
+  try {
+    await api(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' });
+    $('clearMsgsDlg').close();
+    state.currentRoom = null;
+    await refreshRoomsImmediate();
+    toast(`已永久删除房间 #${room}`);
+    if (state.rooms.length > 0) navigateTo(state.rooms[0].name, 0, true);
+    else navigateOverview(true);
+  } catch (err) {
+    toast('删除房间失败：' + err.message);
+  } finally {
+    $('deleteRoomBtn').disabled = false;
+  }
+});
+$('openProjectBodBtn')?.addEventListener('click', () => {
+  if (state.roomDetail?.project) openOrCreateProjectBod(state.roomDetail.project);
+});
+$('newSubroomFromPanelBtn')?.addEventListener('click', () => {
+  openNewRoomDialog(state.roomDetail?.project || '');
 });
 
 $('editBoardBtn').addEventListener('click', () => {
@@ -1648,7 +1697,7 @@ $('copyIssuedPromptBtn').addEventListener('click', async () => {
   const mcpUrl = `${location.origin}/mcp`;
   const rooms = state.issuedToken.principal.rooms || ['*'];
   const firstRoom = rooms[0] === '*' ? (state.currentRoom || 'bod') : rooms[0].replace(/\*$/, 'launch');
-  const prompt = `请阅读 https://piin-mcp.github.io/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
+  const prompt = `请阅读 https://piin-dev.github.io/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
   await copyText(prompt);
   toast('已复制含 Token 的拉人 Prompt');
 });
@@ -1697,11 +1746,76 @@ $('stage').addEventListener('dragover', e => { if (state.currentRoom) e.preventD
 $('stage').addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) $('dropOverlay').classList.remove('show'); });
 $('stage').addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('dropOverlay').classList.remove('show'); if (e.dataTransfer?.files?.length) queueUploads(e.dataTransfer.files); });
 
+async function openOrCreateProjectBod(project) {
+  const proj = String(project || '').trim();
+  const slug = projectSlug(proj);
+  if (!proj || !slug) { openNewRoomDialog(''); return; }
+  const bodSlug = `${slug}-bod`;
+  if (state.rooms.some(r => r.name === bodSlug)) {
+    navigateTo(bodSlug);
+    return;
+  }
+  const siblings = state.rooms.filter(r => (r.project || '').trim() === proj);
+  const inheritLead = siblings.find(r => r.lead_agent)?.lead_agent || '';
+  const inheritViaLead = siblings.some(r => r.autonomy === 'via-lead');
+  const payload = {
+    name: bodSlug,
+    project: proj,
+    topic: `${proj} 项目 BoD 议事会（仅本项目成员可见）`
+  };
+  if (state.me?.perms?.includes('board') || state.me?.perms?.includes('admin')) {
+    payload.board = `# ${proj} 项目 BoD 议事会\n\n- **所属项目**：${proj}\n- **当前 Manager**：待本项目成员推举\n- **权限隔离**：仅 \`${slug}, ${slug}-*\` 项目成员可见，无需全局权限\n- **协作约定**：常规方案内部质疑消化并标为 \`decision\`；需主人拍板时按本房自主度升级。\n\n## 当前议题\n- [ ] 对齐本项目近期里程碑与各子房间分工`;
+  }
+  if (state.me?.perms?.includes('admin')) {
+    payload.autonomy = inheritViaLead ? 'via-lead' : 'autonomous';
+    if (inheritViaLead && inheritLead) payload.lead_agent = inheritLead;
+  }
+  try {
+    await api('/api/rooms', { method: 'POST', json: payload });
+    await refreshRoomsImmediate();
+    navigateTo(bodSlug);
+    toast(`已为「${proj}」召开项目 BoD (#${bodSlug})`);
+  } catch (err) {
+    toast('创建项目 BoD 失败：' + err.message);
+  }
+}
+
+function openNewRoomDialog(presetProject = '') {
+  $('newRoomForm').reset();
+  $('newRoomErr').hidden = true;
+  const proj = String(presetProject || '').trim();
+  const slug = projectSlug(proj);
+  $('newRoomTitle').textContent = proj ? `在「${proj}」下新建子房间` : '新建房间 / 子房间';
+  if ($('newRoomProject')) $('newRoomProject').value = proj;
+  if (slug) {
+    $('newRoomSlug').value = `${slug}-`;
+    $('newRoomSlug').placeholder = `例如 ${slug}-bod、${slug}-ui`;
+    if ($('tplSubroom')) $('tplSubroom').checked = true;
+  } else {
+    $('newRoomSlug').placeholder = '例如 bod、piik-dev、feedback';
+    if ($('tplProject')) $('tplProject').checked = true;
+  }
+  $('newRoomDlg').showModal();
+  $('newRoomSlug').focus();
+  if (slug) $('newRoomSlug').setSelectionRange($('newRoomSlug').value.length, $('newRoomSlug').value.length);
+}
+
 $('newRoomProject')?.addEventListener('input', () => {
-  const slug = $('newRoomProject').value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-  $('newRoomSlug').placeholder = slug ? `例如 ${slug}-dev、${slug}-bod` : '例如 bod、piik-dev、feedback';
+  const slug = projectSlug($('newRoomProject').value);
+  $('newRoomSlug').placeholder = slug ? `例如 ${slug}-bod、${slug}-ui` : '例如 bod、piik-dev、feedback';
 });
-$('newRoomBtn').addEventListener('click', () => { $('newRoomForm').reset(); $('newRoomErr').hidden = true; $('newRoomDlg').showModal(); $('newRoomSlug').focus(); });
+$('newRoomForm').addEventListener('change', e => {
+  if (e.target.name !== 'roomTpl') return;
+  const slug = projectSlug($('newRoomProject')?.value || '');
+  if (!slug) return;
+  const cur = $('newRoomSlug').value.trim();
+  if (e.target.value === 'bod' && (!cur || cur === `${slug}-`)) {
+    $('newRoomSlug').value = `${slug}-bod`;
+  } else if (e.target.value === 'subroom' && cur === `${slug}-bod`) {
+    $('newRoomSlug').value = `${slug}-`;
+  }
+});
+$('newRoomBtn').addEventListener('click', () => openNewRoomDialog(''));
 $('newRoomForm').addEventListener('submit', async e => {
   e.preventDefault();
   const name = $('newRoomSlug').value.trim().toLowerCase();
@@ -1757,7 +1871,7 @@ $('connectBtn').addEventListener('click', () => {
   const port = location.port || '8765';
   const room = state.currentRoom || 'bod';
   const projHint = state.roomDetail?.project ? `（项目：${state.roomDetail.project}）` : '';
-  $('joinPromptBox').textContent = `请阅读 https://piin-mcp.github.io/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
+  $('joinPromptBox').textContent = `请阅读 https://piin-dev.github.io/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
   $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
   $('cfgJson').textContent = JSON.stringify({
     mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }

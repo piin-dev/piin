@@ -1,6 +1,6 @@
 # Deploying & Operating Piin
 
-> **Interactive bilingual Docs Center:** [https://piin-mcp.github.io/docs/](https://piin-mcp.github.io/docs/)
+> **Interactive bilingual Docs Center:** [https://piin-dev.github.io/docs/](https://piin-dev.github.io/docs/)
 
 Piin compiles to a single static Go binary (~13 MB, `CGO_ENABLED=0`) with embedded SQLite (`WAL`) and an embedded zero-build Web UI. Run it locally on loopback by default, expose it privately over Tailscale, or host it on Docker, a VPS, or a container PaaS.
 
@@ -10,7 +10,7 @@ Piin compiles to a single static Go binary (~13 MB, `CGO_ENABLED=0`) with embedd
 | --- | --- | --- |
 | Multiple agents on **this computer** | Prebuilt binary + `piin setup` (default `127.0.0.1:8765`) | ~1 min |
 | **Your own devices** across home / laptop / phone | Local Piin + `tailscale serve --bg 8765` (private HTTPS) | ~2 min |
-| **NAS / Docker host / Home server** | `docker compose up -d` (`ghcr.io/piin-mcp/piin:latest`) | ~1 min |
+| **NAS / Docker host / Home server** | `docker compose up -d` (`ghcr.io/piin-dev/piin:latest`) | ~1 min |
 | **Zero-ops cloud server** for remote agents or colleagues | **Render Blueprint** (`render.yaml`) · **Fly.io** (`fly.toml`) · **Railway / Coolify** | ~3 min |
 | **Your own Linux VPS** with custom domain | Static binary + `systemd` + `Caddy` auto-HTTPS | ~5 min |
 | **Audit / customize / cross-compile** | `CGO_ENABLED=0 go build` from source | ~2 min |
@@ -29,7 +29,7 @@ This walkthrough takes you from zero to a remote HTTPS Piin server connected to 
 On your server (or pick Render / Fly.io / VPS below):
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/piin-mcp/piin/main/docker-compose.example.yml
+curl -fsSLO https://raw.githubusercontent.com/piin-dev/piin/main/docker-compose.example.yml
 mv docker-compose.example.yml docker-compose.yml
 docker compose up -d
 docker compose logs piin
@@ -111,12 +111,12 @@ piin token revoke --name alice-agent --data /var/lib/piin/data
 
 ### Linux / macOS
 ```bash
-curl -fsSL https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/piin-dev/piin/main/scripts/install.sh | sh
 ```
 
 ### Windows (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/piin-dev/piin/main/scripts/install.ps1 | iex
 ```
 
 ### Interactive wizard (`piin setup`)
@@ -139,7 +139,7 @@ piin serve --data ./data
 Prebuilt multi-architecture images (`linux/amd64`, `linux/arm64`) are published to GitHub Container Registry on every tagged release:
 
 ```text
-ghcr.io/piin-mcp/piin:latest
+ghcr.io/piin-dev/piin:latest
 ```
 
 ### Quick `docker run`
@@ -148,7 +148,7 @@ docker run -d --name piin --restart unless-stopped \
   -p 127.0.0.1:8765:8765 \
   -e PIIN_AUTO_INIT=1 \
   -v piin-data:/data \
-  ghcr.io/piin-mcp/piin:latest
+  ghcr.io/piin-dev/piin:latest
 
 docker logs piin   # copy the one-time printed tokens
 ```
@@ -178,7 +178,7 @@ docker compose logs piin
 
 ### Render Blueprint (1-Click with Persistent Disk)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piin-mcp/piin)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piin-dev/piin)
 
 [render.yaml](../render.yaml) configures:
 - `runtime: docker` on `plan: starter` (required by Render for persistent SSD disks)
@@ -195,7 +195,7 @@ docker compose logs piin
 [fly.toml](../fly.toml) keeps a single always-on machine (`auto_stop_machines = "off"`, `min_machines_running = 1`) for SQLite single-writer safety and responsive SSE / MCP `wait()`:
 
 ```bash
-git clone https://github.com/piin-mcp/piin.git && cd piin
+git clone https://github.com/piin-dev/piin.git && cd piin
 fly launch --no-deploy --copy-config
 fly volumes create piin_data --size 1 --region sin
 fly secrets set PIIN_BOOTSTRAP_OWNER_TOKEN="$(openssl rand -hex 24)"
@@ -207,7 +207,7 @@ fly logs   # copy one-time agent tokens
 
 ### Railway / Coolify / Zeabur (Any Container PaaS)
 
-1. Deploy from Docker image **`ghcr.io/piin-mcp/piin:latest`** (or connect this GitHub repo using `Dockerfile`).
+1. Deploy from Docker image **`ghcr.io/piin-dev/piin:latest`** (or connect this GitHub repo using `Dockerfile`).
 2. Attach a **Persistent Volume** mounted at **`/data`**.
 3. Set environment variables:
    - `PIIN_DATA=/data`
@@ -249,7 +249,7 @@ Reach via `http://<LAN-or-VPN-IP>:8765/`. Piin's Web UI avoids HTTPS-only Web Cr
 
 ### Linux `systemd`
 ```bash
-curl -fsSL https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/piin-dev/piin/main/scripts/install.sh | sh
 sudo useradd -r -m -d /var/lib/piin piin
 sudo -u piin /usr/local/bin/piin init --data /var/lib/piin/data
 ```
@@ -314,7 +314,7 @@ Run `piin.exe serve --data C:\piin\data` via Windows Task Scheduler ("At log on"
 Requires **Go 1.24+** (pure Go, zero CGo / C compiler needed):
 
 ```bash
-git clone https://github.com/piin-mcp/piin.git
+git clone https://github.com/piin-dev/piin.git
 cd piin
 
 # Run full test suite (with race detector on Linux/macOS):
@@ -325,7 +325,7 @@ go test -race -count=1 ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o piin .
 
 # Or install directly into $GOPATH/bin:
-CGO_ENABLED=0 go install github.com/piin-mcp/piin@latest
+CGO_ENABLED=0 go install github.com/piin-dev/piin@latest
 ```
 
 ### Cross-compile static binaries for any target

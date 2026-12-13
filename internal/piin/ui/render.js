@@ -1,6 +1,6 @@
 // DOM rendering for Nav, Presence, Room Panel, Grouped Timeline, Composer, and Quick Switcher.
 
-import { $, AUTONOMY_INFO, state, fetchThumb } from './state.js';
+import { $, AUTONOMY_INFO, projectSlug, state, fetchThumb } from './state.js';
 import {
   esc, icon, colorFor, formatSize, formatTime, formatFullTime,
   dayKey, dayLabel, setHTMLIfChanged, renderMarkdown
@@ -18,7 +18,7 @@ export function renderUpdateBanner(upd) {
     return;
   }
   $('updateLink').textContent = `新版本 v${upd.latest} 可用 ↗`;
-  $('updateLink').href = upd.url || 'https://github.com/piin-mcp/piin/releases/latest';
+  $('updateLink').href = upd.url || 'https://github.com/piin-dev/piin/releases/latest';
   const applyBtn = $('applyUpdateBtn');
   const copyBtn = $('copyUpdateCmdBtn');
   if (applyBtn) {
@@ -47,9 +47,10 @@ export function renderProjectDatalist() {
       { pat: 'coop-*', label: '同事协作 (coop-*)' }
     ];
     for (const p of projects) {
-      const slug = p.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-      if (slug && !base.some(b => b.pat === `${slug}-*`)) {
-        base.push({ pat: `${slug}-*`, label: `${p} (${slug}-*)` });
+      const slug = projectSlug(p);
+      const pat = `${slug}, ${slug}-*`;
+      if (slug && !base.some(b => b.pat === pat)) {
+        base.push({ pat, label: `${p} (${slug}, ${slug}-*)` });
       }
     }
     setHTMLIfChanged(presets, base.map(b =>
@@ -83,8 +84,17 @@ export function renderNav() {
     $('needsWrap').hidden = true;
   }
 
-  const renderRoomItem = (r) => {
+  const renderRoomItem = (r, groupProject = '') => {
     const isCurrent = state.view === 'room' && r.name === state.currentRoom;
+    const slug = groupProject ? projectSlug(groupProject) : '';
+    const isBod = r.name === 'bod' || (slug && r.name === `${slug}-bod`) || r.name.endsWith('-bod');
+    const hasPrefix = slug && r.name.startsWith(`${slug}-`) && r.name.length > slug.length + 1;
+    const prefixGlyph = isBod
+      ? `<svg class="i i-sm" style="color:var(--dec-ink);flex:none" aria-hidden="true"><use href="#i-landmark"/></svg>`
+      : `<span class="room-hash" aria-hidden="true">#</span>`;
+    const nameHTML = hasPrefix
+      ? `<span class="room-slug"><span class="room-prefix">${esc(slug)}-</span>${esc(r.name.slice(slug.length + 1))}</span>`
+      : `<span class="room-slug">${esc(r.name)}</span>`;
     const badges = [];
     const srBits = [];
     if (r.open_questions > 0) {
@@ -96,10 +106,10 @@ export function renderNav() {
       srBits.push(`${r.unread_count} 条未读`);
     }
     return `
-      <button type="button" class="room-btn" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''}>
+      <button type="button" class="room-btn" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="#${esc(r.name)}${r.topic ? ' · ' + esc(r.topic) : ''}">
         <span class="room-left">
-          <span class="room-hash" aria-hidden="true">#</span>
-          <span class="room-slug">${esc(r.name)}</span>
+          ${prefixGlyph}
+          ${nameHTML}
         </span>
         ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
         ${srBits.length ? `<span class="sr-only">${esc(srBits.join('，'))}</span>` : ''}
@@ -113,7 +123,7 @@ export function renderNav() {
   } else {
     const hasProjects = state.rooms.some(r => (r.project || '').trim() !== '');
     if (!hasProjects) {
-      roomsHTML = state.rooms.map(renderRoomItem).join('');
+      roomsHTML = state.rooms.map(r => renderRoomItem(r, '')).join('');
     } else {
       const groups = new Map();
       for (const r of state.rooms) {
@@ -126,10 +136,36 @@ export function renderNav() {
         if (!b) return -1;
         return a.localeCompare(b);
       });
-      roomsHTML = keys.map(k => `
-        <div class="room-group-label">${esc(k || '通用')}</div>
-        ${groups.get(k).map(renderRoomItem).join('')}
-      `).join('');
+      const canCreate = Boolean(state.me?.perms?.some(x => x === 'admin' || x === 'board' || x === 'post'));
+      roomsHTML = keys.map(k => {
+        const pSlug = projectSlug(k);
+        const list = groups.get(k).slice().sort((a, b) => {
+          const rank = (x) => {
+            if (pSlug && x.name === pSlug) return 0;
+            if ((pSlug && x.name === `${pSlug}-bod`) || x.name.endsWith('-bod')) return 1;
+            return 2;
+          };
+          if (rank(a) !== rank(b)) return rank(a) - rank(b);
+          return (b.last_message_id - a.last_message_id) || a.name.localeCompare(b.name);
+        });
+        const actions = (k && canCreate) ? `
+          <span class="room-group-actions">
+            <button type="button" class="icon-btn" data-project-bod="${esc(k)}" aria-label="召开或进入 ${esc(k)} 项目 BoD" title="召开或进入「${esc(k)}」项目 BoD">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
+            </button>
+            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" aria-label="在 ${esc(k)} 下新建子房间" title="在「${esc(k)}」下新建子房间 / Subagent 对拍室">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
+            </button>
+          </span>
+        ` : '';
+        return `
+          <div class="room-group-head">
+            <span class="room-group-label">${esc(k || '通用')}</span>
+            ${actions}
+          </div>
+          ${list.map(r => renderRoomItem(r, k)).join('')}
+        `;
+      }).join('');
     }
   }
   setHTMLIfChanged($('roomsList'), roomsHTML);
@@ -222,9 +258,19 @@ export function renderRoomPanel() {
 
   const canAdmin = Boolean(state.me?.perms?.includes('admin'));
   const canBoard = canAdmin || Boolean(state.me?.perms?.includes('board'));
+  const canCreate = canBoard || Boolean(state.me?.perms?.includes('post'));
   if ($('projectBtn')) $('projectBtn').disabled = !canBoard;
   $('topicBtn').disabled = !canBoard;
   $('editBoardBtn').disabled = !canBoard;
+  if ($('roomQuickRow')) {
+    const hasProj = Boolean((d.project || '').trim());
+    $('roomQuickRow').hidden = !(hasProj && canCreate);
+    if ($('openProjectBodBtn')) {
+      const pSlug = projectSlug(d.project);
+      const alreadyBod = d.name === 'bod' || (pSlug && d.name === `${pSlug}-bod`) || d.name.endsWith('-bod');
+      $('openProjectBodBtn').hidden = alreadyBod;
+    }
+  }
   if ($('roomAdminRow')) $('roomAdminRow').hidden = !canAdmin;
 
   document.querySelectorAll('input[name="roomAutonomy"]').forEach(inp => {
@@ -589,14 +635,23 @@ export function renderOverview() {
   };
   const rooms = allRooms.filter(r => !state.overviewProject || ((r.project || '').trim() || '__general__') === state.overviewProject);
 
+  const activeRealProj = (state.overviewProject && state.overviewProject !== '__general__') ? state.overviewProject : '';
   const projBarHTML = !hasMultiProj ? '' : `
     <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
-      <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
-      ${projBuckets.map(b => {
-        const label = b === '__general__' ? '通用' : b;
-        const cnt = allRooms.filter(r => ((r.project || '').trim() || '__general__') === b).length;
-        return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
-      }).join('')}
+      <div class="ov-proj-pills">
+        <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
+        ${projBuckets.map(b => {
+          const label = b === '__general__' ? '通用' : b;
+          const cnt = allRooms.filter(r => ((r.project || '').trim() || '__general__') === b).length;
+          return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
+        }).join('')}
+      </div>
+      ${activeRealProj ? `
+        <div class="ov-proj-actions">
+          <button type="button" class="btn btn-sm" data-project-bod="${esc(activeRealProj)}">${icon('landmark', 'i-sm')}<span>召开 ${esc(activeRealProj)} BoD</span></button>
+          <button type="button" class="btn btn-sm btn-ghost" data-new-subroom="${esc(activeRealProj)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
+        </div>
+      ` : ''}
     </div>
   `;
 

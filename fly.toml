@@ -1,7 +1,7 @@
 # Fly.io template for Piin (single-node SQLite + persistent volume).
 #
 # Quick deploy:
-#   git clone https://github.com/piin-mcp/piin.git && cd piin
+#   git clone https://github.com/piin-dev/piin.git && cd piin
 #   fly launch --no-deploy --copy-config
 #   fly volumes create piin_data --size 1 --region <your-region>
 #   fly secrets set PIIN_BOOTSTRAP_OWNER_TOKEN="$(openssl rand -hex 24)"

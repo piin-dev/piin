@@ -10,7 +10,7 @@
 
 services:
   piin:
-    image: ghcr.io/piin-mcp/piin:latest
+    image: ghcr.io/piin-dev/piin:latest
     # build: .
     restart: unless-stopped
     ports:

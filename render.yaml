@@ -1,5 +1,5 @@
 # Render Blueprint for one-click Piin deployment:
-#   https://render.com/deploy?repo=https://github.com/piin-mcp/piin
+#   https://render.com/deploy?repo=https://github.com/piin-dev/piin
 #
 # Notes:
 # - Persistent disks on Render require a paid plan (Starter or above).

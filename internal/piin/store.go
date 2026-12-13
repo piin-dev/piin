@@ -170,7 +170,7 @@ type PresenceEntry struct {
 
 // Event is pushed over live SSE streams and wakes up MCP wait calls.
 type Event struct {
-	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "board" | "room" | "resolved" | "presence"
+	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "room_deleted" | "board" | "room" | "resolved" | "presence"
 	Room      string          `json:"room,omitempty"`
 	Message   *Message        `json:"message,omitempty"`
 	MessageID int64           `json:"message_id,omitempty"`
@@ -707,10 +707,45 @@ func (s *Store) broadcastPresence() {
 	}
 }
 
+// inferSubroomDefaultsTx inherits project, autonomy, and lead_agent when creating a prefixed sub-room
+// (e.g. "piik-bod" or "piik-webrtc" inherits from existing "piik" or sibling "piik-*").
+// Inheriting autonomy & lead_agent ensures sub-rooms cannot weaken the human's project boundary.
+func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAgent string) {
+	autonomy = AutonomyAskOnMajor
+	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
+		prefix := name[:idx]
+		var p, a, l string
+		if err := tx.QueryRow(`SELECT project, autonomy, lead_agent FROM rooms WHERE name = ?`, prefix).Scan(&p, &a, &l); err == nil {
+			if !ValidAutonomy(a) {
+				a = AutonomyAskOnMajor
+			}
+			return p, a, l
+		}
+		if err := tx.QueryRow(
+			`SELECT project, autonomy, lead_agent FROM rooms WHERE name LIKE ? AND project != '' ORDER BY created_at ASC LIMIT 1`,
+			prefix+"-%",
+		).Scan(&p, &a, &l); err == nil {
+			if !ValidAutonomy(a) {
+				a = AutonomyAskOnMajor
+			}
+			return p, a, l
+		}
+	}
+	return "", autonomy, ""
+}
+
 func (s *Store) ensureRoomTx(tx *sql.Tx, name string) error {
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM rooms WHERE name = ?`, name).Scan(&exists); err != nil {
+		return err
+	}
+	if exists > 0 {
+		return nil
+	}
+	project, autonomy, leadAgent := inferSubroomDefaultsTx(tx, name)
 	_, err := tx.Exec(
-		`INSERT OR IGNORE INTO rooms (name, topic, autonomy, board, board_rev, created_at) VALUES (?, '', ?, '', 0, ?)`,
-		name, AutonomyAskOnMajor, nowUTC(),
+		`INSERT OR IGNORE INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, created_at) VALUES (?, ?, '', ?, ?, '', 0, ?)`,
+		name, project, autonomy, leadAgent, nowUTC(),
 	)
 	return err
 }
@@ -796,6 +831,7 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 	}
 
 	if exists == 0 {
+		defProject, defAutonomy, defLead := inferSubroomDefaultsTx(tx, name)
 		initialBoard := ""
 		if in.Board != nil && *in.Board != "" {
 			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
@@ -803,21 +839,21 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 			}
 			initialBoard = *in.Board
 		}
-		autonomy := AutonomyAskOnMajor
-		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != AutonomyAskOnMajor {
+		autonomy := defAutonomy
+		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != defAutonomy {
 			if !p.HasPerm(PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set autonomy", ErrForbidden)
 			}
 			autonomy = *in.Autonomy
 		}
-		leadAgent := ""
-		if parsedLead != nil && *parsedLead != "" {
+		leadAgent := defLead
+		if parsedLead != nil && *parsedLead != defLead {
 			if !p.HasPerm(PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set lead_agent", ErrForbidden)
 			}
 			leadAgent = *parsedLead
 		}
-		project := ""
+		project := defProject
 		if in.Project != nil {
 			project = normalizeProjectName(*in.Project)
 		}
@@ -1045,6 +1081,72 @@ ORDER BY last_msg_id DESC, r.name ASC
 	}
 	s.hubMu.Unlock()
 	return out, nil
+}
+
+// SearchMessages searches message bodies across rooms accessible to p (optional room & kind filters).
+// Uses SQLite INSTR(LOWER(body), LOWER(?)) so arbitrary punctuation/UTF-8 works without LIKE escaping.
+func (s *Store) SearchMessages(p *Principal, query, room, kind string, limit int) ([]Message, error) {
+	s.Touch(p)
+	if !p.HasPerm(PermRead) {
+		return nil, ErrForbidden
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, fmt.Errorf("%w: search query required", ErrInvalidInput)
+	}
+	var filterRooms []string
+	if room = strings.ToLower(strings.TrimSpace(room)); room != "" {
+		if !ValidRoomName(room) {
+			return nil, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+		}
+		if !p.CanAccessRoom(room) {
+			return nil, ErrForbidden
+		}
+		filterRooms = []string{room}
+	}
+	if kind = strings.TrimSpace(kind); kind != "" && !ValidKind(kind) {
+		return nil, fmt.Errorf("%w: invalid kind %q", ErrInvalidInput, kind)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	allowed, err := s.allowedRooms(p, filterRooms)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return []Message{}, nil
+	}
+
+	args := make([]any, 0, len(allowed)+3)
+	for _, r := range allowed {
+		args = append(args, r)
+	}
+	where := fmt.Sprintf("room IN (%s) AND INSTR(LOWER(body), LOWER(?)) > 0", sqlInPlaceholders(len(allowed)))
+	args = append(args, q)
+	if kind != "" {
+		where += " AND kind = ?"
+		args = append(args, kind)
+	}
+	args = append(args, limit)
+
+	sqlQuery := fmt.Sprintf(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+FROM messages
+WHERE %s
+ORDER BY id DESC
+LIMIT ?
+`, where)
+	rows, err := s.db.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanMessages(rows, p)
 }
 
 // ListOpenQuestions returns unresolved ask_human messages across rooms visible to p, filtered in SQL.
@@ -1622,6 +1724,36 @@ func (s *Store) ClearRoomMessages(p *Principal, room string, keepDecisions bool)
 	return deleted, nil
 }
 
+// DeleteRoom permanently deletes a room and its messages/cursors/attachment metadata (admin-only).
+// Unreferenced disk files are cleaned up by the background orphan GC or `piin prune`.
+func (s *Store) DeleteRoom(p *Principal, room string) error {
+	s.Touch(p)
+	if !ValidRoomName(room) {
+		return fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.HasPerm(PermAdmin) || !p.CanAccessRoom(room) {
+		return ErrForbidden
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := getRoomDetailTx(tx, room); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM rooms WHERE name = ?`, room); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publish(Event{Type: "room_deleted", Room: room})
+	return nil
+}
+
 func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
 	res, err := tx.Exec(
 		`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND room = ? AND kind = 'ask_human' AND resolved_at = ''`,
@@ -1641,8 +1773,9 @@ func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, no
 	return &m, nil
 }
 
-// UpdateBoard atomically updates the pinned Markdown board using optimistic concurrency (expectedRev).
-func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int64, topic *string) (BoardUpdateResult, error) {
+// UpdateBoard atomically updates the pinned Markdown board using optimistic concurrency (expectedRev),
+// with optional topic and project metadata updates.
+func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int64, topic *string, project *string) (BoardUpdateResult, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
 		return BoardUpdateResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
@@ -1665,21 +1798,22 @@ func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int6
 	}
 
 	now := nowUTC()
-	var res sql.Result
+	sets := []string{"board = ?", "board_rev = board_rev + 1", "board_updated_by = ?", "board_updated_at = ?"}
+	args := []any{content, p.Name, now}
 	if topic != nil {
-		cleanTopic := truncateUTF8(strings.TrimSpace(*topic), 200)
-		res, err = tx.Exec(`
-UPDATE rooms
-SET board = ?, board_rev = board_rev + 1, board_updated_by = ?, board_updated_at = ?, topic = ?
-WHERE name = ? AND board_rev = ?
-`, content, p.Name, now, cleanTopic, room, expectedRev)
-	} else {
-		res, err = tx.Exec(`
-UPDATE rooms
-SET board = ?, board_rev = board_rev + 1, board_updated_by = ?, board_updated_at = ?
-WHERE name = ? AND board_rev = ?
-`, content, p.Name, now, room, expectedRev)
+		sets = append(sets, "topic = ?")
+		args = append(args, truncateUTF8(strings.TrimSpace(*topic), 200))
 	}
+	if project != nil {
+		sets = append(sets, "project = ?")
+		args = append(args, normalizeProjectName(*project))
+	}
+	args = append(args, room, expectedRev)
+
+	res, err := tx.Exec(
+		fmt.Sprintf(`UPDATE rooms SET %s WHERE name = ? AND board_rev = ?`, strings.Join(sets, ", ")),
+		args...,
+	)
 	if err != nil {
 		return BoardUpdateResult{}, err
 	}

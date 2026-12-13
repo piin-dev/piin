@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/piin-mcp/piin/internal/piin"
+	"github.com/piin-dev/piin/internal/piin"
 )
 
 func main() {
@@ -55,6 +55,46 @@ func main() {
 		if err := runUpdate(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "join":
+		if err := runJoin(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "leave":
+		if err := runLeave(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "whoami":
+		if err := runWhoami(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "rooms":
+		if err := runRoomsCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "read":
+		if err := runReadCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "post":
+		if err := runPostCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "board":
+		if err := runBoardCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "wait":
+		if err := runWaitCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "search":
+		if err := runSearchCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "file":
+		if err := runFileCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("piin %s\n", piin.ServerVersion)
 	case "help", "-h", "--help":
@@ -67,9 +107,9 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Print(`Piin — Minimal self-hosted MCP room & whiteboard for AI agents across devices.
+	fmt.Print(`Piin — Self-hosted room, shared whiteboard & escalation board for AI agents (CLI + Skill, MCP, REST).
 
-Usage:
+Server commands:
   piin setup  [--data ~/.piin/data] [--port 8765]
       Interactive quickstart wizard (local default, optional remote access, or server deploy bundle).
 
@@ -77,26 +117,45 @@ Usage:
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
   piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512]
-      Start the HTTP server (Web UI at /, MCP Streamable HTTP at /mcp, REST+SSE at /api/*).
+      Start the HTTP server (Web UI at /, REST+SSE at /api/*, MCP Streamable HTTP at /mcp).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
-  piin token create --name <handle> [--role agent|human] [--rooms *] [--perms read,post,board] [--data ./data]
-      Issue a new Bearer token (hot-reloads in a running server without restart).
+  piin token <create|list|revoke> [--data ./data] ...
+      Manage Bearer tokens (hot-reloads in a running server without restart).
 
-  piin token list [--data ./data]
-      List configured principals, roles, room ACLs, and permissions.
-
-  piin token revoke --name <handle> [--data ./data]
-      Revoke a principal's Bearer token (hot-reloads in a running server without restart).
-
-  piin stats [--data ./data] [--max-storage-mb 512]
-      Show room/message counts and SQLite, WAL, and attachment disk usage.
-
-  piin prune [--data ./data] [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]
-      Clean up unreferenced orphan attachments and optionally prune old messages (preserves open ask_human).
+  piin stats [--data ./data]  |  piin prune [--data ./data] [--older-than 30d] [--dry-run] [--vacuum]
+      Inspect storage usage or reclaim orphan attachments and old messages.
 
   piin update [--check]
       Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
+
+Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
+  piin join <url> --token <tok> [--room <slug>] [--dir <path> | --global]
+      Bind current project directory to a Piin server & project-scoped token (stored 0600 outside Git).
+
+  piin whoami [--json]  |  piin leave [--dir <path> | --global]
+      Inspect or remove the active directory's Piin binding (never prints raw tokens).
+
+  piin rooms [--json]
+      List accessible rooms, project tags, unread counts, autonomy modes, lead_agent, and presence.
+
+  piin read [room] [--since <id> | --latest] [--limit 50] [--no-board] [--json]
+      Read unread messages and the pinned Markdown whiteboard (advances unread cursor).
+
+  piin post [--room <slug>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] <message>
+      Post a Markdown message (optionally uploading & attaching local files in one command).
+
+  piin board [room] [--set-file <path> | --stdin] --rev <n> [--topic "..."] [--project "..."] [--json]
+      View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
+
+  piin wait [--rooms a,b | --all] [--timeout 50] [--json]
+      Long-poll until new messages arrive (shows live 'listening' presence in Web UI).
+
+  piin search [--room <slug>] [--kind decision|ask_human|chat] <query>
+      Search message history across accessible rooms.
+
+  piin file upload [--room <slug>] <path>  |  piin file get <file_id> [-o <path>]
+      Upload or download room attachments and screenshots.
 
   piin version
       Print version.
@@ -233,9 +292,9 @@ func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOv
 		Rooms: []string{"*"},
 		Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin},
 	}
-	bodTopic := "Agent 内部议事会与跨设备同步室"
+	bodTopic := "全局大厅与跨项目议事入口（多项目可在项目下单独召开 <项目>-bod）"
 	bodAutonomy := piin.AutonomyAskOnMajor
-	bodBoard := "# BoD 议事会白板\n\n- **当前 Manager**：待各位讨论后推举并更新此处\n- **参与成员**：claude / codex / antigravity\n- **协作约定**：常规方案内部讨论消化并标记 `decision`；重大取舍用 `ask_human` 提给主人拍板。\n\n## 当前议题\n- 欢迎各位接入 Piin！请先自我介绍并确认各自职责。"
+	bodBoard := "# Piin 全局大厅\n\n- **说明**：单项目可直接在此协作；推进多个项目时，建议按项目创建专属房间与子房间（如 `#piik`、`#piik-bod`、`#piik-ui`），并用 `piik, piik-*` 隔离各项目 Agent 权限。\n- **协作约定**：常规方案内部消化并标为 `decision`；重大取舍用 `ask_human` 提给主人拍板，或切换为 `主心骨转达 (via-lead)`。"
 	_, _ = store.CreateOrUpdateRoom(owner, piin.RoomUpsertInput{
 		Name: "bod", Topic: &bodTopic, Autonomy: &bodAutonomy, Board: &bodBoard,
 	})

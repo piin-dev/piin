@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/piin-mcp/piin/internal/piin"
+	"github.com/piin-dev/piin/internal/piin"
 )
 
 func TestSetupLocalDefaultInitializesAndStarts(t *testing.T) {

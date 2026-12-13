@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$Repo = if ($env:PIIN_REPO) { $env:PIIN_REPO } else { 'piin-mcp/piin' }
+$Repo = if ($env:PIIN_REPO) { $env:PIIN_REPO } else { 'piin-dev/piin' }
 $InstallDir = if ($env:PIIN_INSTALL_DIR) { $env:PIIN_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null

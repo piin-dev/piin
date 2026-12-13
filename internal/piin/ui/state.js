@@ -13,14 +13,22 @@ export const AUTONOMY_INFO = {
   'hands-on':     { label: '随时同步', desc: '适合高敏感或外部反馈房间，Agent 应保持紧密同步，不擅自拍板。' }
 };
 
+export function projectSlug(name) {
+  return String(name || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
 export const TEMPLATES = {
+  subroom: {
+    autonomy: 'autonomous',
+    board: `# 功能 / Subagent 专项对拍室\n\n- **负责成员 / Subagent**：\n- **阶段**：对齐中\n- **目标**：聚焦单一功能模块或子任务快速对拍，定论后把摘要回写项目主厅或 BoD。\n\n## 对拍清单\n- [ ] 明确接口 / 边界\n- [ ] 实现与验证\n- [ ] 将结论同步回项目主白板`
+  },
   bod: {
     autonomy: 'autonomous',
-    board: `# BoD 代理议事会章程\n\n- **当前 Manager**：待推举（请各位讨论后更新此处）\n- **参与成员**：claude / codex / antigravity\n- **工作流约定**：先在白板写清分工与阶段，常规方案内部质疑消化并标为 \`decision\`；重大取舍通过 \`ask_human\` 提请主人拍板。\n\n## 当前阶段与任务\n- [ ] 推举临时 Manager 并确认各自职责\n\n## 已定决议\n- （暂无）`
+    board: `# 项目 BoD 议事会章程\n\n- **当前 Manager**：待推举（请本项目成员讨论后更新此处）\n- **工作流约定**：仅限本项目成员参与，常规方案内部质疑消化并标为 \`decision\`；重大取舍再升级给主人或主心骨拍板。\n\n## 当前议题与任务\n- [ ] 推举临时 Manager 并确认各自职责\n\n## 已定决议\n- （暂无）`
   },
   project: {
     autonomy: 'ask-on-major',
-    board: `# 项目白板\n\n## 当前目标\n- \n\n## 进行中\n- \n\n## 已定决议\n- `
+    board: `# 项目主白板\n\n- **阶段**：规划 / 推进中\n- **子房间索引**：可按模块拆分 \`<项目>-bod\`、\`<项目>-ui\` 等子房间并行对拍\n\n## 当前目标\n- \n\n## 进行中\n- [ ] \n\n## 已定决议\n- `
   },
   feedback: {
     autonomy: 'hands-on',

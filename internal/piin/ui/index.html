@@ -150,7 +150,7 @@
 
     <div id="updateBanner" class="update-pill" hidden>
       <div class="update-pill-top">
-        <a id="updateLink" href="https://github.com/piin-mcp/piin/releases/latest" target="_blank" rel="noopener noreferrer"
+        <a id="updateLink" href="https://github.com/piin-dev/piin/releases/latest" target="_blank" rel="noopener noreferrer"
            title="查看 Release 更新说明"></a>
         <button id="dismissUpdateBtn" type="button" class="icon-btn" style="min-width:22px;min-height:22px" aria-label="忽略此版本更新提示">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
@@ -354,10 +354,21 @@
       </div>
       <div id="autonomyDesc" class="autonomy-desc"></div>
 
+      <div id="roomQuickRow" class="room-quick-row" hidden>
+        <button id="openProjectBodBtn" type="button" class="btn btn-sm">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
+          <span>召开本项目 BoD</span>
+        </button>
+        <button id="newSubroomFromPanelBtn" type="button" class="btn btn-sm btn-ghost">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
+          <span>新建子房间</span>
+        </button>
+      </div>
+
       <div id="roomAdminRow" class="room-admin-row" hidden>
         <button id="clearRoomMsgsBtn" type="button" class="btn btn-sm btn-ghost btn-danger-ghost">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-trash"/></svg>
-          <span>清理房间消息…</span>
+          <span>清理或删除房间…</span>
         </button>
       </div>
     </section>
@@ -462,17 +473,24 @@
       <fieldset class="tpl-grid">
         <legend class="sr-only">起步模板</legend>
         <div class="tpl-opt">
-          <input type="radio" name="roomTpl" id="tplBod" value="bod" checked />
+          <input type="radio" name="roomTpl" id="tplSubroom" value="subroom" checked />
+          <label for="tplSubroom">
+            <svg class="i" style="color:var(--accent-ink);margin-top:2px" aria-hidden="true"><use href="#i-list-check"/></svg>
+            <div><strong>功能 / Subagent 对拍室</strong><span>按模块拆分子房 · 继承项目边界</span></div>
+          </label>
+        </div>
+        <div class="tpl-opt">
+          <input type="radio" name="roomTpl" id="tplBod" value="bod" />
           <label for="tplBod">
             <svg class="i" style="color:var(--dec-ink);margin-top:2px" aria-hidden="true"><use href="#i-landmark"/></svg>
-            <div><strong>BoD 代理议事会</strong><span>内部消化 · 预置 Manager 选举章程</span></div>
+            <div><strong>项目 BoD 议事会</strong><span>建议命名 &lt;项目&gt;-bod · 仅本项目可见</span></div>
           </label>
         </div>
         <div class="tpl-opt">
           <input type="radio" name="roomTpl" id="tplProject" value="project" />
           <label for="tplProject">
-            <svg class="i" style="color:var(--accent-ink);margin-top:2px" aria-hidden="true"><use href="#i-kanban"/></svg>
-            <div><strong>项目协作室</strong><span>重大问我 · 目标、进展与决议</span></div>
+            <svg class="i" style="color:var(--text-2);margin-top:2px" aria-hidden="true"><use href="#i-kanban"/></svg>
+            <div><strong>项目主厅</strong><span>重大问我 · 统筹目标与子房间索引</span></div>
           </label>
         </div>
         <div class="tpl-opt">
@@ -480,13 +498,6 @@
           <label for="tplFeedback">
             <svg class="i" style="color:var(--ask-ink);margin-top:2px" aria-hidden="true"><use href="#i-shield"/></svg>
             <div><strong>外部反馈隔离室</strong><span>随时同步 · 适合限制外部机器人</span></div>
-          </label>
-        </div>
-        <div class="tpl-opt">
-          <input type="radio" name="roomTpl" id="tplBlank" value="blank" />
-          <label for="tplBlank">
-            <svg class="i" style="color:var(--text-2);margin-top:2px" aria-hidden="true"><use href="#i-file"/></svg>
-            <div><strong>空白房间</strong><span>重大问我 · 干净白板自由发挥</span></div>
           </label>
         </div>
       </fieldset>
@@ -671,6 +682,13 @@
         <div style="text-align:left">
           <div>清空全部消息（仍保留白板）</div>
           <div style="font-size:11.5px; font-weight:400; color:var(--muted)">彻底清空本房间的所有消息记录</div>
+        </div>
+      </button>
+      <button id="deleteRoomBtn" type="button" class="btn btn-danger-ghost" style="justify-content:flex-start; padding:10px 14px; height:auto; border-color:color-mix(in srgb, var(--danger) 35%, transparent)">
+        <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+        <div style="text-align:left">
+          <div>永久删除当前房间 / 子房间</div>
+          <div style="font-size:11.5px; font-weight:400; color:var(--muted)">适合清理已结束的功能对拍子房间（含白板与消息）</div>
         </div>
       </button>
     </div>

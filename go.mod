@@ -1,4 +1,4 @@
-module github.com/piin-mcp/piin
+module github.com/piin-dev/piin
 
 go 1.26.6
 

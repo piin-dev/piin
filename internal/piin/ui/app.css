@@ -246,11 +246,22 @@
   }
 
   /* Rooms List */
-  .room-group-label {
-    padding: 8px 6px 3px; font-size: 11px; font-weight: 600; letter-spacing: .02em;
-    color: var(--muted);
+  .room-group-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    padding: 8px 4px 3px 6px;
   }
-  .room-group-label:first-child { padding-top: 2px; }
+  .room-group-head:first-child { padding-top: 2px; }
+  .room-group-label {
+    font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .room-group-actions {
+    display: inline-flex; align-items: center; gap: 2px; flex: none;
+    opacity: .6; transition: opacity var(--t-fast);
+  }
+  .room-group-head:hover .room-group-actions, .room-group-head:focus-within .room-group-actions { opacity: 1; }
+  .room-group-actions .icon-btn { min-width: 22px; min-height: 22px; border-radius: 5px; }
+  .room-prefix { color: var(--muted); font-weight: 400; }
   .room-btn {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     width: 100%; min-height: 36px; text-align: left; padding: 4px 8px; border-radius: var(--r-ctl);
@@ -812,11 +823,16 @@
   .autonomy-grid label { width: 100%; }
   .lead-agent-wrap { margin-top: 2px; }
   .lead-agent-wrap[hidden] { display: none; }
+  .room-quick-row {
+    margin-top: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .room-quick-row[hidden] { display: none; }
   .room-admin-row { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); display: flex; justify-content: flex-end; }
   .room-admin-row[hidden] { display: none; }
   .tokens-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
   .clear-choices { display: flex; flex-direction: column; gap: 8px; }
-  .ov-proj-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ov-proj-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .ov-proj-pills, .ov-proj-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .ov-proj-pill {
     border: 1px solid var(--line); background: var(--surface); color: var(--text-2);
     border-radius: 999px; padding: 4px 12px; font-size: var(--fs-meta); font-weight: 550;

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	defaultReleasesBase = "https://github.com/piin-mcp/piin/releases"
+	defaultReleasesBase = "https://github.com/piin-dev/piin/releases"
 	maxBinaryDownload   = 64 * 1024 * 1024
 )
 
@@ -44,7 +44,7 @@ func SelfUpdateCapability() (canSelfUpdate bool, mode string, commandHint string
 		return false, "readonly", "piin update"
 	}
 	if _, err := ReleaseAssetName(runtime.GOOS, runtime.GOARCH); err != nil {
-		return false, "readonly", "CGO_ENABLED=0 go install github.com/piin-mcp/piin@latest"
+		return false, "readonly", "CGO_ENABLED=0 go install github.com/piin-dev/piin@latest"
 	}
 	exePath, err := os.Executable()
 	if err != nil {
@@ -326,7 +326,7 @@ func ReleaseAssetName(goos, goarch string) (string, error) {
 			return "piin_windows_amd64.exe", nil
 		}
 	}
-	return "", fmt.Errorf("no prebuilt binary for %s/%s (build from source with: CGO_ENABLED=0 go install github.com/piin-mcp/piin@latest)", goos, goarch)
+	return "", fmt.Errorf("no prebuilt binary for %s/%s (build from source with: CGO_ENABLED=0 go install github.com/piin-dev/piin@latest)", goos, goarch)
 }
 
 // ParseChecksums parses a sha256sum file into filename -> lowercase hex digest.

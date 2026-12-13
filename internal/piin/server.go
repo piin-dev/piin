@@ -86,6 +86,17 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		}
 	}
 
+	requireAdmin := func(next func(http.ResponseWriter, *http.Request, *Principal)) http.HandlerFunc {
+		return requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+			if !p.HasPerm(PermAdmin) {
+				writeJSONError(w, http.StatusForbidden, "admin permission required")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			next(w, r, p)
+		})
+	}
+
 	// Health check (unauthenticated, zero sensitive metadata).
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -185,6 +196,55 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		writeJSON(w, http.StatusOK, ov)
 	}))
 
+	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		q := r.URL.Query()
+		limit := 20
+		if raw := q.Get("limit"); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v <= 0 {
+				writeJSONError(w, http.StatusBadRequest, "invalid limit")
+				return
+			}
+			limit = v
+		}
+		msgs, err := store.SearchMessages(p, q.Get("q"), q.Get("room"), q.Get("kind"), limit)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"query":    strings.TrimSpace(q.Get("q")),
+			"messages": msgs,
+		})
+	}))
+
+	mux.HandleFunc("GET /api/wait", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		q := r.URL.Query()
+		var rooms []string
+		if raw := strings.TrimSpace(q.Get("rooms")); raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					rooms = append(rooms, part)
+				}
+			}
+		}
+		timeoutSec := 25
+		if raw := strings.TrimSpace(q.Get("timeout")); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v <= 0 {
+				writeJSONError(w, http.StatusBadRequest, "invalid timeout")
+				return
+			}
+			timeoutSec = v
+		}
+		res, err := store.WaitForMessages(r.Context(), p, rooms, time.Duration(timeoutSec)*time.Second)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
+
 	mux.HandleFunc("POST /api/rooms", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		var req struct {
 			Name      string  `json:"name"`
@@ -231,6 +291,18 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			return
 		}
 		writeJSON(w, http.StatusOK, detail)
+	}))
+
+	mux.HandleFunc("DELETE /api/rooms/{room}", requireAdmin(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		room := r.PathValue("room")
+		if err := store.DeleteRoom(p, room); err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"deleted": room,
+		})
 	}))
 
 	mux.HandleFunc("GET /api/rooms/{room}/messages", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
@@ -282,16 +354,6 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	}))
 
 	// --- Admin Token Management API (/api/admin/tokens*, requires admin permission) ---
-	requireAdmin := func(next func(http.ResponseWriter, *http.Request, *Principal)) http.HandlerFunc {
-		return requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
-			if !p.HasPerm(PermAdmin) {
-				writeJSONError(w, http.StatusForbidden, "admin permission required")
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			next(w, r, p)
-		})
-	}
 
 	mux.HandleFunc("GET /api/admin/tokens", requireAdmin(func(w http.ResponseWriter, _ *http.Request, _ *Principal) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -515,12 +577,13 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			Content     string  `json:"content"`
 			ExpectedRev int64   `json:"expected_rev"`
 			Topic       *string `json:"topic"`
+			Project     *string `json:"project"`
 		}
 		if err := decodeJSONBody(r, &req, MaxBoardBytes+4096); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		res, err := store.UpdateBoard(p, room, req.Content, req.ExpectedRev, req.Topic)
+		res, err := store.UpdateBoard(p, room, req.Content, req.ExpectedRev, req.Topic, req.Project)
 		if err != nil {
 			handleStoreError(w, err)
 			return
