@@ -23,11 +23,59 @@ const (
 	maxBinaryDownload   = 64 * 1024 * 1024
 )
 
-// UpdateInfo describes an available newer release.
+// UpdateInfo describes an available newer release and whether in-place Web UI self-update is supported.
 type UpdateInfo struct {
-	Current string `json:"current"`
-	Latest  string `json:"latest"`
-	URL     string `json:"url"`
+	Current       string `json:"current"`
+	Latest        string `json:"latest"`
+	URL           string `json:"url"`
+	CanSelfUpdate bool   `json:"can_self_update"`
+	Mode          string `json:"mode,omitempty"` // "binary" | "docker" | "readonly"
+	CommandHint   string `json:"command_hint,omitempty"`
+}
+
+// SelfUpdateCapability reports whether the running process can download, verify, and replace
+// its own executable in-place, along with the deployment mode and manual upgrade command hint.
+func SelfUpdateCapability() (canSelfUpdate bool, mode string, commandHint string) {
+	if RunningInContainer() {
+		return false, "docker", "docker compose pull && docker compose up -d"
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PIIN_NO_SELF_UPDATE")), "1") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("PIIN_NO_SELF_UPDATE")), "true") {
+		return false, "readonly", "piin update"
+	}
+	if _, err := ReleaseAssetName(runtime.GOOS, runtime.GOARCH); err != nil {
+		return false, "readonly", "CGO_ENABLED=0 go install github.com/piin-mcp/piin@latest"
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return false, "readonly", "piin update"
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	f, err := os.CreateTemp(filepath.Dir(exePath), ".piin-write-probe-*")
+	if err != nil {
+		if runtime.GOOS == "linux" {
+			return false, "readonly", "sudo piin update && sudo systemctl restart piin"
+		}
+		return false, "readonly", "piin update"
+	}
+	probePath := f.Name()
+	_ = f.Close()
+	_ = os.Remove(probePath)
+	return true, "binary", "piin update"
+}
+
+func decorateUpdateInfo(info *UpdateInfo) *UpdateInfo {
+	if info == nil {
+		return nil
+	}
+	can, mode, hint := SelfUpdateCapability()
+	cp := *info
+	cp.CanSelfUpdate = can
+	cp.Mode = mode
+	cp.CommandHint = hint
+	return &cp
 }
 
 // IsNewerVersion reports whether latest is strictly newer than current using MAJOR.MINOR.PATCH semver.
@@ -165,18 +213,17 @@ func (u *UpdateChecker) Available() *UpdateInfo {
 	if u.available == nil {
 		return nil
 	}
-	cp := *u.available
-	return &cp
+	return decorateUpdateInfo(u.available)
 }
 
-// CheckOnce performs a single quiet check and updates cached state.
-func (u *UpdateChecker) CheckOnce(ctx context.Context) *UpdateInfo {
+// CheckNow performs an on-demand check and returns any error encountered.
+func (u *UpdateChecker) CheckNow(ctx context.Context) (*UpdateInfo, error) {
 	if u == nil {
-		return nil
+		return nil, errors.New("update checker disabled")
 	}
 	tag, url, err := CheckLatestRelease(ctx, u.client, u.releasesBase)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	latest := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
 	u.mu.Lock()
@@ -187,11 +234,29 @@ func (u *UpdateChecker) CheckOnce(ctx context.Context) *UpdateInfo {
 			Latest:  latest,
 			URL:     url,
 		}
-		cp := *u.available
-		return &cp
+		return decorateUpdateInfo(u.available), nil
 	}
 	u.available = nil
-	return nil
+	return nil, nil
+}
+
+// ClearAvailable resets cached update state (e.g. immediately after applying an update).
+func (u *UpdateChecker) ClearAvailable() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	u.available = nil
+	u.mu.Unlock()
+}
+
+// CheckOnce performs a single quiet check and updates cached state.
+func (u *UpdateChecker) CheckOnce(ctx context.Context) *UpdateInfo {
+	info, err := u.CheckNow(ctx)
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 // Start runs one async check immediately and then repeats at interval (default 24h) until ctx is cancelled.

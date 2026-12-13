@@ -216,7 +216,7 @@ func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOv
 		printed = append(printed, issued{spec: s, token: raw, masked: masked})
 	}
 
-	if err := writeTokensAtomic(tokensPath, piin.TokensFile{Tokens: records}); err != nil {
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{Tokens: records}); err != nil {
 		return err
 	}
 
@@ -341,9 +341,18 @@ func runServe(args []string) error {
 		})
 	}
 
+	restartCh := make(chan struct{}, 1)
 	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           piin.NewHTTPHandlerWithOptions(store, auth, piin.HTTPHandlerOptions{UpdateChecker: updateChecker}),
+		Addr: *addr,
+		Handler: piin.NewHTTPHandlerWithOptions(store, auth, piin.HTTPHandlerOptions{
+			UpdateChecker: updateChecker,
+			OnRestart: func() {
+				select {
+				case restartCh <- struct{}{}:
+				default:
+				}
+			},
+		}),
 		BaseContext:       func(net.Listener) context.Context { return rootCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -373,6 +382,14 @@ func runServe(args []string) error {
 	select {
 	case err := <-errCh:
 		return err
+	case <-restartCh:
+		fmt.Println("\nUpdate installed — restarting Piin gracefully...")
+		cancelRoot()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+		_ = store.Close()
+		return reexecSelf()
 	case sig := <-sigCh:
 		fmt.Printf("\nReceived %s, shutting down gracefully...\n", sig)
 		cancelRoot()
@@ -459,7 +476,7 @@ func runToken(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(tPath), 0o700); err != nil {
 			return err
 		}
-		if err := writeTokensAtomic(tPath, tf); err != nil {
+		if err := piin.WriteTokensAtomic(tPath, tf); err != nil {
 			return err
 		}
 
@@ -534,7 +551,7 @@ func runToken(args []string) error {
 		if len(kept) == 0 {
 			return errors.New("refusing to revoke the last remaining token in tokens.json")
 		}
-		if err := writeTokensAtomic(tPath, piin.TokensFile{Tokens: kept}); err != nil {
+		if err := piin.WriteTokensAtomic(tPath, piin.TokensFile{Tokens: kept}); err != nil {
 			return err
 		}
 		fmt.Printf("Revoked token for %s. Running piin servers will reject it immediately.\n", handle)
@@ -656,53 +673,6 @@ func parseHumanDuration(raw string) (time.Duration, error) {
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(s)
-}
-
-// writeTokensAtomic writes via a unique temp file, fsyncs, and retries rename briefly for Windows file-sharing locks.
-func writeTokensAtomic(path string, tf piin.TokensFile) error {
-	b, err := json.MarshalIndent(tf, "", "  ")
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "tokens-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	_ = f.Chmod(0o600)
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-
-	var lastErr error
-	for range 6 {
-		if err := os.Rename(tmpPath, path); err == nil {
-			cleanup = false
-			return nil
-		} else {
-			lastErr = err
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	return lastErr
 }
 
 func splitCSV(s string) []string {

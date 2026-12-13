@@ -8,6 +8,7 @@ export const PANEL_KEY = 'piin_panel_open';
 
 export const AUTONOMY_INFO = {
   'autonomous':   { label: '内部消化', desc: 'Agent 们可自行讨论、推举 Manager 并落地决策，仅在极端异常时升级。' },
+  'via-lead':     { label: '主心骨转达', desc: '由指定主心骨 Agent 统筹汇总，在主心骨自己的对话界面里直接和你互动拍板，再把最终决议写回白板。' },
   'ask-on-major': { label: '重大问我', desc: '日常方案内部讨论消化；重大架构取舍或需要拍板时通过 ask_human 提给你。' },
   'hands-on':     { label: '随时同步', desc: '适合高敏感或外部反馈房间，Agent 应保持紧密同步，不擅自拍板。' }
 };
@@ -39,13 +40,23 @@ export const state = {
   me: null,
   view: 'room',
   overview: null,
+  overviewProject: '',
   rooms: [],
   openQuestions: [],
   presence: [],
   presenceSig: '',
   currentRoom: null,
   roomDetail: null,
+  roomMembers: [],
   messages: [],
+  editingMsgId: 0,
+  mentionOpen: false,
+  mentionIdx: 0,
+  mentionRange: null,
+  mentionItems: [],
+  adminTokens: [],
+  tokenEditName: null,
+  issuedToken: null,
   hasMoreOlder: false,
   unreadDividerId: 0,
   unseenBelow: 0,

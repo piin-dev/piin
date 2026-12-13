@@ -27,6 +27,7 @@ import (
 // Room autonomy modes express how much agents should digest internally vs escalate to the human.
 const (
 	AutonomyAutonomous = "autonomous"
+	AutonomyViaLead    = "via-lead"
 	AutonomyAskOnMajor = "ask-on-major"
 	AutonomyHandsOn    = "hands-on"
 )
@@ -62,8 +63,10 @@ var (
 // RoomSummary is returned by ListRooms.
 type RoomSummary struct {
 	Name           string          `json:"name"`
+	Project        string          `json:"project,omitempty"`
 	Topic          string          `json:"topic"`
 	Autonomy       string          `json:"autonomy"`
+	LeadAgent      string          `json:"lead_agent,omitempty"`
 	BoardRev       int64           `json:"board_rev"`
 	BoardUpdatedBy string          `json:"board_updated_by,omitempty"`
 	BoardUpdatedAt string          `json:"board_updated_at,omitempty"`
@@ -92,8 +95,10 @@ type OverviewResult struct {
 // RoomDetail holds full room metadata including the pinned Markdown board.
 type RoomDetail struct {
 	Name           string `json:"name"`
+	Project        string `json:"project,omitempty"`
 	Topic          string `json:"topic"`
 	Autonomy       string `json:"autonomy"`
+	LeadAgent      string `json:"lead_agent,omitempty"`
 	Board          string `json:"board"`
 	BoardRev       int64  `json:"board_rev"`
 	BoardUpdatedBy string `json:"board_updated_by,omitempty"`
@@ -125,6 +130,7 @@ type Message struct {
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 	ResolvedBy  string           `json:"resolved_by,omitempty"`
 	ResolvedAt  string           `json:"resolved_at,omitempty"`
+	EditedAt    string           `json:"edited_at,omitempty"`
 	CreatedAt   string           `json:"created_at"`
 }
 
@@ -164,11 +170,12 @@ type PresenceEntry struct {
 
 // Event is pushed over live SSE streams and wakes up MCP wait calls.
 type Event struct {
-	Type     string          `json:"type"` // "message" | "board" | "room" | "resolved" | "presence"
-	Room     string          `json:"room,omitempty"`
-	Message  *Message        `json:"message,omitempty"`
-	RoomInfo *RoomDetail     `json:"room_info,omitempty"`
-	Presence []PresenceEntry `json:"presence,omitempty"`
+	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "board" | "room" | "resolved" | "presence"
+	Room      string          `json:"room,omitempty"`
+	Message   *Message        `json:"message,omitempty"`
+	MessageID int64           `json:"message_id,omitempty"`
+	RoomInfo  *RoomDetail     `json:"room_info,omitempty"`
+	Presence  []PresenceEntry `json:"presence,omitempty"`
 }
 
 // Subscription represents a live stream subscription whose Done channel closes if the client falls behind.
@@ -277,8 +284,10 @@ func migrate(db *sql.DB) error {
 	const schema = `
 CREATE TABLE IF NOT EXISTS rooms (
 	name TEXT PRIMARY KEY,
+	project TEXT NOT NULL DEFAULT '',
 	topic TEXT NOT NULL DEFAULT '',
 	autonomy TEXT NOT NULL DEFAULT 'ask-on-major',
+	lead_agent TEXT NOT NULL DEFAULT '',
 	board TEXT NOT NULL DEFAULT '',
 	board_rev INTEGER NOT NULL DEFAULT 0,
 	board_updated_by TEXT NOT NULL DEFAULT '',
@@ -296,6 +305,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	file_ids_json TEXT NOT NULL DEFAULT '[]',
 	resolved_by TEXT NOT NULL DEFAULT '',
 	resolved_at TEXT NOT NULL DEFAULT '',
+	edited_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
@@ -322,7 +332,48 @@ CREATE TABLE IF NOT EXISTS cursors (
 	PRIMARY KEY (principal, room)
 );
 `
-	_, err := db.Exec(schema)
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "rooms", "project", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "rooms", "lead_agent", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "messages", "edited_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureColumn idempotently adds a column to existing SQLite databases created by earlier Piin versions.
+func ensureColumn(db *sql.DB, table, column, ddl string) error {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notNull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + ddl)
 	return err
 }
 
@@ -347,7 +398,22 @@ func truncateUTF8(s string, maxBytes int) string {
 
 // ValidAutonomy checks whether an autonomy mode string is accepted.
 func ValidAutonomy(v string) bool {
-	return v == AutonomyAutonomous || v == AutonomyAskOnMajor || v == AutonomyHandsOn
+	return v == AutonomyAutonomous || v == AutonomyViaLead || v == AutonomyAskOnMajor || v == AutonomyHandsOn
+}
+
+func normalizeLeadAgent(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "@")))
+	if v == "" {
+		return "", nil
+	}
+	if !ValidPrincipalName(v) {
+		return "", fmt.Errorf("%w: invalid lead_agent %q", ErrInvalidInput, raw)
+	}
+	return v, nil
+}
+
+func normalizeProjectName(raw string) string {
+	return truncateUTF8(strings.TrimSpace(raw), 48)
 }
 
 // ValidKind checks whether a message kind string is accepted.
@@ -405,11 +471,14 @@ func sanitizeFilename(name string) string {
 	return clean
 }
 
-// Touch marks a principal as recently active in the in-memory presence map.
+// Touch marks a principal as recently active in the in-memory presence map,
+// broadcasting presence immediately when a principal newly appears or returns from idle.
 func (s *Store) Touch(p *Principal) {
 	if p == nil {
 		return
 	}
+	now := time.Now().UTC()
+	changed := false
 	s.hubMu.Lock()
 	st, ok := s.presence[p.Name]
 	if !ok {
@@ -419,10 +488,16 @@ func (s *Store) Touch(p *Principal) {
 			listeners: make(map[int64][]string),
 		}
 		s.presence[p.Name] = st
+		changed = true
+	} else if st.role != p.Role || (len(st.listeners) == 0 && st.lastSeen.Before(now.Add(-PresenceTTL))) {
+		changed = true
 	}
 	st.role = p.Role
-	st.lastSeen = time.Now().UTC()
+	st.lastSeen = now
 	s.hubMu.Unlock()
+	if changed {
+		s.broadcastPresence()
+	}
 }
 
 // Presence returns active/listening principals visible to caller p.
@@ -674,10 +749,12 @@ func sqlInPlaceholders(n int) string {
 
 // RoomUpsertInput holds optional fields for creating or updating a room.
 type RoomUpsertInput struct {
-	Name     string
-	Topic    *string
-	Autonomy *string
-	Board    *string
+	Name      string
+	Project   *string
+	Topic     *string
+	Autonomy  *string
+	LeadAgent *string
+	Board     *string
 }
 
 // CreateOrUpdateRoom creates a room or partially updates an existing one with strict permission checks.
@@ -693,6 +770,14 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 
 	if in.Autonomy != nil && *in.Autonomy != "" && !ValidAutonomy(*in.Autonomy) {
 		return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *in.Autonomy)
+	}
+	var parsedLead *string
+	if in.LeadAgent != nil {
+		norm, err := normalizeLeadAgent(*in.LeadAgent)
+		if err != nil {
+			return RoomDetail{}, err
+		}
+		parsedLead = &norm
 	}
 	if in.Board != nil && len(*in.Board) > MaxBoardBytes {
 		return RoomDetail{}, fmt.Errorf("%w: board exceeds %d bytes", ErrInvalidInput, MaxBoardBytes)
@@ -725,6 +810,17 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 			}
 			autonomy = *in.Autonomy
 		}
+		leadAgent := ""
+		if parsedLead != nil && *parsedLead != "" {
+			if !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set lead_agent", ErrForbidden)
+			}
+			leadAgent = *parsedLead
+		}
+		project := ""
+		if in.Project != nil {
+			project = normalizeProjectName(*in.Project)
+		}
 		topic := ""
 		if in.Topic != nil {
 			topic = truncateUTF8(strings.TrimSpace(*in.Topic), 200)
@@ -737,9 +833,9 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 			updatedAt = now
 		}
 		_, err = tx.Exec(
-			`INSERT INTO rooms (name, topic, autonomy, board, board_rev, board_updated_by, board_updated_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			name, topic, autonomy, initialBoard, rev, updatedBy, updatedAt, now,
+			`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, board_updated_by, board_updated_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			name, project, topic, autonomy, leadAgent, initialBoard, rev, updatedBy, updatedAt, now,
 		)
 		if err != nil {
 			return RoomDetail{}, err
@@ -748,6 +844,13 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 		detail, err := getRoomDetailTx(tx, name)
 		if err != nil {
 			return RoomDetail{}, err
+		}
+		newProject := detail.Project
+		if in.Project != nil {
+			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, ErrForbidden
+			}
+			newProject = normalizeProjectName(*in.Project)
 		}
 		newTopic := detail.Topic
 		if in.Topic != nil {
@@ -763,7 +866,14 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 			}
 			newAutonomy = *in.Autonomy
 		}
-		if _, err := tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, newTopic, newAutonomy, name); err != nil {
+		newLead := detail.LeadAgent
+		if parsedLead != nil && *parsedLead != detail.LeadAgent {
+			if !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, fmt.Errorf("%w: admin permission required to change lead_agent", ErrForbidden)
+			}
+			newLead = *parsedLead
+		}
+		if _, err := tx.Exec(`UPDATE rooms SET project = ?, topic = ?, autonomy = ?, lead_agent = ? WHERE name = ?`, newProject, newTopic, newAutonomy, newLead, name); err != nil {
 			return RoomDetail{}, err
 		}
 	}
@@ -780,8 +890,8 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 	return detail, nil
 }
 
-// UpdateRoomSettings updates topic (board/admin perm) and/or autonomy (admin perm only) on an existing room.
-func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, autonomy *string) (RoomDetail, error) {
+// UpdateRoomSettings updates project/topic (board/admin perm) and/or autonomy & lead_agent (admin perm only) on an existing room.
+func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, autonomy *string, leadAgent *string, project *string) (RoomDetail, error) {
 	s.Touch(p)
 	if !ValidRoomName(name) {
 		return RoomDetail{}, fmt.Errorf("%w: invalid room name", ErrInvalidInput)
@@ -797,7 +907,18 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 			return RoomDetail{}, fmt.Errorf("%w: admin permission required to change autonomy", ErrForbidden)
 		}
 	}
-	if topic != nil && !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+	var parsedLead *string
+	if leadAgent != nil {
+		norm, err := normalizeLeadAgent(*leadAgent)
+		if err != nil {
+			return RoomDetail{}, err
+		}
+		if !p.HasPerm(PermAdmin) {
+			return RoomDetail{}, fmt.Errorf("%w: admin permission required to change lead_agent", ErrForbidden)
+		}
+		parsedLead = &norm
+	}
+	if (topic != nil || project != nil) && !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
 		return RoomDetail{}, ErrForbidden
 	}
 
@@ -811,6 +932,10 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 	if err != nil {
 		return RoomDetail{}, err
 	}
+	newProject := detail.Project
+	if project != nil {
+		newProject = normalizeProjectName(*project)
+	}
 	newTopic := detail.Topic
 	if topic != nil {
 		newTopic = truncateUTF8(strings.TrimSpace(*topic), 200)
@@ -819,11 +944,17 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 	if autonomy != nil && *autonomy != "" {
 		newAutonomy = *autonomy
 	}
-	if _, err := tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, newTopic, newAutonomy, name); err != nil {
+	newLead := detail.LeadAgent
+	if parsedLead != nil {
+		newLead = *parsedLead
+	}
+	if _, err := tx.Exec(`UPDATE rooms SET project = ?, topic = ?, autonomy = ?, lead_agent = ? WHERE name = ?`, newProject, newTopic, newAutonomy, newLead, name); err != nil {
 		return RoomDetail{}, err
 	}
+	detail.Project = newProject
 	detail.Topic = newTopic
 	detail.Autonomy = newAutonomy
+	detail.LeadAgent = newLead
 	if err := tx.Commit(); err != nil {
 		return RoomDetail{}, err
 	}
@@ -834,9 +965,9 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {
 	var d RoomDetail
 	err := q.QueryRow(
-		`SELECT name, topic, autonomy, board, board_rev, board_updated_by, board_updated_at, created_at FROM rooms WHERE name = ?`,
+		`SELECT name, project, topic, autonomy, lead_agent, board, board_rev, board_updated_by, board_updated_at, created_at FROM rooms WHERE name = ?`,
 		name,
-	).Scan(&d.Name, &d.Topic, &d.Autonomy, &d.Board, &d.BoardRev, &d.BoardUpdatedBy, &d.BoardUpdatedAt, &d.CreatedAt)
+	).Scan(&d.Name, &d.Project, &d.Topic, &d.Autonomy, &d.LeadAgent, &d.Board, &d.BoardRev, &d.BoardUpdatedBy, &d.BoardUpdatedAt, &d.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RoomDetail{}, ErrNotFound
 	}
@@ -868,8 +999,10 @@ func (s *Store) ListRooms(p *Principal) ([]RoomSummary, error) {
 	query := fmt.Sprintf(`
 SELECT
 	r.name,
+	r.project,
 	r.topic,
 	r.autonomy,
+	r.lead_agent,
 	r.board_rev,
 	r.board_updated_by,
 	r.board_updated_at,
@@ -891,7 +1024,7 @@ ORDER BY last_msg_id DESC, r.name ASC
 	for rows.Next() {
 		var r RoomSummary
 		if err := rows.Scan(
-			&r.Name, &r.Topic, &r.Autonomy, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt,
+			&r.Name, &r.Project, &r.Topic, &r.Autonomy, &r.LeadAgent, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt,
 			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.OpenQuestions,
 		); err != nil {
 			_ = rows.Close()
@@ -933,7 +1066,7 @@ func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
 		args = append(args, r)
 	}
 	query := fmt.Sprintf(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room IN (%s) AND kind = 'ask_human' AND resolved_at = ''
 ORDER BY id DESC
@@ -1004,7 +1137,7 @@ func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
 	}
 
 	dRows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room IN (%s) AND kind = 'decision'
 ORDER BY id DESC
@@ -1096,7 +1229,7 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 			before = *opts.BeforeID
 		}
 		rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND (? = 0 OR id < ?)
 ORDER BY id DESC
@@ -1109,7 +1242,7 @@ LIMIT ?
 			effectiveSince = *opts.SinceID
 		}
 		rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND id > ?
 ORDER BY id ASC
@@ -1336,6 +1469,157 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 	}
 	s.publish(Event{Type: "resolved", Room: room, Message: &msg})
 	return msg, nil
+}
+
+// EditMessage updates an existing message's body (and optionally kind for admins).
+// Admins may edit any accessible message; non-admin authors with PermPost may edit their own message body.
+func (s *Store) EditMessage(p *Principal, messageID int64, body string, kind *string) (Message, error) {
+	s.Touch(p)
+	if messageID <= 0 {
+		return Message{}, fmt.Errorf("%w: invalid message id", ErrInvalidInput)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, err := getMessageByIDTx(tx, messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	if !p.CanAccessRoom(existing.Room) {
+		return Message{}, ErrForbidden
+	}
+	isAdmin := p.HasPerm(PermAdmin)
+	if !isAdmin && (existing.Author != p.Name || !p.HasPerm(PermPost)) {
+		return Message{}, ErrForbidden
+	}
+
+	cleanBody := strings.TrimSpace(body)
+	if cleanBody == "" && len(existing.Attachments) == 0 {
+		return Message{}, fmt.Errorf("%w: message body required", ErrInvalidInput)
+	}
+	if len(cleanBody) > MaxMessageBytes {
+		return Message{}, fmt.Errorf("%w: body exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
+	}
+
+	newKind := existing.Kind
+	if kind != nil && strings.TrimSpace(*kind) != "" {
+		k := strings.TrimSpace(*kind)
+		if !ValidKind(k) {
+			return Message{}, fmt.Errorf("%w: invalid kind %q", ErrInvalidInput, k)
+		}
+		if k != existing.Kind && !isAdmin {
+			return Message{}, fmt.Errorf("%w: admin permission required to change message kind", ErrForbidden)
+		}
+		newKind = k
+	}
+
+	mentions := extractMentions(cleanBody)
+	mentionsJSON, _ := json.Marshal(mentions)
+	now := nowUTC()
+
+	if existing.Kind == KindAskHuman && newKind != KindAskHuman {
+		_, err = tx.Exec(
+			`UPDATE messages SET body = ?, kind = ?, mentions_json = ?, resolved_by = '', resolved_at = '', edited_at = ? WHERE id = ?`,
+			cleanBody, newKind, string(mentionsJSON), now, messageID,
+		)
+	} else {
+		_, err = tx.Exec(
+			`UPDATE messages SET body = ?, kind = ?, mentions_json = ?, edited_at = ? WHERE id = ?`,
+			cleanBody, newKind, string(mentionsJSON), now, messageID,
+		)
+	}
+	if err != nil {
+		return Message{}, err
+	}
+
+	msg, err := getMessageByIDTx(tx, messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	s.publish(Event{Type: "message_updated", Room: msg.Room, Message: &msg})
+	return msg, nil
+}
+
+// DeleteMessage deletes a single message. Admins may delete any accessible message;
+// non-admin authors with PermPost may delete their own message.
+func (s *Store) DeleteMessage(p *Principal, messageID int64) (string, error) {
+	s.Touch(p)
+	if messageID <= 0 {
+		return "", fmt.Errorf("%w: invalid message id", ErrInvalidInput)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var room, author string
+	err = tx.QueryRow(`SELECT room, author FROM messages WHERE id = ?`, messageID).Scan(&room, &author)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if !p.CanAccessRoom(room) {
+		return "", ErrForbidden
+	}
+	if !p.HasPerm(PermAdmin) && (author != p.Name || !p.HasPerm(PermPost)) {
+		return "", ErrForbidden
+	}
+
+	if _, err := tx.Exec(`DELETE FROM messages WHERE id = ?`, messageID); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	s.publish(Event{Type: "message_deleted", Room: room, MessageID: messageID})
+	return room, nil
+}
+
+// ClearRoomMessages removes messages from a room (admin-only), preserving the room and its pinned whiteboard.
+// When keepDecisions is true, messages with kind='decision' are preserved.
+func (s *Store) ClearRoomMessages(p *Principal, room string, keepDecisions bool) (int64, error) {
+	s.Touch(p)
+	if !ValidRoomName(room) {
+		return 0, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.HasPerm(PermAdmin) || !p.CanAccessRoom(room) {
+		return 0, ErrForbidden
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := getRoomDetailTx(tx, room); err != nil {
+		return 0, err
+	}
+
+	var res sql.Result
+	if keepDecisions {
+		res, err = tx.Exec(`DELETE FROM messages WHERE room = ? AND kind != 'decision'`, room)
+	} else {
+		res, err = tx.Exec(`DELETE FROM messages WHERE room = ?`, room)
+	}
+	if err != nil {
+		return 0, err
+	}
+	deleted, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.publish(Event{Type: "room_cleared", Room: room})
+	return deleted, nil
 }
 
 func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
@@ -1654,7 +1938,7 @@ func (s *Store) fetchUnreadAcrossRooms(p *Principal, filterRooms []string) ([]Me
 	}
 
 	query := fmt.Sprintf(`
-SELECT m.id, m.room, m.author, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.created_at
+SELECT m.id, m.room, m.author, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.edited_at, m.created_at
 FROM messages m
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
 WHERE m.room IN (%s) AND m.id > COALESCE(c.last_read_id, 0)
@@ -1694,9 +1978,9 @@ func getMessageByIDTx(q queryRower, id int64) (Message, error) {
 	var m Message
 	var mentionsRaw, fileIDsRaw string
 	err := q.QueryRow(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages WHERE id = ?
-`, id).Scan(&m.ID, &m.Room, &m.Author, &m.Kind, &m.Body, &mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.CreatedAt)
+`, id).Scan(&m.ID, &m.Room, &m.Author, &m.Kind, &m.Body, &mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.EditedAt, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
@@ -1726,7 +2010,7 @@ func scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, 
 		var mentionsRaw, fileIDsRaw string
 		if err := rows.Scan(
 			&m.ID, &m.Room, &m.Author, &m.Kind, &m.Body,
-			&mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.CreatedAt,
+			&mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.EditedAt, &m.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

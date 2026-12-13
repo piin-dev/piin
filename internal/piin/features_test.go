@@ -1,0 +1,270 @@
+package piin
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestLegacyDBMigration(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "piin.db")
+
+	// Simulate an existing v0.2.1 SQLite DB without rooms.project, rooms.lead_agent, or messages.edited_at.
+	rawDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	_, err = rawDB.Exec(`
+CREATE TABLE rooms (
+	name TEXT PRIMARY KEY,
+	topic TEXT NOT NULL DEFAULT '',
+	autonomy TEXT NOT NULL DEFAULT 'ask-on-major',
+	board TEXT NOT NULL DEFAULT '',
+	board_rev INTEGER NOT NULL DEFAULT 0,
+	board_updated_by TEXT NOT NULL DEFAULT '',
+	board_updated_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE TABLE messages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	room TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
+	author TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'chat',
+	body TEXT NOT NULL,
+	mentions_json TEXT NOT NULL DEFAULT '[]',
+	file_ids_json TEXT NOT NULL DEFAULT '[]',
+	resolved_by TEXT NOT NULL DEFAULT '',
+	resolved_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+INSERT INTO rooms (name, topic, autonomy, board, board_rev, created_at) VALUES ('bod', 'old topic', 'ask-on-major', '# old', 1, '2026-01-01T00:00:00Z');
+INSERT INTO messages (room, author, kind, body, created_at) VALUES ('bod', 'owner', 'chat', 'legacy message', '2026-01-01T00:00:01Z');
+`)
+	_ = rawDB.Close()
+	if err != nil {
+		t.Fatalf("seed legacy db: %v", err)
+	}
+
+	store, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStore on legacy db failed: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	res, err := store.ReadRoom(owner, "bod", ReadOptions{Latest: true, Limit: 20})
+	if err != nil {
+		t.Fatalf("ReadRoom after migration: %v", err)
+	}
+	if len(res.Messages) != 1 || res.Messages[0].Body != "legacy message" || res.Room.Board != "# old" {
+		t.Fatalf("unexpected migrated data: %+v", res)
+	}
+
+	// Updating new columns on migrated rows must work cleanly.
+	proj := "Piin"
+	mode := AutonomyViaLead
+	lead := "antigravity"
+	updated, err := store.UpdateRoomSettings(owner, "bod", nil, &mode, &lead, &proj)
+	if err != nil {
+		t.Fatalf("UpdateRoomSettings after migration: %v", err)
+	}
+	if updated.Project != "Piin" || updated.Autonomy != AutonomyViaLead || updated.LeadAgent != "antigravity" {
+		t.Fatalf("unexpected updated room: %+v", updated)
+	}
+
+	edited, err := store.EditMessage(owner, res.Messages[0].ID, "migrated & edited", nil)
+	if err != nil {
+		t.Fatalf("EditMessage after migration: %v", err)
+	}
+	if edited.Body != "migrated & edited" || edited.EditedAt == "" {
+		t.Fatalf("unexpected edited message: %+v", edited)
+	}
+}
+
+func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_owner_feat_test_token_123456"
+	codexTok := "piin_codex_feat_test_token_123456"
+	claudeTok := "piin_claude_feat_test_token_123456"
+	tokensPath := filepath.Join(dir, "tokens.json")
+	if err := WriteTokensAtomic(tokensPath, TokensFile{
+		Tokens: []TokenRecord{
+			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+			{Name: "codex", Role: RoleAgent, TokenSHA256: HashToken(codexTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+			{Name: "claude", Role: RoleAgent, TokenSHA256: HashToken(claudeTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+
+	var restarted atomic.Bool
+	handler := NewHTTPHandlerWithOptions(store, auth, HTTPHandlerOptions{
+		OnRestart: func() { restarted.Store(true) },
+		SelfUpdateFunc: func(_ context.Context) (*UpdateInfo, bool, error) {
+			return &UpdateInfo{Current: ServerVersion, Latest: "9.9.9", URL: "https://example.test/v9.9.9"}, true, nil
+		},
+	})
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	reqJSON := func(method, urlPath, tok string, body any) (int, []byte) {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req, err := http.NewRequest(method, ts.URL+urlPath, &buf)
+		if err != nil {
+			t.Fatalf("new req: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do %s %s: %v", method, urlPath, err)
+		}
+		defer resp.Body.Close()
+		var out bytes.Buffer
+		_, _ = out.ReadFrom(resp.Body)
+		return resp.StatusCode, out.Bytes()
+	}
+
+	// 1. Create a room with project + via-lead + lead_agent (leading @ normalized).
+	code, raw := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
+		"name":       "piik-dev",
+		"project":    "Piik",
+		"topic":      "Piik 3.0 release",
+		"autonomy":   "via-lead",
+		"lead_agent": "@antigravity",
+		"board":      "# Piik Board",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create room: status=%d body=%s", code, raw)
+	}
+	var detail RoomDetail
+	_ = json.Unmarshal(raw, &detail)
+	if detail.Project != "Piik" || detail.Autonomy != AutonomyViaLead || detail.LeadAgent != "antigravity" {
+		t.Fatalf("unexpected room detail: %+v", detail)
+	}
+
+	// 2. Non-admin cannot change lead_agent or autonomy.
+	code, _ = reqJSON(http.MethodPatch, "/api/rooms/piik-dev", codexTok, map[string]any{"lead_agent": "codex"})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin lead_agent change, got %d", code)
+	}
+
+	// 3. Post 3 messages: codex chat, claude decision, codex ask_human.
+	_, raw1 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", codexTok, map[string]any{"body": "draft @claude"})
+	var m1 Message
+	_ = json.Unmarshal(raw1, &m1)
+	_, raw2 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", claudeTok, map[string]any{"body": "agreed architecture", "kind": "decision"})
+	var m2 Message
+	_ = json.Unmarshal(raw2, &m2)
+	_, raw3 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", codexTok, map[string]any{"body": "need check", "kind": "ask_human"})
+	var m3 Message
+	_ = json.Unmarshal(raw3, &m3)
+
+	// 4. Non-admin claude cannot edit or delete codex's message.
+	code, _ = reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), claudeTok, map[string]any{"body": "hijack"})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 editing peer message, got %d", code)
+	}
+	code, _ = reqJSON(http.MethodDelete, "/api/messages/"+itoa64(m1.ID), claudeTok, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 deleting peer message, got %d", code)
+	}
+
+	// 5. Codex can edit own message body, but cannot change its kind.
+	code, _ = reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "draft v2", "kind": "decision"})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 when non-admin changes kind, got %d", code)
+	}
+	code, rawEdit := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "updated @owner"})
+	if code != http.StatusOK {
+		t.Fatalf("author self-edit failed: %d %s", code, rawEdit)
+	}
+	var m1Edited Message
+	_ = json.Unmarshal(rawEdit, &m1Edited)
+	if m1Edited.Body != "updated @owner" || m1Edited.EditedAt == "" || len(m1Edited.Mentions) != 1 || m1Edited.Mentions[0] != "owner" {
+		t.Fatalf("unexpected edited message: %+v", m1Edited)
+	}
+
+	// 6. Owner can edit ANY message (including kind) and delete a single message.
+	code, rawOwnerEdit := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m3.ID), ownerTok, map[string]any{"body": "clarified", "kind": "chat"})
+	if code != http.StatusOK {
+		t.Fatalf("owner edit failed: %d %s", code, rawOwnerEdit)
+	}
+	code, _ = reqJSON(http.MethodDelete, "/api/messages/"+itoa64(m3.ID), ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("owner delete failed: %d", code)
+	}
+
+	// 7. Non-admin cannot clear room; owner clear with keep_decisions=1 keeps only m2 and preserves board.
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages?keep_decisions=1", codexTok, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin clear room, got %d", code)
+	}
+	code, rawClear := reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages?keep_decisions=1", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("clear keep_decisions failed: %d %s", code, rawClear)
+	}
+	_, rawMsgs := reqJSON(http.MethodGet, "/api/rooms/piik-dev/messages?latest=1&limit=20", ownerTok, nil)
+	var readResp ReadResult
+	_ = json.Unmarshal(rawMsgs, &readResp)
+	if len(readResp.Messages) != 1 || readResp.Messages[0].ID != m2.ID || readResp.Room.Board != "# Piik Board" {
+		t.Fatalf("expected only decision m2 + intact board after keep_decisions clear, got %+v", readResp)
+	}
+
+	// 8. Full room clear removes remaining decision too, still preserving board.
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("full clear failed: %d", code)
+	}
+	_, rawMsgs = reqJSON(http.MethodGet, "/api/rooms/piik-dev/messages?latest=1&limit=20", ownerTok, nil)
+	_ = json.Unmarshal(rawMsgs, &readResp)
+	if len(readResp.Messages) != 0 || readResp.Room.Board != "# Piik Board" {
+		t.Fatalf("expected 0 messages + intact board after full clear, got %+v", readResp)
+	}
+
+	// 9. Admin self-update API rejects non-admin and runs SelfUpdateFunc + OnRestart for admin.
+	code, _ = reqJSON(http.MethodPost, "/api/admin/update", codexTok, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin update, got %d", code)
+	}
+	code, rawUpd := reqJSON(http.MethodPost, "/api/admin/update", ownerTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("admin update failed: %d %s", code, rawUpd)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !restarted.Load() && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !restarted.Load() {
+		t.Fatal("expected OnRestart hook to fire after successful self-update")
+	}
+}
+
+func itoa64(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

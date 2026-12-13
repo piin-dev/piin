@@ -10,6 +10,54 @@ function stripMd(s) {
   return String(s || '').replace(/[`*_~]/g, '').replace(/\s+/g, ' ').trim();
 }
 
+export function renderUpdateBanner(upd) {
+  const banner = $('updateBanner');
+  if (!banner) return;
+  if (!upd || !upd.latest || localStorage.getItem('piin_dismissed_update') === upd.latest) {
+    banner.hidden = true;
+    return;
+  }
+  $('updateLink').textContent = `新版本 v${upd.latest} 可用 ↗`;
+  $('updateLink').href = upd.url || 'https://github.com/piin-mcp/piin/releases/latest';
+  const applyBtn = $('applyUpdateBtn');
+  const copyBtn = $('copyUpdateCmdBtn');
+  if (applyBtn) {
+    applyBtn.hidden = !upd.can_self_update;
+    applyBtn.disabled = false;
+    applyBtn.textContent = '一键更新并重启';
+  }
+  if (copyBtn) {
+    copyBtn.hidden = Boolean(upd.can_self_update);
+    copyBtn.title = upd.command_hint || 'piin update';
+  }
+  banner.hidden = false;
+}
+
+export function renderProjectDatalist() {
+  const dl = $('projectDatalist');
+  const projects = [...new Set((state.rooms || []).map(r => (r.project || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (dl) {
+    setHTMLIfChanged(dl, projects.map(p => `<option value="${esc(p)}"></option>`).join(''));
+  }
+  const presets = $('tokenRoomPresets');
+  if (presets) {
+    const base = [
+      { pat: '*', label: '全部房间 (*)' },
+      { pat: 'feedback', label: '外部机器人 (feedback)' },
+      { pat: 'coop-*', label: '同事协作 (coop-*)' }
+    ];
+    for (const p of projects) {
+      const slug = p.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+      if (slug && !base.some(b => b.pat === `${slug}-*`)) {
+        base.push({ pat: `${slug}-*`, label: `${p} (${slug}-*)` });
+      }
+    }
+    setHTMLIfChanged(presets, base.map(b =>
+      `<button type="button" class="btn btn-sm btn-ghost" data-room-preset="${esc(b.pat)}">${esc(b.label)}</button>`
+    ).join(''));
+  }
+}
+
 export function renderNav() {
   const ovBtn = $('overviewBtn');
   if (ovBtn) {
@@ -35,32 +83,57 @@ export function renderNav() {
     $('needsWrap').hidden = true;
   }
 
-  const roomsHTML = state.rooms.length === 0
-    ? `<div style="padding:8px 6px;font-size:var(--fs-meta);color:var(--muted)">暂无房间，点上方「+」新建</div>`
-    : state.rooms.map(r => {
-        const isCurrent = state.view === 'room' && r.name === state.currentRoom;
-        const badges = [];
-        const srBits = [];
-        if (r.open_questions > 0) {
-          badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
-          srBits.push(`${r.open_questions} 个待拍板`);
-        }
-        if (r.unread_count > 0 && !isCurrent) {
-          badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
-          srBits.push(`${r.unread_count} 条未读`);
-        }
-        return `
-          <button type="button" class="room-btn" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''}>
-            <span class="room-left">
-              <span class="room-hash" aria-hidden="true">#</span>
-              <span class="room-slug">${esc(r.name)}</span>
-            </span>
-            ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
-            ${srBits.length ? `<span class="sr-only">${esc(srBits.join('，'))}</span>` : ''}
-          </button>
-        `;
-      }).join('');
+  const renderRoomItem = (r) => {
+    const isCurrent = state.view === 'room' && r.name === state.currentRoom;
+    const badges = [];
+    const srBits = [];
+    if (r.open_questions > 0) {
+      badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
+      srBits.push(`${r.open_questions} 个待拍板`);
+    }
+    if (r.unread_count > 0 && !isCurrent) {
+      badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
+      srBits.push(`${r.unread_count} 条未读`);
+    }
+    return `
+      <button type="button" class="room-btn" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''}>
+        <span class="room-left">
+          <span class="room-hash" aria-hidden="true">#</span>
+          <span class="room-slug">${esc(r.name)}</span>
+        </span>
+        ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
+        ${srBits.length ? `<span class="sr-only">${esc(srBits.join('，'))}</span>` : ''}
+      </button>
+    `;
+  };
+
+  let roomsHTML = '';
+  if (state.rooms.length === 0) {
+    roomsHTML = `<div style="padding:8px 6px;font-size:var(--fs-meta);color:var(--muted)">暂无房间，点上方「+」新建</div>`;
+  } else {
+    const hasProjects = state.rooms.some(r => (r.project || '').trim() !== '');
+    if (!hasProjects) {
+      roomsHTML = state.rooms.map(renderRoomItem).join('');
+    } else {
+      const groups = new Map();
+      for (const r of state.rooms) {
+        const key = (r.project || '').trim() || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
+      }
+      const keys = Array.from(groups.keys()).sort((a, b) => {
+        if (!a) return 1;
+        if (!b) return -1;
+        return a.localeCompare(b);
+      });
+      roomsHTML = keys.map(k => `
+        <div class="room-group-label">${esc(k || '通用')}</div>
+        ${groups.get(k).map(renderRoomItem).join('')}
+      `).join('');
+    }
+  }
   setHTMLIfChanged($('roomsList'), roomsHTML);
+  renderProjectDatalist();
 
   renderPresence();
 }
@@ -105,10 +178,22 @@ export function renderStageHeader() {
   const d = state.roomDetail;
   if (!d) return;
   $('curRoomName').textContent = d.name;
+  const projEl = $('curRoomProject');
+  if (projEl) {
+    projEl.textContent = d.project || '';
+    projEl.hidden = !d.project;
+  }
   $('curRoomTopic').textContent = d.topic || '';
   $('curRoomTopic').hidden = !d.topic;
   const info = AUTONOMY_INFO[d.autonomy] || AUTONOMY_INFO['ask-on-major'];
-  $('headerAutonomyBtn').textContent = info.label;
+  const autoBtn = $('headerAutonomyBtn');
+  if (d.autonomy === 'via-lead' && d.lead_agent) {
+    autoBtn.textContent = `主心骨 · @${d.lead_agent}`;
+    autoBtn.className = 'pill pill-accent hide-sm';
+  } else {
+    autoBtn.textContent = info.label;
+    autoBtn.className = 'pill hide-sm';
+  }
   renderHeaderBadges();
 }
 
@@ -126,21 +211,50 @@ export function renderHeaderBadges() {
 export function renderRoomPanel() {
   const d = state.roomDetail;
   if (!d) return;
+  if ($('projectBtn')) {
+    $('projectBtn').textContent = d.project || '未分组';
+    $('projectBtn').hidden = false;
+    $('projectForm').hidden = true;
+  }
   $('topicBtn').textContent = d.topic || '点击设置一句话主题…';
   $('topicBtn').hidden = false;
   $('topicForm').hidden = true;
 
-  const canAdmin = state.me?.perms?.includes('admin');
-  const canBoard = canAdmin || state.me?.perms?.includes('board');
+  const canAdmin = Boolean(state.me?.perms?.includes('admin'));
+  const canBoard = canAdmin || Boolean(state.me?.perms?.includes('board'));
+  if ($('projectBtn')) $('projectBtn').disabled = !canBoard;
   $('topicBtn').disabled = !canBoard;
   $('editBoardBtn').disabled = !canBoard;
+  if ($('roomAdminRow')) $('roomAdminRow').hidden = !canAdmin;
 
   document.querySelectorAll('input[name="roomAutonomy"]').forEach(inp => {
     inp.checked = inp.value === d.autonomy;
     inp.disabled = !canAdmin;
   });
+
+  const leadWrap = $('leadAgentWrap');
+  const leadSel = $('leadAgentSelect');
+  if (leadWrap && leadSel) {
+    const showLead = d.autonomy === 'via-lead';
+    leadWrap.hidden = !showLead;
+    if (showLead) {
+      const seen = new Map();
+      for (const m of (state.roomMembers || [])) seen.set(m.name, m.role || 'agent');
+      for (const p of (state.presence || [])) if (!seen.has(p.name)) seen.set(p.name, p.role || 'agent');
+      if (d.lead_agent && !seen.has(d.lead_agent)) seen.set(d.lead_agent, 'agent');
+      const opts = Array.from(seen.entries())
+        .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : (a[1] === 'agent' ? -1 : 1)));
+      leadSel.innerHTML = `<option value="">（未指定主心骨）</option>` + opts.map(([n, role]) =>
+        `<option value="${esc(n)}" ${d.lead_agent === n ? 'selected' : ''}>@${esc(n)}${role === 'human' ? ' (人类)' : ''}</option>`
+      ).join('');
+      leadSel.value = d.lead_agent || '';
+      leadSel.disabled = !canAdmin;
+    }
+  }
+
   const info = AUTONOMY_INFO[d.autonomy] || AUTONOMY_INFO['ask-on-major'];
-  $('autonomyDesc').textContent = info.desc + (canAdmin ? '' : '（仅管理员可修改）');
+  const leadHint = (d.autonomy === 'via-lead' && d.lead_agent) ? `当前主心骨：@${d.lead_agent}。` : '';
+  $('autonomyDesc').textContent = leadHint + info.desc + (canAdmin ? '' : '（仅管理员可修改）');
 
   $('boardMeta').textContent = d.board_rev > 0
     ? `rev ${d.board_rev} · ${d.board_updated_by || 'system'} · ${formatTime(d.board_updated_at)}`
@@ -210,7 +324,8 @@ export function renderTimelineFull() {
 
 export function renderMessageHTML(m, prev, animate) {
   const resolved = Boolean(m.resolved_at);
-  const grouped = shouldGroup(m, prev);
+  const isEditing = state.editingMsgId === m.id;
+  const grouped = !isEditing && shouldGroup(m, prev);
   const mentionsMe = state.me && Array.isArray(m.mentions) && m.mentions.includes(state.me.name);
   const cls = [
     'msg-row',
@@ -222,6 +337,10 @@ export function renderMessageHTML(m, prev, animate) {
   ].filter(Boolean).join(' ');
 
   const isOwner = state.me && m.author === state.me.name && state.me.role === 'human';
+  const isAdmin = Boolean(state.me?.perms?.includes('admin'));
+  const hasPost = Boolean(state.me?.perms?.includes('post'));
+  const canModerate = isAdmin || (state.me && m.author === state.me.name && hasPost);
+
   let badge = '';
   if (m.kind === 'ask_human') {
     badge = resolved
@@ -252,11 +371,38 @@ export function renderMessageHTML(m, prev, animate) {
       }).join('')}</div>`
     : '';
 
-  const bodyHTML = (m.kind === 'ask_human' && resolved && m.body)
-    ? `<details class="resolved-details"><summary>查看原提问内容</summary><div class="md resolved-preview">${renderMarkdown(m.body)}</div></details>`
-    : (m.body ? `<div class="md">${renderMarkdown(m.body)}</div>` : '');
+  const editedHTML = m.edited_at
+    ? `<span class="msg-edited" title="编辑于 ${esc(formatFullTime(m.edited_at))}">(已编辑)</span>`
+    : '';
 
-  const actionsHTML = m.kind === 'ask_human'
+  let bodyHTML = '';
+  if (isEditing) {
+    const kindSel = isAdmin ? `
+      <select id="inlineEditKind" class="input" aria-label="消息类型">
+        <option value="chat" ${m.kind === 'chat' ? 'selected' : ''}>消息</option>
+        <option value="decision" ${m.kind === 'decision' ? 'selected' : ''}>决议</option>
+        <option value="ask_human" ${m.kind === 'ask_human' ? 'selected' : ''}>问主人</option>
+      </select>
+    ` : '<span></span>';
+    bodyHTML = `
+      <div class="msg-edit-box">
+        <textarea id="inlineEditTa" class="input" rows="3" aria-label="编辑消息内容">${esc(m.body || '')}</textarea>
+        <div class="msg-edit-foot">
+          ${kindSel}
+          <div style="display:flex; gap:6px">
+            <button type="button" class="btn btn-sm" data-cancel-edit="1">取消</button>
+            <button type="button" class="btn btn-sm btn-primary" data-save-edit="${m.id}">保存 (Ctrl+Enter)</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (m.kind === 'ask_human' && resolved && m.body) {
+    bodyHTML = `<details class="resolved-details"><summary>查看原提问内容</summary><div class="md resolved-preview">${renderMarkdown(m.body)}</div></details>`;
+  } else if (m.body) {
+    bodyHTML = `<div class="md">${renderMarkdown(m.body)}</div>`;
+  }
+
+  const actionsHTML = (!isEditing && m.kind === 'ask_human')
     ? (resolved
         ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-reopen-id="${m.id}">重新待拍板</button></div>`
         : `<div class="msg-actions">
@@ -267,15 +413,23 @@ export function renderMessageHTML(m, prev, animate) {
            </div>`)
     : '';
 
-  const permBtn = `<button type="button" class="msg-perm-btn" data-copy-link="${m.id}" title="复制消息链接">#${m.id}</button>`;
+  const hoverBar = `
+    <div class="msg-hover-bar">
+      ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn" data-edit-msg="${m.id}" title="编辑消息">编辑</button>` : ''}
+      ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn danger" data-del-msg="${m.id}" title="删除消息">删除</button>` : ''}
+      <button type="button" class="msg-perm-btn" data-copy-link="${m.id}" title="复制消息链接">#${m.id}</button>
+    </div>
+  `;
 
   if (grouped) {
     return `
       <article class="${cls}" data-msg-id="${m.id}">
+        ${hoverBar}
         <div class="msg-grid">
           <div class="msg-gutter"><time class="gutter-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time></div>
           <div>
             ${bodyHTML}
+            ${editedHTML}
             ${attHTML}
           </div>
         </div>
@@ -295,8 +449,9 @@ export function renderMessageHTML(m, prev, animate) {
               <span class="msg-author">${esc(m.author)}</span>
               ${badge}
               <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
+              ${editedHTML}
             </div>
-            ${permBtn}
+            ${hoverBar}
           </div>
           ${bodyHTML}
           ${attHTML}
@@ -416,7 +571,36 @@ export function renderOverview() {
   const data = state.overview;
   if (!host || !data) return;
 
-  const asks = data.open_questions || [];
+  const allRooms = data.rooms || [];
+  const projBuckets = [...new Set(allRooms.map(r => (r.project || '').trim() || '__general__'))].sort((a, b) => {
+    if (a === '__general__') return 1;
+    if (b === '__general__') return -1;
+    return a.localeCompare(b);
+  });
+  if (state.overviewProject && !projBuckets.includes(state.overviewProject)) {
+    state.overviewProject = '';
+  }
+  const hasMultiProj = projBuckets.filter(b => b !== '__general__').length > 0 && projBuckets.length >= 2;
+  const matchRoom = (roomName) => {
+    if (!state.overviewProject) return true;
+    const r = allRooms.find(x => x.name === roomName);
+    const key = (r?.project || '').trim() || '__general__';
+    return key === state.overviewProject;
+  };
+  const rooms = allRooms.filter(r => !state.overviewProject || ((r.project || '').trim() || '__general__') === state.overviewProject);
+
+  const projBarHTML = !hasMultiProj ? '' : `
+    <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
+      <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
+      ${projBuckets.map(b => {
+        const label = b === '__general__' ? '通用' : b;
+        const cnt = allRooms.filter(r => ((r.project || '').trim() || '__general__') === b).length;
+        return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
+      }).join('')}
+    </div>
+  `;
+
+  const asks = (data.open_questions || []).filter(q => matchRoom(q.room));
   const needsHTML = asks.length === 0 ? '' : `
     <h2 class="ov-h">待你拍板 · ${asks.length}</h2>
     <section class="ov-needs" aria-label="待你拍板">
@@ -453,19 +637,23 @@ export function renderOverview() {
     </section>
   `;
 
-  const rooms = data.rooms || [];
   const cardsHTML = rooms.length === 0
     ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个工作流房间。</div>`
     : `<div class="ov-grid">${rooms.map(r => {
         const info = AUTONOMY_INFO[r.autonomy] || AUTONOMY_INFO['ask-on-major'];
+        const modeLabel = (r.autonomy === 'via-lead' && r.lead_agent) ? `主心骨 · @${r.lead_agent}` : info.label;
+        const modeCls = (r.autonomy === 'via-lead' && r.lead_agent) ? 'pill pill-accent' : 'pill';
         const parsed = parseBoardSummary(r.board);
         const pct = parsed.total > 0 ? Math.round((parsed.done / parsed.total) * 100) : 0;
         const agents = r.active_agents || [];
         return `
           <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
             <div class="ov-card-head">
-              <span><span style="color:var(--muted);font-weight:500">#</span>${esc(r.name)}</span>
-              <span class="pill">${esc(info.label)}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;min-width:0">
+                <span><span style="color:var(--muted);font-weight:500">#</span>${esc(r.name)}</span>
+                ${r.project ? `<span class="token-tag" style="font-size:11px;font-weight:500">${esc(r.project)}</span>` : ''}
+              </span>
+              <span class="${modeCls}">${esc(modeLabel)}</span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
             ${parsed.kvs.length > 0 ? `
@@ -492,7 +680,7 @@ export function renderOverview() {
         `;
       }).join('')}</div>`;
 
-  const decisions = (data.recent_decisions || []).slice(0, 8);
+  const decisions = (data.recent_decisions || []).filter(d => matchRoom(d.room)).slice(0, 8);
   const decHTML = decisions.length === 0
     ? `<div class="ov-empty">暂无已记为 decision 的决议。</div>`
     : `<ol class="ov-decisions">${decisions.map(d => `
@@ -504,7 +692,7 @@ export function renderOverview() {
         </li>
       `).join('')}</ol>`;
 
-  const shots = (data.recent_media || []).slice(0, 9);
+  const shots = (data.recent_media || []).filter(a => matchRoom(a.room)).slice(0, 9);
   const shotsHTML = shots.length === 0
     ? `<div class="ov-empty">暂无上传的图片或截图。</div>`
     : `<div class="ov-shots">${shots.map(a => `
@@ -516,6 +704,7 @@ export function renderOverview() {
 
   host.innerHTML = `
     <div class="ov-col">
+      ${projBarHTML}
       ${needsHTML}
       ${pulseHTML}
       <h2 class="ov-h">工作流 · ${rooms.length}</h2>
@@ -527,4 +716,92 @@ export function renderOverview() {
     </div>
   `;
   hydrateImages(host);
+}
+
+export function renderMentionMenu() {
+  const el = $('mentionMenu');
+  if (!el) return;
+  if (!state.mentionOpen || state.mentionItems.length === 0) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = state.mentionItems.map((item, idx) => {
+    const live = item.status === 'listening' || item.status === 'active';
+    const statusText = item.status === 'listening'
+      ? '蹲守中'
+      : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent'));
+    return `
+      <button type="button" class="mention-item" role="option"
+              data-mention-name="${esc(item.name)}"
+              aria-selected="${idx === state.mentionIdx ? 'true' : 'false'}">
+        <span class="mention-left">
+          <span class="avatar avatar-sm" style="background:${colorFor(item.name)}" aria-hidden="true">${esc(item.name.slice(0, 2))}</span>
+          <span class="mention-name">@${esc(item.name)}</span>
+        </span>
+        <span class="mention-meta ${live ? 'is-live' : ''}">
+          ${live ? '<span class="dot live" aria-hidden="true"></span>' : ''}
+          <span>${esc(statusText)}</span>
+        </span>
+      </button>
+    `;
+  }).join('');
+}
+
+export function renderTokensList() {
+  const el = $('tokensList');
+  if (!el) return;
+  const list = state.adminTokens || [];
+  if (list.length === 0) {
+    el.innerHTML = `<div style="padding:12px 4px;font-size:var(--fs-meta);color:var(--muted)">暂无已配置的 Token。</div>`;
+    return;
+  }
+  const myName = state.me?.name || '';
+  el.innerHTML = list.map(t => {
+    const isSelf = t.name === myName;
+    const roleLabel = t.role === 'human' ? '人类' : 'Agent';
+    const roomsHTML = (t.rooms || []).map(r => `<span class="token-tag">#${esc(r)}</span>`).join('');
+    const permsHTML = (t.perms || []).join(' · ');
+    return `
+      <div class="token-row">
+        <div class="token-row-main">
+          <span class="avatar" style="background:${colorFor(t.name)}" aria-hidden="true">${esc(t.name.slice(0, 2))}</span>
+          <div class="token-row-info">
+            <div class="token-row-name">
+              <span>${esc(t.name)}</span>
+              <span class="pill">${roleLabel}</span>
+              ${isSelf ? `<span class="pill pill-dec">当前登录</span>` : ''}
+            </div>
+            <div class="token-row-acl">
+              ${roomsHTML}
+              <span>${esc(permsHTML)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="token-row-actions">
+          <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}">
+            ${icon('edit', 'i-sm')}<span>编辑</span>
+          </button>
+          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}" title="生成全新 Token 并立即作废旧 Token">
+            ${icon('refresh', 'i-sm')}<span>重置</span>
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled title="不能吊销当前正在使用的账号"' : ''}>
+            ${icon('trash', 'i-sm')}<span>吊销</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+export function renderIssuedTokenBox() {
+  const box = $('issuedTokenBox');
+  if (!box) return;
+  if (!state.issuedToken) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  $('issuedTokenTitle').textContent = `已为 ${state.issuedToken.principal.name} 签发一次性 Bearer Token`;
+  $('issuedTokenValue').textContent = state.issuedToken.token;
 }

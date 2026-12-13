@@ -15,7 +15,8 @@ import {
   renderHeaderBadges, renderRoomPanel, matchesFilter, renderTimelineFull,
   renderMessageHTML, hydrateImages, syncSendState, renderPendingFiles,
   renderResolvingBar, syncComposerMode, autoGrowInput, renderQuickSwitcher,
-  renderOverview
+  renderOverview, renderMentionMenu, renderTokensList, renderIssuedTokenBox,
+  renderUpdateBanner
 } from './render.js';
 
 // --- Theme & Auth Callbacks ---
@@ -97,14 +98,13 @@ async function bootstrap() {
   $('meAvatar').textContent = state.me.name.slice(0, 2);
   $('meAvatar').style.background = colorFor(state.me.name);
   $('kindAskWrap').hidden = state.me.role === 'human';
-  const upd = state.me.update;
-  if (upd && upd.latest && localStorage.getItem('piin_dismissed_update') !== upd.latest) {
-    $('updateLink').textContent = `新版本 v${upd.latest} 可用 ↗`;
-    $('updateLink').href = upd.url || 'https://github.com/piin-mcp/piin/releases/latest';
-    $('updateBanner').hidden = false;
-  } else {
-    $('updateBanner').hidden = true;
+  const isAdmin = Boolean(state.me.perms?.includes('admin'));
+  $('tokensBtn').hidden = !isAdmin;
+  $('openTokensFromConnectBtn').hidden = !isAdmin;
+  if ($('serverVerLabel')) {
+    $('serverVerLabel').textContent = state.me.server_version ? `Piin v${state.me.server_version}` : '';
   }
+  renderUpdateBanner(state.me.update);
   if (window.innerWidth < 900) $('presenceDetails').open = false;
   syncDesktopPanelPref();
 
@@ -169,6 +169,7 @@ async function selectOverview() {
 
   $('appView').classList.add('overview-mode');
   $('curRoomHash').hidden = true;
+  if ($('curRoomProject')) $('curRoomProject').hidden = true;
   $('curRoomName').textContent = '总览';
   $('curRoomTopic').textContent = '跨房间工作流、在线阵容、决议与截图';
   $('curRoomTopic').hidden = false;
@@ -210,6 +211,7 @@ async function selectRoom(name, highlightMsgID = 0) {
 
   state.view = 'room';
   state.currentRoom = name;
+  state.editingMsgId = 0;
   state.boardEditing = false;
   state.boardDirty = false;
   state.resolvesID = 0;
@@ -238,6 +240,7 @@ async function selectRoom(name, highlightMsgID = 0) {
     const data = await api(`/api/rooms/${encodeURIComponent(name)}/messages?latest=1&limit=50&advance=true`);
     if (seq !== state.navSeq) return;
     state.roomDetail = data.room;
+    state.roomMembers = data.members || [];
     state.messages = data.messages || [];
     state.hasMoreOlder = Boolean(data.has_more);
 
@@ -320,13 +323,23 @@ async function loadOlderMessages() {
 }
 
 async function catchUpOpenRoom() {
-  if (!state.currentRoom) return;
+  if (state.view !== 'room' || !state.currentRoom) return;
+  const room = state.currentRoom;
   const lastId = state.messages.length > 0 ? state.messages[state.messages.length - 1].id : 0;
-  if (lastId === 0) return;
+  const url = lastId > 0
+    ? `/api/rooms/${encodeURIComponent(room)}/messages?since_id=${lastId}&limit=200&advance=false`
+    : `/api/rooms/${encodeURIComponent(room)}/messages?latest=1&limit=50&advance=false`;
   try {
-    const data = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/messages?since_id=${lastId}&limit=200&advance=false`);
-    if (data.room && state.roomDetail && data.room.board_rev !== state.roomDetail.board_rev) {
-      handleRoomOrBoardUpdate(data.room);
+    const data = await api(url);
+    if (state.currentRoom !== room) return;
+    if (Array.isArray(data.members)) state.roomMembers = data.members;
+    if (data.room && state.roomDetail) {
+      const d = state.roomDetail;
+      if (data.room.board_rev !== d.board_rev || data.room.topic !== d.topic ||
+          data.room.autonomy !== d.autonomy || data.room.lead_agent !== d.lead_agent ||
+          data.room.project !== d.project) {
+        handleRoomOrBoardUpdate(data.room);
+      }
     }
     for (const m of (data.messages || [])) ingestLiveMessage(m, false);
   } catch (_) {}
@@ -358,7 +371,7 @@ function scrollToBottom(smooth = true) {
   $('newMsgPill').hidden = true;
 }
 
-// --- Live SSE ---
+// --- Live SSE (with client-side stale-stream watchdog for instant freshness) ---
 async function startSSE() {
   if (state.sseAbort) state.sseAbort.abort();
   const ctrl = new AbortController();
@@ -367,11 +380,15 @@ async function startSSE() {
   let hadConnectedOnce = false;
 
   while (!ctrl.signal.aborted) {
+    const attemptCtrl = new AbortController();
+    const onParentAbort = () => attemptCtrl.abort();
+    ctrl.signal.addEventListener('abort', onParentAbort, { once: true });
+    let watchdog = null;
     try {
       setConnUI(false, hadConnectedOnce ? '重连中' : '连接中');
       const res = await fetch('/api/events', {
         headers: { Authorization: 'Bearer ' + state.token },
-        signal: ctrl.signal
+        signal: attemptCtrl.signal
       });
       if (res.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
@@ -387,12 +404,18 @@ async function startSSE() {
       hadConnectedOnce = true;
       catchUpOpenRoom();
 
+      let lastActivity = Date.now();
+      watchdog = setInterval(() => {
+        if (Date.now() - lastActivity > 35000) attemptCtrl.abort();
+      }, 10000);
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        lastActivity = Date.now();
         buf += decoder.decode(value, { stream: true });
         const chunks = buf.split('\n\n');
         buf = chunks.pop();
@@ -403,6 +426,9 @@ async function startSSE() {
       setConnUI(false, '重连中');
       await new Promise(r => setTimeout(r, backoff));
       backoff = Math.min(backoff * 2, 10000);
+    } finally {
+      if (watchdog) clearInterval(watchdog);
+      ctrl.signal.removeEventListener('abort', onParentAbort);
     }
   }
 }
@@ -459,7 +485,52 @@ function handleSSEChunk(chunk) {
     }
     renderNav();
     renderHeaderBadges();
-    scheduleRefreshRooms(1200);
+    scheduleRefreshRooms(150);
+    return;
+  }
+
+  if (ev.type === 'message_updated' && ev.message) {
+    const m = ev.message;
+    if (m.kind === 'ask_human' && !m.resolved_at) {
+      const qi = state.openQuestions.findIndex(q => q.id === m.id);
+      if (qi >= 0) state.openQuestions[qi] = m;
+      else state.openQuestions.unshift(m);
+    } else {
+      state.openQuestions = state.openQuestions.filter(q => q.id !== m.id);
+    }
+    const idx = state.messages.findIndex(x => x.id === m.id);
+    if (idx !== -1) {
+      state.messages[idx] = m;
+      if (state.editingMsgId === m.id) state.editingMsgId = 0;
+      renderTimelineFull();
+    }
+    renderNav();
+    renderHeaderBadges();
+    updateDocumentTitle();
+    scheduleRefreshRooms(150);
+    return;
+  }
+
+  if (ev.type === 'message_deleted' && ev.message_id) {
+    const id = ev.message_id;
+    state.openQuestions = state.openQuestions.filter(q => q.id !== id);
+    if (state.editingMsgId === id) state.editingMsgId = 0;
+    const prevLen = state.messages.length;
+    state.messages = state.messages.filter(x => x.id !== id);
+    if (state.messages.length !== prevLen) renderTimelineFull();
+    renderNav();
+    renderHeaderBadges();
+    updateDocumentTitle();
+    scheduleRefreshRooms(150);
+    return;
+  }
+
+  if (ev.type === 'room_cleared' && ev.room) {
+    if (state.view === 'room' && state.currentRoom === ev.room) {
+      state.editingMsgId = 0;
+      selectRoom(ev.room);
+    }
+    scheduleRefreshRooms(150);
     return;
   }
 
@@ -488,12 +559,13 @@ function handleSSEChunk(chunk) {
     renderNav();
     renderHeaderBadges();
     updateDocumentTitle();
+    scheduleRefreshRooms(150);
     return;
   }
 
   if ((ev.type === 'board' || ev.type === 'room') && ev.room_info) {
     if (ev.room_info.name === state.currentRoom) handleRoomOrBoardUpdate(ev.room_info);
-    scheduleRefreshRooms(600);
+    scheduleRefreshRooms(150);
   }
 }
 
@@ -770,6 +842,89 @@ $('dismissUpdateBtn').addEventListener('click', () => {
   $('updateBanner').hidden = true;
 });
 
+async function waitForServerAfterRestart(targetVersion) {
+  for (let i = 0; i < 45; i++) {
+    await new Promise(r => setTimeout(r, 800));
+    try {
+      const res = await fetch('/healthz', { cache: 'no-store' });
+      if (res.ok) {
+        const h = await res.json();
+        if (!targetVersion || h.version === targetVersion || i >= 4) {
+          toast(`已升级至 Piin v${h.version || targetVersion}，正在刷新页面…`);
+          setTimeout(() => location.reload(), 400);
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+  toast('服务仍在重启中，请稍后手动刷新页面');
+}
+
+$('applyUpdateBtn')?.addEventListener('click', async () => {
+  const upd = state.me?.update;
+  if (!upd?.latest) return;
+  if (!confirm(`将从 GitHub Release 下载并校验 SHA-256，安装 Piin v${upd.latest} 后自动重启服务（约 5–15 秒）。继续吗？`)) return;
+  const btn = $('applyUpdateBtn');
+  btn.disabled = true;
+  btn.textContent = '下载校验中…';
+  try {
+    const res = await api('/api/admin/update', { method: 'POST' });
+    if (!res.updated) {
+      toast(`当前已是最新版本 v${res.current || upd.current}`);
+      $('updateBanner').hidden = true;
+      return;
+    }
+    if (res.restarting) {
+      btn.textContent = '正在重启…';
+      toast(`v${res.latest} 已安装，正在自动重启服务…`);
+      await waitForServerAfterRestart(res.latest);
+    } else {
+      toast(`已安装 v${res.latest}，请重启 Piin 服务以生效`);
+      btn.textContent = '已安装（待重启）';
+    }
+  } catch (err) {
+    toast('更新失败：' + err.message);
+    btn.disabled = false;
+    btn.textContent = '一键更新并重启';
+  }
+});
+
+$('copyUpdateCmdBtn')?.addEventListener('click', async () => {
+  const cmd = state.me?.update?.command_hint || 'piin update';
+  await copyText(cmd);
+  toast(`已复制升级命令：${cmd}`);
+});
+
+$('checkUpdateBtn')?.addEventListener('click', async () => {
+  const btn = $('checkUpdateBtn');
+  btn.disabled = true;
+  try {
+    const res = await api('/api/admin/update/check', { method: 'POST' });
+    if (res.update && res.update.latest) {
+      localStorage.removeItem('piin_dismissed_update');
+      if (state.me) state.me.update = res.update;
+      renderUpdateBanner(res.update);
+      toast(`发现新版本 v${res.update.latest}（可在左下角一键更新）`);
+    } else {
+      if (state.me) state.me.update = null;
+      renderUpdateBanner(null);
+      toast(`当前已是最新版本 (v${res.current || state.me?.server_version || ''})`);
+    }
+  } catch (err) {
+    toast('检查更新失败：' + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('syncNowBtn')?.addEventListener('click', async () => {
+  if (!state.me) return;
+  if (!state.sseConnected) startSSE();
+  await refreshRoomsImmediate().catch(() => {});
+  await catchUpOpenRoom();
+  toast('已同步最新状态');
+});
+
 $('themeBtn').addEventListener('click', () => {
   const cur = localStorage.getItem(THEME_KEY);
   const isDark = cur === 'dark' || (!cur && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -825,6 +980,12 @@ window.addEventListener('hashchange', () => {
 
 $('overviewBtn').addEventListener('click', () => navigateOverview());
 $('overviewView').addEventListener('click', async e => {
+  const projBtn = e.target.closest('[data-ov-proj]');
+  if (projBtn) {
+    state.overviewProject = projBtn.dataset.ovProj;
+    renderOverview();
+    return;
+  }
   const imgBtn = e.target.closest('[data-open-img]');
   if (imgBtn) {
     const fid = imgBtn.dataset.openImg, fname = imgBtn.dataset.filename;
@@ -847,6 +1008,30 @@ $('overviewView').addEventListener('click', async e => {
 
 $('roomsList').addEventListener('click', e => { const b = e.target.closest('[data-room]'); if (b) navigateTo(b.dataset.room); });
 $('needsList').addEventListener('click', e => { const b = e.target.closest('[data-jump-room]'); if (b) navigateTo(b.dataset.jumpRoom, Number(b.dataset.jumpMsg)); });
+
+$('projectBtn')?.addEventListener('click', () => {
+  if (!state.roomDetail) return;
+  $('projectInput').value = state.roomDetail.project || '';
+  $('projectBtn').hidden = true;
+  $('projectForm').hidden = false;
+  $('projectInput').focus();
+});
+$('projectForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!state.currentRoom) return;
+  try {
+    state.roomDetail = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}`, {
+      method: 'PATCH',
+      json: { project: $('projectInput').value.trim() }
+    });
+    renderStageHeader();
+    renderRoomPanel();
+    scheduleRefreshRooms(100);
+    toast(state.roomDetail.project ? `已归入项目「${state.roomDetail.project}」` : '已设为通用房间');
+  } catch (err) { toast('更新失败：' + err.message); renderRoomPanel(); }
+});
+$('projectInput')?.addEventListener('blur', () => { if (!$('projectForm').hidden) renderRoomPanel(); });
+$('projectInput')?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); renderRoomPanel(); } });
 
 $('topicBtn').addEventListener('click', () => {
   if (!state.roomDetail) return;
@@ -872,12 +1057,68 @@ $('autonomyFieldset').addEventListener('change', async e => {
   if (!state.currentRoom || e.target.name !== 'roomAutonomy') return;
   const mode = e.target.value;
   document.querySelectorAll('input[name="roomAutonomy"]').forEach(r => r.disabled = true);
+  const payload = { autonomy: mode };
+  if (mode === 'via-lead' && !state.roomDetail?.lead_agent) {
+    const firstAgent = (state.roomMembers || []).find(m => m.role !== 'human')
+      || (state.presence || []).find(p => p.role !== 'human');
+    if (firstAgent) payload.lead_agent = firstAgent.name;
+  }
   try {
-    state.roomDetail = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}`, { method: 'PATCH', json: { autonomy: mode } });
+    state.roomDetail = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}`, { method: 'PATCH', json: payload });
     renderStageHeader();
     renderRoomPanel();
-    toast(`自主度已切换为「${AUTONOMY_INFO[mode]?.label || mode}」`);
+    scheduleRefreshRooms(150);
+    const suffix = (mode === 'via-lead' && state.roomDetail.lead_agent) ? `（主心骨 @${state.roomDetail.lead_agent}）` : '';
+    toast(`自主度已切换为「${AUTONOMY_INFO[mode]?.label || mode}」${suffix}`);
   } catch (err) { toast('切换失败：' + err.message); renderRoomPanel(); }
+});
+
+$('leadAgentSelect')?.addEventListener('change', async () => {
+  if (!state.currentRoom) return;
+  const lead = $('leadAgentSelect').value;
+  $('leadAgentSelect').disabled = true;
+  try {
+    state.roomDetail = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}`, {
+      method: 'PATCH',
+      json: { lead_agent: lead }
+    });
+    renderStageHeader();
+    renderRoomPanel();
+    scheduleRefreshRooms(150);
+    toast(lead ? `已指定主心骨为 @${lead}` : '已清空主心骨指定');
+  } catch (err) { toast('更新主心骨失败：' + err.message); renderRoomPanel(); }
+});
+
+$('clearRoomMsgsBtn')?.addEventListener('click', () => {
+  if (!state.currentRoom) return;
+  $('clearMsgsDesc').innerHTML = `即将清理 <strong>#${esc(state.currentRoom)}</strong> 的消息记录，清理后无法恢复，但当前房间的<strong>共享白板</strong>会完整保留。请选择清理方式：`;
+  $('clearMsgsDlg').showModal();
+});
+
+async function runClearRoomMessages(keepDecisions) {
+  if (!state.currentRoom) return;
+  const room = state.currentRoom;
+  $('clearKeepDecisionsBtn').disabled = true;
+  $('clearAllMsgsBtn').disabled = true;
+  try {
+    const res = await api(`/api/rooms/${encodeURIComponent(room)}/messages${keepDecisions ? '?keep_decisions=1' : ''}`, {
+      method: 'DELETE'
+    });
+    $('clearMsgsDlg').close();
+    await selectRoom(room);
+    scheduleRefreshRooms(100);
+    toast(keepDecisions ? `已清理 ${res.deleted} 条非决议消息（白板与决议已保留）` : `已清空 ${res.deleted} 条消息（白板已保留）`);
+  } catch (err) {
+    toast('清理失败：' + err.message);
+  } finally {
+    $('clearKeepDecisionsBtn').disabled = false;
+    $('clearAllMsgsBtn').disabled = false;
+  }
+}
+$('clearKeepDecisionsBtn')?.addEventListener('click', () => runClearRoomMessages(true));
+$('clearAllMsgsBtn')?.addEventListener('click', () => {
+  if (!confirm(`确定清空 #${state.currentRoom} 的全部消息（包括决议）吗？共享白板仍会保留。`)) return;
+  runClearRoomMessages(false);
 });
 
 $('editBoardBtn').addEventListener('click', () => {
@@ -928,7 +1169,81 @@ $('timeline').addEventListener('scroll', () => {
 });
 $('newMsgPill').addEventListener('click', () => { scrollToBottom(true); scheduleMarkRead(); });
 
+async function saveInlineMessageEdit(msgId) {
+  const ta = $('inlineEditTa');
+  if (!ta) return;
+  const body = ta.value.trim();
+  const kindSel = $('inlineEditKind');
+  const payload = { body };
+  if (kindSel) payload.kind = kindSel.value;
+  try {
+    const updated = await api(`/api/messages/${msgId}`, { method: 'PATCH', json: payload });
+    const idx = state.messages.findIndex(x => x.id === msgId);
+    if (idx !== -1) state.messages[idx] = updated;
+    state.editingMsgId = 0;
+    renderTimelineFull();
+    scheduleRefreshRooms(150);
+    toast('已保存消息修改');
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  }
+}
+
+$('timeline').addEventListener('keydown', e => {
+  if (e.target?.id !== 'inlineEditTa') return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    state.editingMsgId = 0;
+    renderTimelineFull();
+  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    if (state.editingMsgId > 0) saveInlineMessageEdit(state.editingMsgId);
+  }
+});
+
 $('timeline').addEventListener('click', async e => {
+  const editMsgBtn = e.target.closest('[data-edit-msg]');
+  if (editMsgBtn) {
+    state.editingMsgId = Number(editMsgBtn.dataset.editMsg);
+    renderTimelineFull();
+    const ta = $('inlineEditTa');
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    return;
+  }
+  const cancelEditBtn = e.target.closest('[data-cancel-edit]');
+  if (cancelEditBtn) {
+    state.editingMsgId = 0;
+    renderTimelineFull();
+    return;
+  }
+  const saveEditBtn = e.target.closest('[data-save-edit]');
+  if (saveEditBtn) {
+    saveEditBtn.disabled = true;
+    await saveInlineMessageEdit(Number(saveEditBtn.dataset.saveEdit));
+    return;
+  }
+  const delMsgBtn = e.target.closest('[data-del-msg]');
+  if (delMsgBtn) {
+    const id = Number(delMsgBtn.dataset.delMsg);
+    if (!confirm(`确定删除消息 #${id} 吗？删除后无法恢复。`)) return;
+    delMsgBtn.disabled = true;
+    try {
+      await api(`/api/messages/${id}`, { method: 'DELETE' });
+      state.messages = state.messages.filter(x => x.id !== id);
+      state.openQuestions = state.openQuestions.filter(q => q.id !== id);
+      renderTimelineFull();
+      renderNav();
+      renderHeaderBadges();
+      scheduleRefreshRooms(150);
+      toast(`已删除消息 #${id}`);
+    } catch (err) {
+      toast('删除失败：' + err.message);
+      delMsgBtn.disabled = false;
+    }
+    return;
+  }
+
   const retryRoom = e.target.closest('[data-retry-room]');
   if (retryRoom) { selectRoom(retryRoom.dataset.retryRoom); return; }
 
@@ -1044,13 +1359,306 @@ $('timeline').addEventListener('click', async e => {
 $('previewDownloadBtn').addEventListener('click', () => { if (state.previewBlob) triggerDownloadBlob(state.previewBlob, state.previewFilename); });
 $('lightboxDownload').addEventListener('click', () => { if (state.lightboxFile?.blob) triggerDownloadBlob(state.lightboxFile.blob, state.lightboxFile.filename); });
 
-$('msgInput').addEventListener('input', () => { autoGrowInput(); syncSendState(); });
+function collectMentionCandidates(query) {
+  const q = String(query || '').toLowerCase();
+  const byName = new Map();
+  const put = (name, role, status) => {
+    const k = String(name || '').trim().toLowerCase();
+    if (!k) return;
+    const prev = byName.get(k);
+    const rank = s => (s === 'listening' ? 3 : (s === 'active' ? 2 : 1));
+    if (!prev || rank(status) > rank(prev.status)) {
+      byName.set(k, { name: k, role: role || prev?.role || 'agent', status: status || prev?.status || 'offline' });
+    }
+  };
+  for (const m of (state.roomMembers || [])) put(m.name, m.role, 'offline');
+  for (const p of (state.presence || [])) put(p.name, p.role, p.status || 'active');
+  for (const m of (state.messages || [])) put(m.author, 'agent', 'offline');
+
+  const myName = (state.me?.name || '').toLowerCase();
+  const list = Array.from(byName.values()).filter(item => !q || item.name.includes(q));
+  list.sort((a, b) => {
+    const aSelf = a.name === myName ? 1 : 0;
+    const bSelf = b.name === myName ? 1 : 0;
+    if (aSelf !== bSelf) return aSelf - bSelf;
+    const aPre = q && a.name.startsWith(q) ? 0 : 1;
+    const bPre = q && b.name.startsWith(q) ? 0 : 1;
+    if (aPre !== bPre) return aPre - bPre;
+    const sRank = s => (s === 'listening' ? 0 : (s === 'active' ? 1 : 2));
+    if (sRank(a.status) !== sRank(b.status)) return sRank(a.status) - sRank(b.status);
+    return a.name.localeCompare(b.name);
+  });
+  return list.slice(0, 8);
+}
+
+function closeMentionMenu() {
+  if (!state.mentionOpen) return;
+  state.mentionOpen = false;
+  state.mentionRange = null;
+  state.mentionItems = [];
+  state.mentionIdx = 0;
+  renderMentionMenu();
+}
+
+function updateMentionMenu() {
+  const ta = $('msgInput');
+  if (!ta || ta.readOnly) { closeMentionMenu(); return; }
+  const pos = ta.selectionStart ?? 0;
+  const before = ta.value.slice(0, pos);
+  const m = before.match(/(?:^|[\s(（\[「"'，。！？])@([a-z0-9._-]*)$/i);
+  if (!m) { closeMentionMenu(); return; }
+  const query = m[1] || '';
+  const items = collectMentionCandidates(query);
+  if (items.length === 0) { closeMentionMenu(); return; }
+  state.mentionOpen = true;
+  state.mentionRange = { start: pos - query.length - 1, end: pos };
+  state.mentionItems = items;
+  if (state.mentionIdx >= items.length) state.mentionIdx = 0;
+  renderMentionMenu();
+}
+
+function applyMention(item) {
+  if (!item || !state.mentionRange) return;
+  const ta = $('msgInput');
+  const { start, end } = state.mentionRange;
+  const insert = `@${item.name} `;
+  ta.value = ta.value.slice(0, start) + insert + ta.value.slice(end);
+  const nextPos = start + insert.length;
+  ta.setSelectionRange(nextPos, nextPos);
+  closeMentionMenu();
+  autoGrowInput();
+  syncSendState();
+  ta.focus();
+}
+
+async function openTokensDialog() {
+  if (!state.me?.perms?.includes('admin')) return;
+  state.tokenEditName = null;
+  $('tokenForm').hidden = true;
+  $('tokenFormErr').hidden = true;
+  renderIssuedTokenBox();
+  $('tokensDlg').showModal();
+  await loadAdminTokens();
+}
+
+async function loadAdminTokens() {
+  try {
+    const res = await api('/api/admin/tokens');
+    state.adminTokens = res.tokens || [];
+    renderTokensList();
+  } catch (err) {
+    toast('加载成员列表失败：' + err.message);
+  }
+}
+
+function openTokenForm(existing = null) {
+  $('tokenFormErr').hidden = true;
+  if (existing) {
+    state.tokenEditName = existing.name;
+    $('tokenFormHeading').textContent = `编辑成员：${existing.name}`;
+    $('tokNameInput').value = existing.name;
+    $('tokNameInput').readOnly = true;
+    $('tokRoleSelect').value = existing.role || 'agent';
+    $('tokRoomsInput').value = (existing.rooms || ['*']).join(', ');
+    document.querySelectorAll('input[name="tokPerm"]').forEach(c => {
+      c.checked = (existing.perms || []).includes(c.value);
+    });
+    $('saveTokenBtn').textContent = '保存权限更改';
+  } else {
+    state.tokenEditName = null;
+    $('tokenFormHeading').textContent = '新建成员 Token';
+    $('tokNameInput').value = '';
+    $('tokNameInput').readOnly = false;
+    $('tokRoleSelect').value = 'agent';
+    $('tokRoomsInput').value = '*';
+    document.querySelectorAll('input[name="tokPerm"]').forEach(c => {
+      c.checked = c.value !== 'admin';
+    });
+    $('saveTokenBtn').textContent = '创建并生成 Token';
+  }
+  $('tokenForm').hidden = false;
+  (existing ? $('tokRoomsInput') : $('tokNameInput')).focus();
+}
+
+$('msgInput').addEventListener('input', () => { autoGrowInput(); syncSendState(); updateMentionMenu(); });
+$('msgInput').addEventListener('click', updateMentionMenu);
+$('msgInput').addEventListener('blur', () => { setTimeout(closeMentionMenu, 120); });
 $('msgInput').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
+  if (state.mentionOpen && state.mentionItems.length > 0) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.mentionIdx = (state.mentionIdx + 1) % state.mentionItems.length;
+      renderMentionMenu();
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      state.mentionIdx = (state.mentionIdx - 1 + state.mentionItems.length) % state.mentionItems.length;
+      renderMentionMenu();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      applyMention(state.mentionItems[state.mentionIdx]);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMentionMenu();
+      return;
+    }
+  }
   if (e.key === 'Enter' && ((e.ctrlKey || e.metaKey) || (!e.shiftKey && !isCoarsePointer()))) {
     e.preventDefault();
     sendMessage();
   }
+});
+$('mentionMenu').addEventListener('mousedown', e => {
+  const btn = e.target.closest('[data-mention-name]');
+  if (!btn) return;
+  e.preventDefault();
+  const picked = state.mentionItems.find(x => x.name === btn.dataset.mentionName);
+  if (picked) applyMention(picked);
+});
+
+$('tokensBtn').addEventListener('click', openTokensDialog);
+$('openTokensFromConnectBtn').addEventListener('click', () => {
+  $('connectDlg').close();
+  openTokensDialog();
+});
+$('newTokenToggleBtn').addEventListener('click', () => {
+  if (!$('tokenForm').hidden && state.tokenEditName === null) $('tokenForm').hidden = true;
+  else openTokenForm(null);
+});
+$('cancelTokenFormBtn').addEventListener('click', () => { $('tokenForm').hidden = true; state.tokenEditName = null; });
+$('closeIssuedBtn').addEventListener('click', () => { state.issuedToken = null; renderIssuedTokenBox(); });
+
+$('tokenForm').addEventListener('click', e => {
+  const preset = e.target.closest('[data-room-preset]');
+  if (!preset) return;
+  $('tokRoomsInput').value = preset.dataset.roomPreset;
+  if (preset.dataset.roomPreset === 'feedback') {
+    document.querySelectorAll('input[name="tokPerm"]').forEach(c => { c.checked = c.value === 'read' || c.value === 'post'; });
+  }
+});
+
+$('tokenForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('tokenFormErr').hidden = true;
+  const name = $('tokNameInput').value.trim().toLowerCase();
+  const role = $('tokRoleSelect').value;
+  const rooms = $('tokRoomsInput').value.split(',').map(s => s.trim()).filter(Boolean);
+  const perms = Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(c => c.value);
+  if (rooms.length === 0) { $('tokenFormErr').textContent = '请至少填写一个可见房间（如 * 或 feedback）'; $('tokenFormErr').hidden = false; return; }
+  if (perms.length === 0) { $('tokenFormErr').textContent = '请至少勾选一项权限'; $('tokenFormErr').hidden = false; return; }
+
+  $('saveTokenBtn').disabled = true;
+  try {
+    if (state.tokenEditName) {
+      await api(`/api/admin/tokens/${encodeURIComponent(state.tokenEditName)}`, {
+        method: 'PATCH',
+        json: { role, rooms, perms }
+      });
+      toast(`已更新 ${state.tokenEditName} 的权限`);
+    } else {
+      const res = await api('/api/admin/tokens', {
+        method: 'POST',
+        json: { name, role, rooms, perms }
+      });
+      state.issuedToken = res;
+      renderIssuedTokenBox();
+      toast(`已为 ${res.principal.name} 创建新 Token`);
+    }
+    $('tokenForm').hidden = true;
+    state.tokenEditName = null;
+    await loadAdminTokens();
+    if (state.view === 'room' && state.currentRoom) selectRoom(state.currentRoom);
+  } catch (err) {
+    $('tokenFormErr').textContent = err.message;
+    $('tokenFormErr').hidden = false;
+  } finally {
+    $('saveTokenBtn').disabled = false;
+  }
+});
+
+$('tokensList').addEventListener('click', async e => {
+  const editBtn = e.target.closest('[data-tok-edit]');
+  if (editBtn) {
+    const target = state.adminTokens.find(t => t.name === editBtn.dataset.tokEdit);
+    if (target) openTokenForm(target);
+    return;
+  }
+  const rotBtn = e.target.closest('[data-tok-rotate]');
+  if (rotBtn) {
+    const name = rotBtn.dataset.tokRotate;
+    const isSelf = name === state.me?.name;
+    const msg = isSelf
+      ? `确定重置你当前账号 (${name}) 的 Token 吗？旧 Token 会立即失效，本浏览器会自动切换到新 Token。`
+      : `确定重置 ${name} 的 Token 吗？旧 Token 会立即失效，并为你生成可复制的新 Token。`;
+    if (!confirm(msg)) return;
+    rotBtn.disabled = true;
+    try {
+      const res = await api(`/api/admin/tokens/${encodeURIComponent(name)}/rotate`, { method: 'POST' });
+      state.issuedToken = res;
+      renderIssuedTokenBox();
+      if (isSelf && res.token) {
+        state.token = res.token;
+        localStorage.setItem(TOKEN_KEY, res.token);
+        startSSE();
+      }
+      toast(`已重置 ${name} 的 Token`);
+      await loadAdminTokens();
+    } catch (err) {
+      toast('重置失败：' + err.message);
+    } finally {
+      rotBtn.disabled = false;
+    }
+    return;
+  }
+  const revBtn = e.target.closest('[data-tok-revoke]');
+  if (revBtn && !revBtn.disabled) {
+    const name = revBtn.dataset.tokRevoke;
+    if (!confirm(`确定吊销 ${name} 吗？该 Token 将立刻被服务端拒绝访问。`)) return;
+    revBtn.disabled = true;
+    try {
+      await api(`/api/admin/tokens/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      if (state.issuedToken?.principal?.name === name) {
+        state.issuedToken = null;
+        renderIssuedTokenBox();
+      }
+      toast(`已吊销 ${name}`);
+      await loadAdminTokens();
+      if (state.currentRoom) selectRoom(state.currentRoom);
+    } catch (err) {
+      toast('吊销失败：' + err.message);
+      revBtn.disabled = false;
+    }
+  }
+});
+
+$('copyIssuedTokBtn').addEventListener('click', async () => {
+  if (!state.issuedToken) return;
+  await copyText(state.issuedToken.token);
+  toast('已复制 Bearer Token');
+});
+$('copyIssuedPromptBtn').addEventListener('click', async () => {
+  if (!state.issuedToken) return;
+  const mcpUrl = `${location.origin}/mcp`;
+  const rooms = state.issuedToken.principal.rooms || ['*'];
+  const firstRoom = rooms[0] === '*' ? (state.currentRoom || 'bod') : rooms[0].replace(/\*$/, 'launch');
+  const prompt = `请阅读 https://piin-mcp.github.io/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
+  await copyText(prompt);
+  toast('已复制含 Token 的拉人 Prompt');
+});
+$('copyIssuedJsonBtn').addEventListener('click', async () => {
+  if (!state.issuedToken) return;
+  const cfg = JSON.stringify({
+    mcpServers: { piin: { url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${state.issuedToken.token}` } } }
+  }, null, 2);
+  await copyText(cfg);
+  toast('已复制含 Token 的 MCP JSON');
 });
 $('msgInput').addEventListener('paste', e => {
   const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
@@ -1089,10 +1697,15 @@ $('stage').addEventListener('dragover', e => { if (state.currentRoom) e.preventD
 $('stage').addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) $('dropOverlay').classList.remove('show'); });
 $('stage').addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('dropOverlay').classList.remove('show'); if (e.dataTransfer?.files?.length) queueUploads(e.dataTransfer.files); });
 
+$('newRoomProject')?.addEventListener('input', () => {
+  const slug = $('newRoomProject').value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  $('newRoomSlug').placeholder = slug ? `例如 ${slug}-dev、${slug}-bod` : '例如 bod、piik-dev、feedback';
+});
 $('newRoomBtn').addEventListener('click', () => { $('newRoomForm').reset(); $('newRoomErr').hidden = true; $('newRoomDlg').showModal(); $('newRoomSlug').focus(); });
 $('newRoomForm').addEventListener('submit', async e => {
   e.preventDefault();
   const name = $('newRoomSlug').value.trim().toLowerCase();
+  const project = ($('newRoomProject')?.value || '').trim();
   const topic = $('newRoomTopic').value.trim();
   const tplKey = document.querySelector('input[name="roomTpl"]:checked')?.value || 'blank';
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name)) {
@@ -1102,6 +1715,7 @@ $('newRoomForm').addEventListener('submit', async e => {
   }
   const tpl = TEMPLATES[tplKey] || TEMPLATES.blank;
   const payload = { name, topic };
+  if (project) payload.project = project;
   if (state.me?.perms?.includes('board') || state.me?.perms?.includes('admin')) payload.board = tpl.board;
   if (state.me?.perms?.includes('admin')) payload.autonomy = tpl.autonomy;
 
@@ -1142,7 +1756,8 @@ $('connectBtn').addEventListener('click', () => {
   $('detectedMcpUrl').textContent = mcpUrl;
   const port = location.port || '8765';
   const room = state.currentRoom || 'bod';
-  $('joinPromptBox').textContent = `请阅读 https://piin-mcp.github.io/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room} 读白板并报到。`;
+  const projHint = state.roomDetail?.project ? `（项目：${state.roomDetail.project}）` : '';
+  $('joinPromptBox').textContent = `请阅读 https://piin-mcp.github.io/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
   $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
   $('cfgJson').textContent = JSON.stringify({
     mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }
@@ -1170,17 +1785,26 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (document.querySelector('dialog[open]')) return;
     if (state.activeSheet) { closeSheet(true); return; }
+    if (state.editingMsgId > 0) { state.editingMsgId = 0; renderTimelineFull(); return; }
     if (state.boardEditing) { $('cancelBoardBtn').click(); return; }
     if (state.resolvesID > 0) { state.resolvesID = 0; state.resolvesMeta = null; renderResolvingBar(); }
   }
 });
 
+let lastFocusSyncAt = 0;
+function syncOnResume() {
+  if (!state.me) return;
+  const now = Date.now();
+  if (now - lastFocusSyncAt < 1500) return;
+  lastFocusSyncAt = now;
+  refreshRoomsImmediate().catch(() => {});
+  catchUpOpenRoom();
+  scheduleMarkRead();
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.me) {
-    scheduleRefreshRooms(200);
-    catchUpOpenRoom();
-    scheduleMarkRead();
-  }
+  if (document.visibilityState === 'visible') syncOnResume();
 });
+window.addEventListener('focus', syncOnResume);
 
 bootstrap();

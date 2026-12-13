@@ -219,7 +219,7 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 
 	// P1-1: Non-admin cannot change autonomy; post-only bot cannot set board on room create.
 	autoMode := AutonomyAutonomous
-	if _, err := store.UpdateRoomSettings(claude, "bod", nil, &autoMode); err == nil {
+	if _, err := store.UpdateRoomSettings(claude, "bod", nil, &autoMode, nil, nil); err == nil {
 		t.Fatal("expected non-admin agent claude to be forbidden from changing autonomy")
 	}
 	boardText := "injected board"

@@ -15,6 +15,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,7 +36,9 @@ func principalFromContext(ctx context.Context) *Principal {
 
 // HTTPHandlerOptions configures optional server capabilities.
 type HTTPHandlerOptions struct {
-	UpdateChecker *UpdateChecker
+	UpdateChecker  *UpdateChecker
+	OnRestart      func()
+	SelfUpdateFunc func(ctx context.Context) (*UpdateInfo, bool, error)
 }
 
 // NewHTTPHandler builds the complete HTTP handler serving /mcp, /api/*, /healthz, and the embedded Web UI at /.
@@ -146,8 +149,9 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		store.Touch(p)
 		resp := struct {
 			*Principal
-			Update *UpdateInfo `json:"update,omitempty"`
-		}{Principal: p}
+			ServerVersion string      `json:"server_version,omitempty"`
+			Update        *UpdateInfo `json:"update,omitempty"`
+		}{Principal: p, ServerVersion: ServerVersion}
 		if p.HasPerm(PermAdmin) && opts.UpdateChecker != nil {
 			resp.Update = opts.UpdateChecker.Available()
 		}
@@ -183,20 +187,24 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 
 	mux.HandleFunc("POST /api/rooms", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		var req struct {
-			Name     string  `json:"name"`
-			Topic    *string `json:"topic"`
-			Autonomy *string `json:"autonomy"`
-			Board    *string `json:"board"`
+			Name      string  `json:"name"`
+			Project   *string `json:"project"`
+			Topic     *string `json:"topic"`
+			Autonomy  *string `json:"autonomy"`
+			LeadAgent *string `json:"lead_agent"`
+			Board     *string `json:"board"`
 		}
 		if err := decodeJSONBody(r, &req, MaxBoardBytes+4096); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		detail, err := store.CreateOrUpdateRoom(p, RoomUpsertInput{
-			Name:     req.Name,
-			Topic:    req.Topic,
-			Autonomy: req.Autonomy,
-			Board:    req.Board,
+			Name:      req.Name,
+			Project:   req.Project,
+			Topic:     req.Topic,
+			Autonomy:  req.Autonomy,
+			LeadAgent: req.LeadAgent,
+			Board:     req.Board,
 		})
 		if err != nil {
 			handleStoreError(w, err)
@@ -208,14 +216,16 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("PATCH /api/rooms/{room}", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		room := r.PathValue("room")
 		var req struct {
-			Topic    *string `json:"topic"`
-			Autonomy *string `json:"autonomy"`
+			Project   *string `json:"project"`
+			Topic     *string `json:"topic"`
+			Autonomy  *string `json:"autonomy"`
+			LeadAgent *string `json:"lead_agent"`
 		}
 		if err := decodeJSONBody(r, &req, 8192); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		detail, err := store.UpdateRoomSettings(p, room, req.Topic, req.Autonomy)
+		detail, err := store.UpdateRoomSettings(p, room, req.Topic, req.Autonomy, req.LeadAgent, req.Project)
 		if err != nil {
 			handleStoreError(w, err)
 			return
@@ -262,7 +272,215 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			handleStoreError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		writeJSON(w, http.StatusOK, struct {
+			ReadResult
+			Members []RoomMember `json:"members"`
+		}{
+			ReadResult: res,
+			Members:    auth.ListRoomMembers(room),
+		})
+	}))
+
+	// --- Admin Token Management API (/api/admin/tokens*, requires admin permission) ---
+	requireAdmin := func(next func(http.ResponseWriter, *http.Request, *Principal)) http.HandlerFunc {
+		return requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+			if !p.HasPerm(PermAdmin) {
+				writeJSONError(w, http.StatusForbidden, "admin permission required")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			next(w, r, p)
+		})
+	}
+
+	mux.HandleFunc("GET /api/admin/tokens", requireAdmin(func(w http.ResponseWriter, _ *http.Request, _ *Principal) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"tokens": auth.ListPrincipals(),
+		})
+	}))
+
+	mux.HandleFunc("POST /api/admin/tokens", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		var req struct {
+			Name    string   `json:"name"`
+			Role    string   `json:"role"`
+			Rooms   []string `json:"rooms"`
+			Perms   []string `json:"perms"`
+			Replace bool     `json:"replace"`
+		}
+		if err := decodeJSONBody(r, &req, 16*1024); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		principal, rawTok, err := auth.CreateToken(req.Name, req.Role, req.Rooms, req.Perms, req.Replace)
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "already exists") {
+				status = http.StatusConflict
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"principal": principal,
+			"token":     rawTok,
+		})
+	}))
+
+	mux.HandleFunc("PATCH /api/admin/tokens/{name}", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		name := r.PathValue("name")
+		var req struct {
+			Role  *string  `json:"role"`
+			Rooms []string `json:"rooms"`
+			Perms []string `json:"perms"`
+		}
+		if err := decodeJSONBody(r, &req, 16*1024); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		principal, err := auth.UpdateToken(name, req.Role, req.Rooms, req.Perms)
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "not found") {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"principal": principal,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/admin/tokens/{name}/rotate", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		name := r.PathValue("name")
+		principal, rawTok, err := auth.RotateToken(name)
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "not found") {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"principal": principal,
+			"token":     rawTok,
+		})
+	}))
+
+	mux.HandleFunc("DELETE /api/admin/tokens/{name}", requireAdmin(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		name := r.PathValue("name")
+		if err := auth.RevokeToken(name, p.Name); err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "not found") {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"revoked": strings.ToLower(strings.TrimSpace(name)),
+		})
+	}))
+
+	// --- Admin Self-Update API (/api/admin/update*, requires admin permission) ---
+	var updateInProgress atomic.Bool
+
+	mux.HandleFunc("POST /api/admin/update/check", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		checker := opts.UpdateChecker
+		if checker == nil {
+			checker = NewUpdateChecker(ServerVersion)
+		}
+		cctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		info, err := checker.CheckNow(cctx)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, "check update failed: "+err.Error())
+			return
+		}
+		can, mode, hint := SelfUpdateCapability()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"current":         ServerVersion,
+			"up_to_date":      info == nil,
+			"update":          info,
+			"can_self_update": can,
+			"mode":            mode,
+			"command_hint":    hint,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/admin/update", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		if !updateInProgress.CompareAndSwap(false, true) {
+			writeJSONError(w, http.StatusConflict, "update already in progress")
+			return
+		}
+		defer updateInProgress.Store(false)
+
+		if opts.SelfUpdateFunc == nil {
+			if can, mode, hint := SelfUpdateCapability(); !can {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error":        "in-place self-update unavailable in current deployment mode (" + mode + ")",
+					"mode":         mode,
+					"command_hint": hint,
+				})
+				return
+			}
+		}
+
+		uCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+
+		var (
+			info    *UpdateInfo
+			updated bool
+			err     error
+		)
+		if opts.SelfUpdateFunc != nil {
+			info, updated, err = opts.SelfUpdateFunc(uCtx)
+		} else {
+			info, updated, err = SelfUpdate(uCtx, SelfUpdateOptions{CurrentVersion: ServerVersion})
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if !updated {
+			cur, lat := ServerVersion, ServerVersion
+			if info != nil {
+				cur, lat = info.Current, info.Latest
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":         true,
+				"updated":    false,
+				"current":    cur,
+				"latest":     lat,
+				"restarting": false,
+			})
+			return
+		}
+
+		if opts.UpdateChecker != nil {
+			opts.UpdateChecker.ClearAvailable()
+		}
+		restarting := opts.OnRestart != nil
+		cur, lat := ServerVersion, ""
+		if info != nil {
+			cur, lat = info.Current, info.Latest
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"updated":    true,
+			"current":    cur,
+			"latest":     lat,
+			"restarting": restarting,
+		})
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		if restarting {
+			time.AfterFunc(250*time.Millisecond, opts.OnRestart)
+		}
 	}))
 
 	mux.HandleFunc("POST /api/rooms/{room}/messages", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
@@ -312,6 +530,63 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
+	}))
+
+	mux.HandleFunc("DELETE /api/rooms/{room}/messages", requireAdmin(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		room := r.PathValue("room")
+		q := r.URL.Query().Get("keep_decisions")
+		keepDecisions := q == "1" || strings.EqualFold(q, "true")
+		deleted, err := store.ClearRoomMessages(p, room, keepDecisions)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"room":           room,
+			"deleted":        deleted,
+			"keep_decisions": keepDecisions,
+		})
+	}))
+
+	mux.HandleFunc("PATCH /api/messages/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid message id")
+			return
+		}
+		var req struct {
+			Body string  `json:"body"`
+			Kind *string `json:"kind"`
+		}
+		if err := decodeJSONBody(r, &req, MaxMessageBytes+4096); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		msg, err := store.EditMessage(p, id, req.Body, req.Kind)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, msg)
+	}))
+
+	mux.HandleFunc("DELETE /api/messages/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid message id")
+			return
+		}
+		room, err := store.DeleteMessage(p, id)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"id":   id,
+			"room": room,
+		})
 	}))
 
 	mux.HandleFunc("POST /api/messages/{id}/resolve", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
@@ -483,7 +758,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			}
 		}
 
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 
 		for {

@@ -53,6 +53,9 @@
   <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8.5 8.5v7M12 8.5v4M15.5 8.5v5.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></symbol>
   <symbol id="i-list-check" viewBox="0 0 24 24"><path d="M11.5 6.5h8.5M11.5 12h8.5M11.5 17.5h8.5M4 6.5l1.5 1.5 3-3M4 12l1.5 1.5 3-3M4.5 17.5h3"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17.5 12v3M20.5 12v2.2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7"/></symbol>
   <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
 </svg>
 
@@ -99,10 +102,10 @@
         <div class="brand-tile"><svg aria-hidden="true"><use href="#i-brand"/></svg></div>
         <span class="brand-name">Piin</span>
       </div>
-      <div class="conn-pill" role="status" aria-live="polite">
+      <button id="syncNowBtn" type="button" class="conn-pill" role="status" aria-live="polite" title="点击立即同步最新消息与状态">
         <span id="connDot" class="dot" aria-hidden="true"></span>
         <span id="connText">连接中</span>
-      </div>
+      </button>
     </div>
 
     <div class="nav-scroll">
@@ -146,11 +149,17 @@
     </div>
 
     <div id="updateBanner" class="update-pill" hidden>
-      <a id="updateLink" href="https://github.com/piin-mcp/piin/releases/latest" target="_blank" rel="noopener noreferrer"
-         title="运行 piin update 或 docker compose pull 升级"></a>
-      <button id="dismissUpdateBtn" type="button" class="icon-btn" style="min-width:22px;min-height:22px" aria-label="忽略此版本更新提示">
-        <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
-      </button>
+      <div class="update-pill-top">
+        <a id="updateLink" href="https://github.com/piin-mcp/piin/releases/latest" target="_blank" rel="noopener noreferrer"
+           title="查看 Release 更新说明"></a>
+        <button id="dismissUpdateBtn" type="button" class="icon-btn" style="min-width:22px;min-height:22px" aria-label="忽略此版本更新提示">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="update-pill-actions">
+        <button id="applyUpdateBtn" type="button" class="btn btn-sm btn-primary" hidden>一键更新并重启</button>
+        <button id="copyUpdateCmdBtn" type="button" class="btn btn-sm" hidden>复制升级命令</button>
+      </div>
     </div>
 
     <div class="nav-foot">
@@ -159,6 +168,9 @@
         <span id="meName" class="me-name"></span>
       </div>
       <div class="nav-foot-actions">
+        <button id="tokensBtn" type="button" class="icon-btn" aria-label="成员与 Token 管理" title="成员与 Token 管理" hidden>
+          <svg class="i" aria-hidden="true"><use href="#i-key"/></svg>
+        </button>
         <button id="connectBtn" type="button" class="icon-btn" aria-label="一键接入 MCP 与 Tailscale" title="接入指南">
           <svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>
         </button>
@@ -182,6 +194,7 @@
           <svg class="i i-lg" aria-hidden="true"><use href="#i-menu"/></svg>
         </button>
         <div class="stage-room"><span id="curRoomHash" style="color:var(--muted)">#</span><span id="curRoomName">—</span></div>
+        <span id="curRoomProject" class="pill hide-sm" hidden></span>
         <div id="curRoomTopic" class="stage-topic"></div>
       </div>
 
@@ -244,6 +257,8 @@
 
         <div id="pendingFiles" class="pending-files"></div>
 
+        <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="选择要提及的成员" hidden></div>
+
         <div id="composerBox" class="composer-box">
           <textarea id="msgInput" rows="1" aria-label="输入消息" aria-keyshortcuts="Enter"
                     placeholder="发消息 · @ 提及 Agent · 可粘贴或拖入文件"></textarea>
@@ -296,29 +311,55 @@
     </div>
 
     <section class="panel-section" aria-label="房间设置">
-      <span class="panel-label">房间主题</span>
-      <button id="topicBtn" type="button" class="topic-inline-btn" title="点击编辑主题">点击设置一句话主题…</button>
-      <form id="topicForm" hidden>
-        <input id="topicInput" class="input" maxlength="200" placeholder="输入房间主题，回车保存" />
-      </form>
+      <div class="panel-row-2">
+        <div style="min-width:0">
+          <span class="panel-label">所属项目</span>
+          <button id="projectBtn" type="button" class="topic-inline-btn" title="点击设置所属项目（用于多项目分组）">未分组</button>
+          <form id="projectForm" hidden>
+            <input id="projectInput" class="input" maxlength="48" list="projectDatalist" placeholder="例如 Piik、Piin，留空通用" />
+          </form>
+        </div>
+        <div style="min-width:0">
+          <span class="panel-label">房间主题</span>
+          <button id="topicBtn" type="button" class="topic-inline-btn" title="点击编辑主题">点击设置一句话主题…</button>
+          <form id="topicForm" hidden>
+            <input id="topicInput" class="input" maxlength="200" placeholder="输入房间主题，回车保存" />
+          </form>
+        </div>
+      </div>
 
       <span class="panel-label" style="margin-top:14px">Agent 自主度</span>
-      <fieldset id="autonomyFieldset" class="seg-fieldset" style="width:100%; display:grid; grid-template-columns:repeat(3,1fr)">
+      <fieldset id="autonomyFieldset" class="seg-fieldset autonomy-grid">
         <legend class="sr-only">房间自主度</legend>
         <span class="seg-opt">
           <input type="radio" name="roomAutonomy" id="autoAutonomous" value="autonomous" />
-          <label for="autoAutonomous" style="width:100%">内部消化</label>
+          <label for="autoAutonomous">内部消化</label>
+        </span>
+        <span class="seg-opt">
+          <input type="radio" name="roomAutonomy" id="autoViaLead" value="via-lead" />
+          <label for="autoViaLead">主心骨转达</label>
         </span>
         <span class="seg-opt">
           <input type="radio" name="roomAutonomy" id="autoAsk" value="ask-on-major" />
-          <label for="autoAsk" style="width:100%">重大问我</label>
+          <label for="autoAsk">重大问我</label>
         </span>
         <span class="seg-opt">
           <input type="radio" name="roomAutonomy" id="autoHands" value="hands-on" />
-          <label for="autoHands" style="width:100%">随时同步</label>
+          <label for="autoHands">随时同步</label>
         </span>
       </fieldset>
+      <div id="leadAgentWrap" class="lead-agent-wrap" hidden>
+        <label class="panel-label" for="leadAgentSelect" style="margin-top:10px">指定主心骨 Agent</label>
+        <select id="leadAgentSelect" class="input"></select>
+      </div>
       <div id="autonomyDesc" class="autonomy-desc"></div>
+
+      <div id="roomAdminRow" class="room-admin-row" hidden>
+        <button id="clearRoomMsgsBtn" type="button" class="btn btn-sm btn-ghost btn-danger-ghost">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-trash"/></svg>
+          <span>清理房间消息…</span>
+        </button>
+      </div>
     </section>
 
     <section class="board-section" aria-label="共享白板">
@@ -400,10 +441,19 @@
       </button>
     </div>
     <form id="newRoomForm">
-      <label class="field-label" style="margin-top:0" for="newRoomSlug">房间标识</label>
-      <input id="newRoomSlug" class="input" required autofocus pattern="[a-z0-9][a-z0-9._-]{0,63}"
-             placeholder="例如 bod、dev、feedback" />
-      <div class="field-hint">支持小写字母、数字以及 - _ .</div>
+      <div class="token-form-grid">
+        <div>
+          <label class="field-label" style="margin-top:0" for="newRoomSlug">房间标识</label>
+          <input id="newRoomSlug" class="input" required autofocus pattern="[a-z0-9][a-z0-9._\-]{0,63}"
+                 placeholder="例如 bod、piik-dev、feedback" />
+        </div>
+        <div>
+          <label class="field-label" style="margin-top:0" for="newRoomProject">所属项目（可选）</label>
+          <input id="newRoomProject" class="input" maxlength="48" list="projectDatalist"
+                 placeholder="例如 Piik、Piin（留空通用）" />
+        </div>
+      </div>
+      <div class="field-hint">支持小写字母、数字和 - _ . ；多项目建议加前缀（如 <code>piik-dev</code>），方便用 <code>piik-*</code> 隔离 Agent 权限。</div>
 
       <label class="field-label" for="newRoomTopic">一句话主题</label>
       <input id="newRoomTopic" class="input" maxlength="200" placeholder="这个房间用来聊什么？" />
@@ -485,6 +535,10 @@
     <span class="field-label">签发新 Agent 隔离 Token（运行中热加载）</span>
     <div class="code-block">piin token create --name astrbot --rooms feedback --perms read,post</div>
     <div class="dlg-foot">
+      <button id="openTokensFromConnectBtn" type="button" class="btn" hidden>
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-key"/></svg>
+        <span>管理成员与 Token</span>
+      </button>
       <button id="copyJoinPromptBtn" type="button" class="btn btn-primary">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
         <span>复制拉人 Prompt</span>
@@ -497,6 +551,136 @@
     </div>
   </div>
 </dialog>
+
+<!-- Native Dialog: Member & Token Manager (Admin only) -->
+<dialog id="tokensDlg" class="dlg dlg-wide" aria-labelledby="tokensTitle">
+  <div class="dlg-inner">
+    <div class="dlg-head">
+      <h2 id="tokensTitle">成员与 Token 管理</h2>
+      <div style="display:flex; gap:6px; align-items:center">
+        <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
+          <span>新建 Token</span>
+        </button>
+        <button type="button" class="icon-btn" data-close-dlg="tokensDlg" aria-label="关闭">
+          <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="issuedTokenBox" class="issued-box" hidden>
+      <div class="issued-head">
+        <strong id="issuedTokenTitle"></strong>
+        <button id="closeIssuedBtn" type="button" class="icon-btn" style="min-width:24px;min-height:24px" aria-label="关闭一次性令牌提示">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div id="issuedTokenValue" class="issued-val"></div>
+      <div class="issued-actions">
+        <button id="copyIssuedTokBtn" type="button" class="btn btn-sm btn-primary">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+          <span>复制 Token</span>
+        </button>
+        <button id="copyIssuedPromptBtn" type="button" class="btn btn-sm">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+          <span>复制拉人 Prompt</span>
+        </button>
+        <button id="copyIssuedJsonBtn" type="button" class="btn btn-sm">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+          <span>复制 MCP JSON</span>
+        </button>
+      </div>
+      <div class="issued-note">服务端只保存 SHA-256 哈希，关闭后无法再次查看明文；如遗忘可随时点该成员的「重置」生成新 Token。</div>
+    </div>
+
+    <form id="tokenForm" class="token-form" hidden>
+      <div class="token-form-head">
+        <strong id="tokenFormHeading">新建成员 Token</strong>
+        <button id="cancelTokenFormBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
+      </div>
+      <div class="token-form-grid">
+        <div>
+          <label class="field-label" style="margin-top:0" for="tokNameInput">成员标识 (handle)</label>
+          <input id="tokNameInput" class="input" required pattern="[a-z0-9][a-z0-9._\-]{0,63}"
+                 placeholder="例如 alice-claude、astrbot" />
+        </div>
+        <div>
+          <label class="field-label" style="margin-top:0" for="tokRoleSelect">角色</label>
+          <select id="tokRoleSelect" class="input">
+            <option value="agent">Agent（AI 客户端 / 机器人）</option>
+            <option value="human">人类（Human）</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="field-label" for="tokRoomsInput">可见房间（支持通配符，逗号分隔）</label>
+      <input id="tokRoomsInput" class="input" required value="*" placeholder="*, feedback, coop-*" />
+      <div id="tokenRoomPresets" class="preset-chips">
+        <button type="button" class="btn btn-sm btn-ghost" data-room-preset="*">全部房间 (*)</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-room-preset="feedback">外部机器人 (feedback)</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-room-preset="coop-*">同事协作 (coop-*)</button>
+      </div>
+
+      <span class="field-label">权限</span>
+      <div class="perm-checks">
+        <label><input type="checkbox" name="tokPerm" value="read" checked /> <code>read</code> 读取</label>
+        <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息/上传</label>
+        <label><input type="checkbox" name="tokPerm" value="board" checked /> <code>board</code> 改白板</label>
+        <label><input type="checkbox" name="tokPerm" value="admin" /> <code>admin</code> 管理员</label>
+      </div>
+
+      <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
+      <div class="dlg-foot" style="margin-top:12px">
+        <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建并生成 Token</button>
+      </div>
+    </form>
+
+    <div id="tokensList" class="tokens-list"></div>
+    <div class="tokens-foot">
+      <span class="field-hint" style="margin:0">修改原子写入 <code>tokens.json</code> 并立即热生效 · <span id="serverVerLabel"></span></span>
+      <button id="checkUpdateBtn" type="button" class="btn btn-sm btn-ghost">
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-refresh"/></svg>
+        <span>检查更新</span>
+      </button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Native Dialog: Clear Room Messages (Admin only) -->
+<dialog id="clearMsgsDlg" class="dlg" aria-labelledby="clearMsgsTitle">
+  <div class="dlg-inner">
+    <div class="dlg-head">
+      <h2 id="clearMsgsTitle">清理房间消息</h2>
+      <button type="button" class="icon-btn" data-close-dlg="clearMsgsDlg" aria-label="关闭">
+        <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <p id="clearMsgsDesc" style="margin:0 0 14px; font-size:var(--fs-ui); color:var(--text-2); line-height:1.6">
+      清理后无法恢复，但当前房间的<strong>共享白板</strong>会完整保留。请选择清理方式：
+    </p>
+    <div class="clear-choices">
+      <button id="clearKeepDecisionsBtn" type="button" class="btn btn-primary" style="justify-content:flex-start; padding:10px 14px; height:auto">
+        <svg class="i" aria-hidden="true"><use href="#i-flag"/></svg>
+        <div style="text-align:left">
+          <div>仅清理闲聊，保留决议与白板</div>
+          <div style="font-size:11.5px; font-weight:400; opacity:.85">删除普通聊天与已过时讨论，保留所有 kind="decision" 决议</div>
+        </div>
+      </button>
+      <button id="clearAllMsgsBtn" type="button" class="btn btn-danger-ghost" style="justify-content:flex-start; padding:10px 14px; height:auto; border-color:var(--line-strong)">
+        <svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>
+        <div style="text-align:left">
+          <div>清空全部消息（仍保留白板）</div>
+          <div style="font-size:11.5px; font-weight:400; color:var(--muted)">彻底清空本房间的所有消息记录</div>
+        </div>
+      </button>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" data-close-dlg="clearMsgsDlg">取消</button>
+    </div>
+  </div>
+</dialog>
+
+<datalist id="projectDatalist"></datalist>
 
 <!-- Native Dialog: File Text Preview -->
 <dialog id="previewDlg" class="dlg dlg-wide" aria-labelledby="previewTitle">
