@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +27,10 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "setup":
+		if err := runSetup(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "init":
 		if err := runInit(os.Args[2:]); err != nil {
 			fatal(err)
@@ -53,6 +58,9 @@ func printUsage() {
 	fmt.Print(`Piin — Minimal self-hosted MCP room & whiteboard for AI agents across devices.
 
 Usage:
+  piin setup  [--data ~/.piin/data] [--port 8765]
+      Interactive quickstart wizard (local default, optional remote access, or server deploy bundle).
+
   piin init   [--data ./data] [--force]
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
@@ -83,11 +91,23 @@ func runInit(args []string) error {
 	force := fs.Bool("force", false, "overwrite existing tokens.json")
 	_ = fs.Parse(args)
 
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+	if err := initDataDir(*dataDir, *force, os.Stdout); err != nil {
 		return err
 	}
-	tokensPath := filepath.Join(*dataDir, "tokens.json")
-	if !*force {
+	fmt.Println()
+	fmt.Println("Next steps:")
+	fmt.Printf("  1. Start locally:  piin serve --data %s\n", *dataDir)
+	fmt.Println("  2. Open Web UI:    http://127.0.0.1:8765  (sign in with the 'owner' token)")
+	fmt.Println("  3. Optional cross-device access later: run `piin setup` or see docs/deployment.md")
+	return nil
+}
+
+func initDataDir(dataDir string, force bool, out io.Writer) error {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if !force {
 		if _, err := os.Stat(tokensPath); err == nil {
 			return fmt.Errorf("%s already exists (pass --force to regenerate tokens)", tokensPath)
 		}
@@ -134,7 +154,7 @@ func runInit(args []string) error {
 		return err
 	}
 
-	dbPath := filepath.Join(*dataDir, "piin.db")
+	dbPath := filepath.Join(dataDir, "piin.db")
 	store, err := piin.OpenStore(piin.StoreOptions{DBPath: dbPath})
 	if err != nil {
 		return err
@@ -161,23 +181,15 @@ func runInit(args []string) error {
 		Name: "feedback", Topic: &fbTopic, Autonomy: &fbAutonomy, Board: &fbBoard,
 	})
 
-	fmt.Println("Piin initialized!")
-	fmt.Printf("  Data dir:    %s\n", *dataDir)
-	fmt.Printf("  Tokens file: %s (SHA-256 hashes only)\n\n", tokensPath)
-	fmt.Println("Save these Bearer tokens now (shown ONCE):")
-	fmt.Println("------------------------------------------------------------------------")
+	fmt.Fprintln(out, "Piin initialized!")
+	fmt.Fprintf(out, "  Data dir:    %s\n", dataDir)
+	fmt.Fprintf(out, "  Tokens file: %s (SHA-256 hashes only)\n\n", tokensPath)
+	fmt.Fprintln(out, "Save these Bearer tokens now (shown ONCE):")
+	fmt.Fprintln(out, "------------------------------------------------------------------------")
 	for _, item := range printed {
-		fmt.Printf("  %-12s  %s   (%s)\n", item.spec.name, item.token, item.spec.note)
+		fmt.Fprintf(out, "  %-12s  %s   (%s)\n", item.spec.name, item.token, item.spec.note)
 	}
-	fmt.Println("------------------------------------------------------------------------")
-	fmt.Println()
-	fmt.Println("Next steps:")
-	fmt.Printf("  1. Start server:         piin serve --data %s\n", *dataDir)
-	fmt.Println("  2. Open Web UI:          http://127.0.0.1:8765  (sign in with the 'owner' token)")
-	fmt.Println("  3. Expose privately via Tailscale (no public IP needed):")
-	fmt.Println("                           tailscale serve --bg 8765")
-	fmt.Println("     Or via Cloudflare Tunnel:")
-	fmt.Println("                           cloudflared tunnel --url http://127.0.0.1:8765")
+	fmt.Fprintln(out, "------------------------------------------------------------------------")
 	return nil
 }
 

@@ -4,7 +4,7 @@ Piin compiles to a single static Go binary (~13 MB, `CGO_ENABLED=0`) with embedd
 
 ---
 
-## 1. One-Command Install (Bare Metal)
+## 1. Local Default & Interactive Setup (Bare Metal)
 
 ### Linux / macOS
 
@@ -26,18 +26,24 @@ cd piin
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o piin .
 ```
 
-Initialize once and start:
+Run the interactive wizard (defaults to local `127.0.0.1:8765`, or lets you pick optional remote access / generate server deploy bundles):
+
+```bash
+./piin setup
+```
+
+Or initialize and start non-interactively:
 
 ```bash
 ./piin init --data ./data
 ./piin serve --data ./data
 ```
 
-By default, Piin binds **`127.0.0.1:8765`** (loopback only) and creates `./data` with `0700` permissions.
+By default, Piin binds **`127.0.0.1:8765`** (loopback only, zero network exposure) and creates `./data` with `0700` permissions.
 
 ---
 
-## 2. No Public IP: Tailscale Serve (Recommended)
+## 2. Optional Cross-Device Access (No Public IP): Tailscale Serve
 
 If your devices (PC, laptop, phone, VPS/AstrBot) are on the same Tailnet, **Tailscale Serve** gives you private, automatic Let's Encrypt HTTPS with zero open ports and zero reverse proxy config:
 
