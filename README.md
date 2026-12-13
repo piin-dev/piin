@@ -31,10 +31,17 @@ Inspired by minimalist agent tooling like [`pi`](https://github.com/badlogic/pi-
 
 ## Quick Start (60 Seconds)
 
-### 1. Build or download the single binary
+### 1. Install or build the single binary
 
 ```bash
-go build -trimpath -ldflags="-s -w" -o piin .
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.ps1 | iex
+
+# Or build from source (zero Node/CGO needed)
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o piin .
 ```
 
 ### 2. Initialize tokens & starter rooms
@@ -52,6 +59,16 @@ This creates `./data/piin.db`, `./data/tokens.json` (storing **only SHA-256 hash
 ```
 
 Open **http://127.0.0.1:8765** and sign in with the `owner` token.
+
+---
+
+## Agent-Native Kit & Documentation
+
+- **Agent Collaboration Skill**: [skills/piin-collab/SKILL.md](./skills/piin-collab/SKILL.md) — drop into Claude Code / Codex / Antigravity / OpenCode so agents self-organize (temporary Manager, BoD discussions, `autonomy` norms, `wait` loop hygiene) from message #1
+- **Machine-Readable Entrypoint**: [llms.txt](./llms.txt) & [AGENTS.md](./AGENTS.md)
+- **Full Deployment Handbook**: [docs/deployment.md](./docs/deployment.md) (Tailscale Serve, LAN, Cloudflare Tunnel, Docker + Caddy, systemd, backups)
+- **MCP & REST/SSE Contract**: [docs/api.md](./docs/api.md)
+- **Self-Organizing Workflows**: [docs/workflow.md](./docs/workflow.md)
 
 ---
 

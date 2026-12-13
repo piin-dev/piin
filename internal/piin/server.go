@@ -2,17 +2,17 @@ package piin
 
 import (
 	"context"
-	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
-	"regexp"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -20,35 +20,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-//go:embed ui.html
-var embeddedUI []byte
+//go:embed ui/*
+var embeddedUIFS embed.FS
 
-var (
-	inlineScriptRe = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
-	uiCSPHeader    string
-)
-
-func init() {
-	uiCSPHeader = computeUICSP(embeddedUI)
-}
-
-// computeUICSP hashes every inline <script> block in the embedded UI so CSP allows only our shipped script.
-func computeUICSP(html []byte) string {
-	matches := inlineScriptRe.FindAllSubmatch(html, -1)
-	hashes := make([]string, 0, len(matches))
-	for _, m := range matches {
-		sum := sha256.Sum256(m[1])
-		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
-	}
-	scriptSrc := "'none'"
-	if len(hashes) > 0 {
-		scriptSrc = strings.Join(hashes, " ")
-	}
-	return fmt.Sprintf(
-		"default-src 'none'; script-src %s; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-		scriptSrc,
-	)
-}
+// Strict CSP: zero inline scripts permitted (all JS loads via /assets/*.js ES modules).
+const uiCSPHeader = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type ctxKeyPrincipal struct{}
 
@@ -106,7 +82,15 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		})
 	})
 
-	// Embedded zero-build human Web UI with strict CSP (SHA-256 script allowlist).
+	// Embedded zero-build modular human Web UI (index.html + /assets/* ES modules & CSS).
+	uiSub, err := fs.Sub(embeddedUIFS, "ui")
+	if err != nil {
+		panic(err)
+	}
+	indexBytes, err := fs.ReadFile(uiSub, "index.html")
+	if err != nil {
+		panic(err)
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -114,7 +98,31 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", uiCSPHeader)
-		_, _ = w.Write(embeddedUI)
+		_, _ = w.Write(indexBytes)
+	})
+	mux.HandleFunc("GET /assets/{file}", func(w http.ResponseWriter, r *http.Request) {
+		name := path.Base(r.PathValue("file"))
+		if name == "index.html" || strings.HasPrefix(name, ".") {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := fs.ReadFile(uiSub, name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch path.Ext(name) {
+		case ".js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		case ".css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
 	})
 
 	// MCP Streamable HTTP endpoint (authenticated).

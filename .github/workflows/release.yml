@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify tests before release
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Build static binaries
+        run: |
+          mkdir -p dist
+          for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64" "windows amd64"; do
+            set -- $target
+            OS=$1; ARCH=$2
+            EXT=""
+            if [ "$OS" = "windows" ]; then EXT=".exe"; fi
+            OUT="dist/piin_${OS}_${ARCH}${EXT}"
+            echo "Building ${OUT}..."
+            CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$OUT" .
+          done
+          (cd dist && sha256sum piin_* > checksums.txt)
+          ls -lh dist/
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*

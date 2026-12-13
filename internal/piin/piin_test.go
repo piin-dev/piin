@@ -455,8 +455,21 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	if !strings.Contains(string(bodyBytes), "Piin") {
 		t.Fatal("embedded UI missing Piin branding")
 	}
-	if !strings.Contains(csp, "script-src 'sha256-") || !strings.Contains(csp, "frame-ancestors 'none'") || xfo != "DENY" {
+	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || xfo != "DENY" {
 		t.Fatalf("missing strict CSP/XFO headers: csp=%q xfo=%q", csp, xfo)
+	}
+	for _, asset := range []struct{ path, wantCT string }{
+		{"/assets/app.css", "text/css"},
+		{"/assets/app.js", "text/javascript"},
+		{"/assets/state.js", "text/javascript"},
+		{"/assets/render.js", "text/javascript"},
+		{"/assets/markdown.js", "text/javascript"},
+	} {
+		aResp, err := http.Get(srv.URL + asset.path)
+		if err != nil || aResp.StatusCode != http.StatusOK || !strings.Contains(aResp.Header.Get("Content-Type"), asset.wantCT) {
+			t.Fatalf("asset %s failed: err=%v resp=%v", asset.path, err, aResp)
+		}
+		_ = aResp.Body.Close()
 	}
 
 	// 2. Unauthenticated /api/rooms must return 401.
