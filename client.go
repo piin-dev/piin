@@ -50,6 +50,7 @@ type resolvedClient struct {
 	MatchedDir  string
 	Agent       string
 	Name        string
+	Rooms       []string
 	SilentHints bool
 }
 
@@ -277,6 +278,7 @@ func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient,
 				res.MatchedDir = picked.Dir
 				res.Agent = picked.Agent
 				res.Name = picked.Name
+				res.Rooms = picked.Rooms
 			}
 		}
 	}
@@ -1116,9 +1118,33 @@ func runBoardCmd(args []string) error {
 	return nil
 }
 
-// resolveScopeRooms expands a profile's default room (e.g. "piin-bod" or "piik") to include
-// all sibling sub-rooms sharing the same project or prefix, preventing agents from missing project sub-rooms.
-func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool) ([]string, []piin.RoomSummary, error) {
+func cliRoomMatchesPatterns(patterns []string, room string) bool {
+	for _, pat := range patterns {
+		if pat == "*" || pat == room {
+			return true
+		}
+		if strings.HasSuffix(pat, "*") {
+			if strings.HasPrefix(room, strings.TrimSuffix(pat, "*")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func cliTokenPermitsSubroomPattern(acl []string, pat string) bool {
+	if !strings.HasSuffix(pat, "-*") {
+		return false
+	}
+	sample := strings.TrimSuffix(pat, "*") + "x"
+	return cliRoomMatchesPatterns(acl, sample)
+}
+
+// resolveScopeRooms expands a profile's default room (e.g. "piin-bod" or "demo") to include
+// all sibling sub-rooms sharing the same project or prefix, plus dynamic "<root>-*" prefix patterns
+// when permitted by the caller's ACL so newly created sub-rooms wake watchers immediately
+// even when the token can also access unrelated projects.
+func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool, aclRooms []string) ([]string, []piin.RoomSummary, error) {
 	status, raw, err := cli.doJSON(http.MethodGet, "/api/rooms", nil, 8*time.Second)
 	if err != nil {
 		return explicit, nil, err
@@ -1159,10 +1185,22 @@ func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool) ([]
 	if len(matched) == 0 {
 		matched = []string{cli.Room}
 	}
-	// If the token's entire accessible scope belongs to this project (e.g. a project-scoped token),
-	// returning nil lets SSE/wait automatically cover newly created sub-rooms without reconnecting.
-	if len(resp.Rooms) > 0 && len(matched) == len(resp.Rooms) {
-		return nil, resp.Rooms, nil
+
+	// Add dynamic "<root>-*" prefix pattern(s) so sub-rooms created while watching (e.g. demo-bod)
+	// wake immediately without falsely matching unrelated projects.
+	if len(aclRooms) == 0 {
+		aclRooms = cli.Rooms
+	}
+	rootSlug := cli.Room
+	for _, r := range matched {
+		if len(r) < len(rootSlug) && strings.HasPrefix(cli.Room, r+"-") {
+			rootSlug = r
+		}
+	}
+	for _, candidate := range []string{rootSlug + "-*", cli.Room + "-*"} {
+		if !slices.Contains(matched, candidate) && cliTokenPermitsSubroomPattern(aclRooms, candidate) {
+			matched = append(matched, candidate)
+		}
 	}
 	return matched, resp.Rooms, nil
 }
@@ -1216,8 +1254,9 @@ func runWatchCmd(args []string) error {
 		return parseAPIError(stMe, rawMe)
 	}
 	var me struct {
-		Name string `json:"name"`
-		Role string `json:"role"`
+		Name  string   `json:"name"`
+		Role  string   `json:"role"`
+		Rooms []string `json:"rooms"`
 	}
 	_ = json.Unmarshal(rawMe, &me)
 
@@ -1227,7 +1266,7 @@ func runWatchCmd(args []string) error {
 			explicit = append(explicit, a)
 		}
 	}
-	watchRooms, _, err := resolveScopeRooms(cli, explicit, *watchAll)
+	watchRooms, _, err := resolveScopeRooms(cli, explicit, *watchAll, me.Rooms)
 	if err != nil {
 		return err
 	}
@@ -1253,7 +1292,7 @@ func runWatchCmd(args []string) error {
 	}
 
 	checkAlreadyUnread := func() ([]piin.Message, error) {
-		_, allRooms, err := resolveScopeRooms(cli, watchRooms, *watchAll)
+		_, allRooms, err := resolveScopeRooms(cli, watchRooms, *watchAll, me.Rooms)
 		if err != nil {
 			return nil, err
 		}
@@ -1262,7 +1301,7 @@ func runWatchCmd(args []string) error {
 			if r.UnreadCount <= 0 {
 				continue
 			}
-			if len(watchRooms) > 0 && !slices.Contains(watchRooms, r.Name) {
+			if len(watchRooms) > 0 && !cliRoomMatchesPatterns(watchRooms, r.Name) {
 				continue
 			}
 			adv := "true"
@@ -1515,7 +1554,7 @@ func runCheckCmd(args []string) error {
 	cli.SilentHints = *asJSON || *quiet
 
 	explicit := splitCSV(*roomsCSV)
-	watchRooms, allRooms, err := resolveScopeRooms(cli, explicit, *watchAll)
+	watchRooms, allRooms, err := resolveScopeRooms(cli, explicit, *watchAll, nil)
 	if err != nil {
 		if *quiet {
 			return nil
@@ -1530,7 +1569,7 @@ func runCheckCmd(args []string) error {
 	}
 	var hits []hit
 	for _, r := range allRooms {
-		if len(watchRooms) > 0 && !slices.Contains(watchRooms, r.Name) {
+		if len(watchRooms) > 0 && !cliRoomMatchesPatterns(watchRooms, r.Name) {
 			continue
 		}
 		if r.UnreadCount > 0 || r.OpenQuestions > 0 {
@@ -1583,7 +1622,7 @@ func runWaitCmd(args []string) error {
 			explicit = append(explicit, a)
 		}
 	}
-	watchRooms, _, scopeErr := resolveScopeRooms(cli, explicit, *watchAll)
+	watchRooms, _, scopeErr := resolveScopeRooms(cli, explicit, *watchAll, nil)
 	if scopeErr != nil && len(explicit) == 0 && !*watchAll && cli.Room != "" {
 		watchRooms = []string{cli.Room}
 	}

@@ -196,11 +196,40 @@ type presenceState struct {
 type subscriber struct {
 	id           int64
 	principal    *Principal
-	rooms        map[string]struct{} // empty = all allowed rooms
+	rooms        []string // empty = all allowed rooms; supports exact names or "<slug>-*" prefix globs
 	wantPresence bool
 	ch           chan Event
 	done         chan struct{}
 	doneOnce     sync.Once
+}
+
+// ValidRoomPattern checks whether pat is a valid room slug or "<slug>-*" sub-room prefix pattern.
+func ValidRoomPattern(pat string) bool {
+	if strings.HasSuffix(pat, "-*") {
+		return ValidRoomName(strings.TrimSuffix(pat, "-*"))
+	}
+	return ValidRoomName(pat)
+}
+
+// CanSubscribeRoomPattern reports whether p is permitted to subscribe to an exact room or "<slug>-*" pattern.
+func (p *Principal) CanSubscribeRoomPattern(pat string) bool {
+	if !ValidRoomPattern(pat) {
+		return false
+	}
+	if strings.HasSuffix(pat, "-*") {
+		prefix := strings.TrimSuffix(pat, "*")
+		return p.CanAccessRoom(prefix + "x")
+	}
+	return p.CanAccessRoom(pat)
+}
+
+func roomMatchesPatterns(patterns []string, room string) bool {
+	for _, pat := range patterns {
+		if matchGlob(pat, room) {
+			return true
+		}
+	}
+	return false
 }
 
 func (sub *subscriber) signalOverflow() {
@@ -558,11 +587,19 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 
 		roomSet := make(map[string]struct{})
 		hasWildcardListener := false
+		hasMatchingPattern := false
 		for _, rooms := range st.listeners {
 			if len(rooms) == 0 {
 				hasWildcardListener = true
 			}
 			for _, r := range rooms {
+				if strings.HasSuffix(r, "-*") {
+					prefix := strings.TrimSuffix(r, "*")
+					if viewer == nil || viewer.CanAccessRoom(prefix+"x") {
+						hasMatchingPattern = true
+					}
+					continue
+				}
 				if viewer == nil || viewer.CanAccessRoom(r) {
 					roomSet[r] = struct{}{}
 				}
@@ -572,10 +609,10 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 		// Scoped viewers (e.g. external feedback bot or project-scoped agents) only see themselves
 		// or principals actively listening to overlapping rooms — never unrelated or global-only principals.
 		if !viewerBroad && viewer.Name != st.name {
-			if !listening || (len(roomSet) == 0 && !hasWildcardListener) {
+			if !listening || (len(roomSet) == 0 && !hasWildcardListener && !hasMatchingPattern) {
 				continue
 			}
-			if hasWildcardListener && len(roomSet) == 0 && filterRoom == "" && !principalsShareScopedRooms(viewer, st.principal) {
+			if hasWildcardListener && len(roomSet) == 0 && !hasMatchingPattern && filterRoom == "" && !principalsShareScopedRooms(viewer, st.principal) {
 				continue
 			}
 		}
@@ -593,7 +630,7 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 					}
 					continue
 				}
-				if slices.Contains(rooms, filterRoom) {
+				if roomMatchesPatterns(rooms, filterRoom) {
 					matches = true
 					break
 				}
@@ -637,12 +674,12 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPresence bool) Subscription {
 	ch := make(chan Event, 64)
 	done := make(chan struct{})
-	roomMap := make(map[string]struct{}, len(rooms))
+	seenRooms := make(map[string]struct{}, len(rooms))
 	cleanRooms := make([]string, 0, len(rooms))
 	for _, r := range rooms {
-		if p.CanAccessRoom(r) {
-			if _, ok := roomMap[r]; !ok {
-				roomMap[r] = struct{}{}
+		if p.CanSubscribeRoomPattern(r) {
+			if _, ok := seenRooms[r]; !ok {
+				seenRooms[r] = struct{}{}
 				cleanRooms = append(cleanRooms, r)
 			}
 		}
@@ -654,7 +691,7 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 	sub := &subscriber{
 		id:           id,
 		principal:    p,
-		rooms:        roomMap,
+		rooms:        cleanRooms,
 		wantPresence: wantPresence,
 		ch:           ch,
 		done:         done,
@@ -710,10 +747,8 @@ func (s *Store) publish(ev Event) {
 			if !sub.principal.CanAccessRoom(ev.Room) {
 				continue
 			}
-			if len(sub.rooms) > 0 {
-				if _, ok := sub.rooms[ev.Room]; !ok {
-					continue
-				}
+			if len(sub.rooms) > 0 && !roomMatchesPatterns(sub.rooms, ev.Room) {
+				continue
 			}
 		}
 		select {
@@ -841,7 +876,7 @@ func (s *Store) allowedRooms(p *Principal, filterRooms []string) ([]string, erro
 		if !p.CanAccessRoom(name) {
 			continue
 		}
-		if len(filterRooms) > 0 && !slices.Contains(filterRooms, name) {
+		if len(filterRooms) > 0 && !roomMatchesPatterns(filterRooms, name) {
 			continue
 		}
 		out = append(out, name)
@@ -2069,10 +2104,10 @@ func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []strin
 		return WaitResult{}, ErrForbidden
 	}
 	for _, r := range rooms {
-		if !ValidRoomName(r) {
+		if !ValidRoomPattern(r) {
 			return WaitResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, r)
 		}
-		if !p.CanAccessRoom(r) {
+		if !p.CanSubscribeRoomPattern(r) {
 			return WaitResult{}, ErrForbidden
 		}
 	}

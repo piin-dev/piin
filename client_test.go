@@ -399,3 +399,140 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		t.Fatalf("leave --all: %v", err)
 	}
 }
+
+func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "server-data")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	multiTok := "piin_multi_proj_watcher_123456"
+	peerTok := "piin_multi_proj_peer_123456"
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
+		Tokens: []piin.TokenRecord{
+			{Name: "watcher", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(multiTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "peer", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(peerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := piin.NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	profilesPath := filepath.Join(root, "profiles.json")
+	t.Setenv("PIIN_PROFILES_PATH", profilesPath)
+
+	demoDir := filepath.Join(root, "repos", "demo")
+	if err := os.MkdirAll(demoDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	origWD, _ := os.Getwd()
+	defer func() { _ = os.Chdir(origWD) }()
+	if err := os.Chdir(demoDir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	// Seed two visible projects: #demo and #other.
+	post := func(room, body string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/"+room+"/messages", strings.NewReader(`{"body":`+mustJSONString(body)+`}`))
+		req.Header.Set("Authorization", "Bearer "+peerTok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ts.Client().Do(req)
+		if err != nil || resp.StatusCode != http.StatusCreated {
+			t.Fatalf("post %s failed: err=%v resp=%v", room, err, resp)
+		}
+		_ = resp.Body.Close()
+	}
+	post("demo", "initial demo msg")
+	post("other", "initial other msg")
+
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", multiTok, "--room", "demo"})
+	}); err != nil {
+		t.Fatalf("join demo: %v", err)
+	}
+	// Mark existing #demo read so watch starts clean.
+	if _, err := captureStdout(t, func() error { return runReadCmd([]string{"demo", "--no-board"}) }); err != nil {
+		t.Fatalf("read demo: %v", err)
+	}
+
+	// Codex repro #39: watch defaults to demo (with unrelated #other also visible).
+	watchDone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, wErr := captureStdout(t, func() error {
+			return runWatchCmd([]string{"--timeout", "5"})
+		})
+		watchDone <- struct {
+			out string
+			err error
+		}{out: out, err: wErr}
+	}()
+
+	// Wait until watcher shows listening presence.
+	sawListening := false
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/rooms", nil)
+		req.Header.Set("Authorization", "Bearer "+peerTok)
+		resp, rErr := ts.Client().Do(req)
+		if rErr == nil {
+			var payload struct {
+				Presence []piin.PresenceEntry `json:"presence"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&payload)
+			_ = resp.Body.Close()
+			for _, pr := range payload.Presence {
+				if pr.Name == "watcher" && pr.Status == "listening" {
+					sawListening = true
+					break
+				}
+			}
+			if sawListening {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawListening {
+		t.Fatal("watcher never entered listening state")
+	}
+
+	// Post to unrelated #other first — must NOT wake the #demo watcher.
+	post("other", "@watcher unrelated project noise")
+	time.Sleep(120 * time.Millisecond)
+
+	// Now dynamically create #demo-bod AFTER watch started — MUST wake immediately!
+	post("demo-bod", "@watcher dynamic subroom created mid-watch")
+
+	select {
+	case res := <-watchDone:
+		if res.err != nil {
+			t.Fatalf("watch error: %v", res.err)
+		}
+		if strings.Contains(res.out, "unrelated project noise") {
+			t.Fatalf("watch leaked unrelated #other message: %q", res.out)
+		}
+		if !strings.Contains(res.out, "[#demo-bod]") || !strings.Contains(res.out, "dynamic subroom created mid-watch") {
+			t.Fatalf("expected watch to wake on dynamically created #demo-bod, got: %q", res.out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for watch to wake on dynamically created #demo-bod")
+	}
+}
+
+func mustJSONString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

@@ -787,7 +787,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 			for _, part := range strings.Split(raw, ",") {
 				part = strings.TrimSpace(part)
 				if part != "" {
-					if !p.CanAccessRoom(part) {
+					if !p.CanSubscribeRoomPattern(part) {
 						writeJSONError(w, http.StatusForbidden, "forbidden room in events filter")
 						return
 					}
