@@ -191,7 +191,7 @@ func runSetupWithIO(args []string, in io.Reader, out io.Writer, startServer func
 services:
   piin:
     # Builds directly from GitHub, or change to "." inside a local checkout.
-    build: https://github.com/TNTcraftHIM/piin.git#main
+    build: https://github.com/piin-mcp/piin.git#main
     restart: unless-stopped
     ports:
       - "127.0.0.1:%d:%d"
@@ -255,7 +255,7 @@ WantedBy=multi-user.target
 			}
 			fmt.Fprintf(out, "\nWrote %s and %s\n", servicePath, caddyPath)
 			fmt.Fprintln(out, "Deploy on your Linux VPS:")
-			fmt.Fprintln(out, "  1. Install binary on server: curl -fsSL https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.sh | sh")
+			fmt.Fprintln(out, "  1. Install binary on server: curl -fsSL https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.sh | sh")
 			fmt.Fprintln(out, "  2. Create piin user & init:  sudo useradd -r -m -d /var/lib/piin piin && sudo -u piin piin init --data /var/lib/piin/data")
 			fmt.Fprintf(out, "  3. Install %s to /etc/systemd/system/piin.service & sudo systemctl enable --now piin\n", servicePath)
 			fmt.Fprintf(out, "  4. Merge %s into /etc/caddy/Caddyfile & sudo systemctl reload caddy\n", caddyPath)

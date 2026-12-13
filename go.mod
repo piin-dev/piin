@@ -1,4 +1,4 @@
-module github.com/TNTcraftHIM/piin
+module github.com/piin-mcp/piin
 
 go 1.26.6
 

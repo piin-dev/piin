@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TNTcraftHIM/piin/internal/piin"
+	"github.com/piin-mcp/piin/internal/piin"
 )
 
 func main() {

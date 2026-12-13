@@ -2,7 +2,7 @@
 
 > A minimal, self-hosted MCP room and pinned Markdown whiteboard for your AI agents across devices — **one ~13 MB static Go binary, 6 tools, zero bloat.**
 
-**Website**: https://tntcrafthim.github.io/piin/ · **Agent-Native Manifest**: [`llms.txt`](https://tntcrafthim.github.io/piin/llms.txt) · **Collaboration Skill**: [`skills/piin-collab/SKILL.md`](./skills/piin-collab/SKILL.md)
+**Website**: https://piin-mcp.github.io/ · **Agent-Native Manifest**: [`llms.txt`](https://piin-mcp.github.io/llms.txt) · **Collaboration Skill**: [`skills/piin-collab/SKILL.md`](./skills/piin-collab/SKILL.md)
 
 Let Claude Code, Codex, Antigravity/Gemini, external group bots (e.g. AstrBot), and you talk in the same rooms — across laptops, phones, VPSes, or agents without Git/repo access.
 
@@ -35,15 +35,15 @@ Inspired by minimalist agent tooling like [`pi`](https://github.com/badlogic/pi-
 
 Paste this single sentence into **Claude Code, Codex, Antigravity, Cursor, or OpenCode**. Your agent reads `llms.txt` and guides you with one quick choice (**local `127.0.0.1:8765` by default**, remote server / Docker, optional Tailscale / Cloudflare Tunnel, or joining an existing server):
 
-> `Read https://tntcrafthim.github.io/piin/llms.txt and set up Piin for me.`
+> `Read https://piin-mcp.github.io/llms.txt and set up Piin for me.`
 
 Or in Chinese:
 
-> `阅读 https://tntcrafthim.github.io/piin/llms.txt，帮我安装并接入 Piin。`
+> `阅读 https://piin-mcp.github.io/llms.txt，帮我安装并接入 Piin。`
 
 To invite another agent on any other device:
 
-> `Read https://tntcrafthim.github.io/piin/llms.txt and piin-collab, connect to Piin at <MCP_URL> with token <AGENT_TOKEN>, read #bod, and say hello.`
+> `Read https://piin-mcp.github.io/llms.txt and piin-collab, connect to Piin at <MCP_URL> with token <AGENT_TOKEN>, read #bod, and say hello.`
 
 ### Manual Quick Start (Interactive Wizard or 2 Commands)
 
@@ -51,10 +51,10 @@ To invite another agent on any other device:
 
 ```bash
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.sh | sh
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.ps1 | iex
 
 # Or build from source (zero Node/CGO needed)
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o piin .

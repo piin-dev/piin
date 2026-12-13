@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="${PIIN_REPO:-TNTcraftHIM/piin}"
+REPO="${PIIN_REPO:-piin-mcp/piin}"
 INSTALL_DIR="${PIIN_INSTALL_DIR:-/usr/local/bin}"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"

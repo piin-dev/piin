@@ -9,19 +9,19 @@ Piin compiles to a single static Go binary (~13 MB, `CGO_ENABLED=0`) with embedd
 ### Linux / macOS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.sh | sh
 ```
 
 ### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/TNTcraftHIM/piin/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/piin-mcp/piin/main/scripts/install.ps1 | iex
 ```
 
 ### Build from source (Go 1.24+)
 
 ```bash
-git clone https://github.com/TNTcraftHIM/piin.git
+git clone https://github.com/piin-mcp/piin.git
 cd piin
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o piin .
 ```
