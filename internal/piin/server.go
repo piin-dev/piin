@@ -62,6 +62,8 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("GET /api/rooms", a.requireAuth(a.handleListRooms))
 	mux.HandleFunc("POST /api/rooms", a.requireAuth(a.handleCreateRoom))
 	mux.HandleFunc("PATCH /api/rooms/{room}", a.requireAuth(a.handleUpdateRoom))
+	mux.HandleFunc("POST /api/rooms/{room}/archive", a.requireAuth(a.handleArchiveRoom))
+	mux.HandleFunc("POST /api/rooms/{room}/close", a.requireAuth(a.handleCloseRoom))
 	mux.HandleFunc("DELETE /api/rooms/{room}", a.requireAdmin(a.handleDeleteRoom))
 	mux.HandleFunc("GET /api/overview", a.requireAuth(a.handleOverview))
 
@@ -163,6 +165,8 @@ func handleStoreError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, ErrGone):
+		writeJSONError(w, http.StatusGone, err.Error())
 	case errors.Is(err, ErrConflict):
 		writeJSONError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrFileTooLarge), errors.Is(err, ErrStorageFull):

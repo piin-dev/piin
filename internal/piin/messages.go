@@ -282,6 +282,13 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 	if err := s.ensureRoomTx(tx, in.Room); err != nil {
 		return Message{}, err
 	}
+	var archivedAt string
+	if err := tx.QueryRow(`SELECT archived_at FROM rooms WHERE name = ?`, in.Room).Scan(&archivedAt); err != nil {
+		return Message{}, err
+	}
+	if archivedAt != "" {
+		return Message{}, fmt.Errorf("%w: room #%s is archived; reopen before posting", ErrConflict, in.Room)
+	}
 
 	attachments := make([]AttachmentMeta, 0, len(fileIDs))
 	for _, fid := range fileIDs {
@@ -569,13 +576,13 @@ LIMIT ?
 	return s.scanMessages(rows, p)
 }
 
-// ListOpenQuestions returns unresolved ask_human messages across rooms visible to p, filtered in SQL.
+// ListOpenQuestions returns unresolved ask_human messages across active (non-archived) rooms visible to p, filtered in SQL.
 func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
 	}
-	allowed, err := s.allowedRooms(p, nil)
+	allowed, err := s.allowedActiveRooms(p, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -644,6 +651,13 @@ func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int6
 
 	if err := s.ensureRoomTx(tx, room); err != nil {
 		return BoardUpdateResult{}, err
+	}
+	var archivedAt string
+	if err := tx.QueryRow(`SELECT archived_at FROM rooms WHERE name = ?`, room).Scan(&archivedAt); err != nil {
+		return BoardUpdateResult{}, err
+	}
+	if archivedAt != "" {
+		return BoardUpdateResult{}, fmt.Errorf("%w: room #%s is archived; reopen before editing board", ErrConflict, room)
 	}
 
 	now := nowUTC()

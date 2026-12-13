@@ -284,6 +284,13 @@ export function renderMessageHTML(m, prev, animate) {
 
   const attHTML = (m.attachments && m.attachments.length > 0)
     ? `<div class="att-grid">${m.attachments.map(a => {
+        if (a.expired) {
+          return `<div class="att-chip att-expired">
+            ${icon('file', 'i-sm')}
+            <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
+            <span class="att-chip-size">附件已过期释放</span>
+          </div>`;
+        }
         if (a.is_image) {
           return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="预览图片 ${esc(a.filename)}">
             <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />

@@ -2,6 +2,7 @@ package piin
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,42 @@ func (s *Store) allRoomNames() ([]string, error) {
 		out = append(out, name)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) activeRoomNames() ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM rooms WHERE archived_at = ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// allowedActiveRooms returns non-archived room names accessible by p (optionally intersected with filterRooms).
+func (s *Store) allowedActiveRooms(p *Principal, filterRooms []string) ([]string, error) {
+	all, err := s.activeRoomNames()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(all))
+	for _, name := range all {
+		if !p.CanAccessRoom(name) {
+			continue
+		}
+		if len(filterRooms) > 0 && !RoomMatchesPatterns(filterRooms, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 // allowedRooms returns existing room names accessible by p (optionally intersected with filterRooms).
@@ -276,8 +313,14 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 	return detail, nil
 }
 
-// ListRooms lists all rooms visible to p with derived parent, permissions, unread counts, open asks, and active agents.
+// ListRooms lists active (non-archived) rooms visible to p.
 func (s *Store) ListRooms(p *Principal) ([]RoomSummary, error) {
+	return s.ListRoomsWithOptions(p, false)
+}
+
+// ListRoomsWithOptions lists rooms visible to p with derived parent, permissions, unread counts, open asks, and active agents.
+// When includeArchived is false, archived rooms are excluded so active sidebars, CLI lists, and watchers stay clutter-free.
+func (s *Store) ListRoomsWithOptions(p *Principal, includeArchived bool) ([]RoomSummary, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
@@ -299,6 +342,10 @@ func (s *Store) ListRooms(p *Principal) ([]RoomSummary, error) {
 		args = append(args, r)
 	}
 
+	archivedFilter := ""
+	if !includeArchived {
+		archivedFilter = " AND r.archived_at = ''"
+	}
 	query := fmt.Sprintf(`
 SELECT
 	r.name,
@@ -309,15 +356,16 @@ SELECT
 	r.board_rev,
 	r.board_updated_by,
 	r.board_updated_at,
+	r.archived_at,
 	COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) AS last_msg_id,
 	COALESCE((SELECT m.created_at FROM messages m WHERE m.room = r.name ORDER BY m.id DESC LIMIT 1), '') AS last_msg_at,
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0)), 0) AS unread_cnt,
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.kind = 'ask_human' AND m.resolved_at = ''), 0) AS open_q
 FROM rooms r
 LEFT JOIN cursors c ON c.room = r.name AND c.principal = ?
-WHERE r.name IN (%s)
+WHERE r.name IN (%s)%s
 ORDER BY last_msg_id DESC, r.name ASC
-`, sqlInPlaceholders(len(allowed)))
+`, sqlInPlaceholders(len(allowed)), archivedFilter)
 
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
@@ -327,15 +375,21 @@ ORDER BY last_msg_id DESC, r.name ASC
 	for rows.Next() {
 		var r RoomSummary
 		if err := rows.Scan(
-			&r.Name, &r.Project, &r.Topic, &r.Autonomy, &r.LeadAgent, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt,
+			&r.Name, &r.Project, &r.Topic, &r.Autonomy, &r.LeadAgent, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt, &r.ArchivedAt,
 			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.OpenQuestions,
 		); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		r.Parent = findRoomParent(r.Name, allowedSet)
-		r.CanBoard = p.HasRoomPerm(r.Name, PermBoard)
-		r.ReadOnly = !p.HasRoomPerm(r.Name, PermPost) && !r.CanBoard
+		if r.ArchivedAt != "" {
+			r.CanBoard = false
+			r.ReadOnly = true
+			r.UnreadCount = 0
+		} else {
+			r.CanBoard = p.HasRoomPerm(r.Name, PermBoard)
+			r.ReadOnly = !p.HasRoomPerm(r.Name, PermPost) && !r.CanBoard
+		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -347,28 +401,44 @@ ORDER BY last_msg_id DESC, r.name ASC
 	// Lock hubMu briefly AFTER DB iteration completes.
 	s.hubMu.Lock()
 	for i := range out {
-		out[i].ActiveAgents = s.presenceLocked(p, out[i].Name, allowed)
+		if out[i].ArchivedAt == "" {
+			out[i].ActiveAgents = s.presenceLocked(p, out[i].Name, allowed)
+		}
 	}
 	s.hubMu.Unlock()
 	return out, nil
 }
 
-// GetOverview returns a single-shot, ACL-scoped cross-room dashboard payload with truncated board previews.
+// GetOverview returns a single-shot, ACL-scoped cross-room dashboard payload with truncated board previews and storage usage.
 func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
-	summaries, err := s.ListRooms(p)
+	allSummaries, err := s.ListRoomsWithOptions(p, true)
 	if err != nil {
 		return OverviewResult{}, err
+	}
+	summaries := make([]RoomSummary, 0, len(allSummaries))
+	archivedCount := 0
+	for _, r := range allSummaries {
+		if r.ArchivedAt != "" {
+			archivedCount++
+			continue
+		}
+		summaries = append(summaries, r)
 	}
 	openQuestions, err := s.ListOpenQuestions(p)
 	if err != nil {
 		return OverviewResult{}, err
 	}
+	usage := StorageUsage{MaxStorageBytes: s.maxStorageBytes}
+	_ = s.db.QueryRow(`SELECT COUNT(1), COALESCE(SUM(size_bytes), 0) FROM attachments WHERE expired_at = ''`).Scan(&usage.ActiveAttachments, &usage.AttachmentBytes)
+
 	res := OverviewResult{
 		Rooms:           make([]OverviewRoom, 0, len(summaries)),
+		ArchivedCount:   archivedCount,
 		Presence:        s.Presence(p),
 		OpenQuestions:   openQuestions,
 		RecentDecisions: []Message{},
 		RecentMedia:     []AttachmentMeta{},
+		Storage:         usage,
 	}
 	if len(summaries) == 0 {
 		return res, nil
@@ -428,7 +498,7 @@ LIMIT 8
 	aRows, err := s.db.Query(fmt.Sprintf(`
 SELECT id, room, uploader, filename, mime_type, size_bytes, sha256, created_at
 FROM attachments
-WHERE room IN (%s)
+WHERE room IN (%s) AND expired_at = ''
 ORDER BY created_at DESC
 LIMIT 24
 `, ph), args...)
@@ -456,6 +526,172 @@ LIMIT 24
 	_ = aRows.Close()
 
 	return res, nil
+}
+
+// ArchiveRoom archives or reopens a room (reversible; requires board or admin permission).
+// Archived rooms become read-only and disappear from active lists/watchers while staying searchable via SearchMessages.
+func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetail, error) {
+	s.Touch(p)
+	room = strings.ToLower(strings.TrimSpace(room))
+	if !ValidRoomName(room) {
+		return RoomDetail{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.HasRoomPerm(room, PermBoard) && !p.HasRoomPerm(room, PermAdmin) {
+		return RoomDetail{}, ErrForbidden
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	detail, err := getRoomDetailTx(tx, room)
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	if archived {
+		var openAsks int64
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks); err != nil {
+			return RoomDetail{}, err
+		}
+		if openAsks > 0 {
+			return RoomDetail{}, fmt.Errorf("%w: room #%s has %d unresolved ask_human question(s); resolve them before archiving", ErrConflict, room, openAsks)
+		}
+		ts := nowUTC()
+		if detail.ArchivedAt == "" {
+			if _, err := tx.Exec(`UPDATE rooms SET archived_at = ? WHERE name = ?`, ts, room); err != nil {
+				return RoomDetail{}, err
+			}
+			detail.ArchivedAt = ts
+		}
+	} else if detail.ArchivedAt != "" {
+		if _, err := tx.Exec(`UPDATE rooms SET archived_at = '' WHERE name = ?`, room); err != nil {
+			return RoomDetail{}, err
+		}
+		detail.ArchivedAt = ""
+	}
+	if err := tx.Commit(); err != nil {
+		return RoomDetail{}, err
+	}
+	s.publish(Event{Type: "room", Room: room, RoomInfo: &detail})
+	return detail, nil
+}
+
+// CloseRoom atomically posts an optional closing decision summary to the room's parent (or targetRoom)
+// and archives the room. This preserves full searchable history while keeping active workspaces clean.
+func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (CloseRoomResult, error) {
+	s.Touch(p)
+	room = strings.ToLower(strings.TrimSpace(room))
+	if !ValidRoomName(room) {
+		return CloseRoomResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.HasRoomPerm(room, PermBoard) && !p.HasRoomPerm(room, PermAdmin) {
+		return CloseRoomResult{}, ErrForbidden
+	}
+	cleanSummary := strings.TrimSpace(summary)
+	if len(cleanSummary) > MaxMessageBytes {
+		return CloseRoomResult{}, fmt.Errorf("%w: summary exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
+	}
+	dest := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(targetRoom, "#")))
+	if dest != "" && !ValidRoomName(dest) {
+		return CloseRoomResult{}, fmt.Errorf("%w: invalid target room %q", ErrInvalidInput, targetRoom)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return CloseRoomResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	detail, err := getRoomDetailTx(tx, room)
+	if err != nil {
+		return CloseRoomResult{}, err
+	}
+	if detail.ArchivedAt != "" {
+		return CloseRoomResult{}, fmt.Errorf("%w: room #%s is already archived", ErrConflict, room)
+	}
+	var openAsks int64
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks); err != nil {
+		return CloseRoomResult{}, err
+	}
+	if openAsks > 0 {
+		return CloseRoomResult{}, fmt.Errorf("%w: room #%s has %d unresolved ask_human question(s); resolve them before closing", ErrConflict, room, openAsks)
+	}
+
+	now := nowUTC()
+	var summaryMsg *Message
+	if cleanSummary != "" {
+		if dest == "" {
+			// Infer parent room from existing rooms inside the transaction.
+			rRows, err := tx.Query(`SELECT name FROM rooms`)
+			if err != nil {
+				return CloseRoomResult{}, err
+			}
+			existing := make(map[string]struct{})
+			for rRows.Next() {
+				var rn string
+				if rRows.Scan(&rn) == nil {
+					existing[rn] = struct{}{}
+				}
+			}
+			_ = rRows.Close()
+			dest = findRoomParent(room, existing)
+		}
+		if dest == "" || dest == room {
+			return CloseRoomResult{}, fmt.Errorf("%w: target room required when posting a closing summary from root room #%s", ErrInvalidInput, room)
+		}
+		if !p.HasRoomPerm(dest, PermPost) {
+			return CloseRoomResult{}, fmt.Errorf("%w: post permission required on target room #%s", ErrForbidden, dest)
+		}
+		destDetail, err := getRoomDetailTx(tx, dest)
+		if err != nil {
+			return CloseRoomResult{}, fmt.Errorf("%w: target room #%s not found", ErrNotFound, dest)
+		}
+		if destDetail.ArchivedAt != "" {
+			return CloseRoomResult{}, fmt.Errorf("%w: target room #%s is archived", ErrConflict, dest)
+		}
+
+		mentions := extractMentions(cleanSummary)
+		mentionsJSON, _ := json.Marshal(mentions)
+		res, err := tx.Exec(`
+INSERT INTO messages (room, author, kind, body, mentions_json, file_ids_json, created_at)
+VALUES (?, ?, ?, ?, ?, '[]', ?)
+`, dest, p.Name, KindDecision, cleanSummary, string(mentionsJSON), now)
+		if err != nil {
+			return CloseRoomResult{}, err
+		}
+		msgID, err := res.LastInsertId()
+		if err != nil {
+			return CloseRoomResult{}, err
+		}
+		if err := advanceCursorTx(tx, p.Name, dest, msgID, now); err != nil {
+			return CloseRoomResult{}, err
+		}
+		summaryMsg = &Message{
+			ID:        msgID,
+			Room:      dest,
+			Author:    p.Name,
+			Kind:      KindDecision,
+			Body:      cleanSummary,
+			Mentions:  mentions,
+			CreatedAt: now,
+		}
+	}
+
+	if _, err := tx.Exec(`UPDATE rooms SET archived_at = ? WHERE name = ?`, now, room); err != nil {
+		return CloseRoomResult{}, err
+	}
+	detail.ArchivedAt = now
+
+	if err := tx.Commit(); err != nil {
+		return CloseRoomResult{}, err
+	}
+	if summaryMsg != nil {
+		s.publish(Event{Type: "message", Room: dest, Message: summaryMsg})
+	}
+	s.publish(Event{Type: "room", Room: room, RoomInfo: &detail})
+	return CloseRoomResult{Room: detail, SummaryMessage: summaryMsg}, nil
 }
 
 // ClearRoomMessages removes messages from a room (admin-only), preserving the room and its pinned whiteboard.

@@ -6,7 +6,7 @@ import {
 } from './state.js';
 import { esc, formatTime, formatFullTime, copyText, renderMarkdown } from './markdown.js';
 import { applyRoomDetail } from './store.js';
-import { confirmDialog, openClearRoomDialog, openNewSubroomDialog } from './dialogs.js';
+import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, openNewSubroomDialog, reopenRoom } from './dialogs.js';
 
 let hooks = {};
 export function initPanel(h) {
@@ -19,25 +19,34 @@ export function renderRoomPanel() {
   if (!d) return;
   const c = caps();
 
+  const archived = Boolean(d.archived_at);
+  const canLifecycle = Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'));
+
   // D4 FIX: NEVER clobber an open or focused project/topic form or lead select!
   const projFormOpen = $('projectForm') && !$('projectForm').hidden;
   if ($('projectBtn') && !projFormOpen) {
     $('projectBtn').textContent = d.project || '未分组';
     $('projectBtn').hidden = false;
-    $('projectBtn').disabled = !c.board;
+    $('projectBtn').disabled = archived || !c.board;
   }
   const topicFormOpen = $('topicForm') && !$('topicForm').hidden;
   if ($('topicBtn') && !topicFormOpen) {
     $('topicBtn').textContent = d.topic || '点击设置一句话主题…';
     $('topicBtn').hidden = false;
-    $('topicBtn').disabled = !c.board;
+    $('topicBtn').disabled = archived || !c.board;
   }
 
-  $('editBoardBtn').disabled = !c.board;
+  $('editBoardBtn').disabled = archived || !c.board;
 
   if ($('roomQuickRow')) {
     const hasProj = Boolean((d.project || '').trim());
-    $('roomQuickRow').hidden = !(hasProj && c.create);
+    const showNewSub = !archived && hasProj && c.create;
+    const showClose = !archived && canLifecycle;
+    const showReopen = archived && canLifecycle;
+    $('roomQuickRow').hidden = !(showNewSub || showClose || showReopen);
+    if ($('newSubroomFromPanelBtn')) $('newSubroomFromPanelBtn').hidden = !showNewSub;
+    if ($('closeRoomBtn')) $('closeRoomBtn').hidden = !showClose;
+    if ($('reopenRoomBtn')) $('reopenRoomBtn').hidden = !showReopen;
   }
   if ($('roomAdminRow')) $('roomAdminRow').hidden = !c.admin;
 
@@ -46,7 +55,7 @@ export function renderRoomPanel() {
   const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
   const summaryMeta = $('settingsSummaryMeta');
   if (summaryMeta) {
-    const bits = [d.project, info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
+    const bits = [archived ? '已归档' : '', d.project, info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
     summaryMeta.textContent = bits.join(' · ');
   }
 
@@ -312,10 +321,12 @@ function wirePanel() {
     await patchRoom({ lead_agent: lead }, lead ? `已指定主心骨 @${lead}` : '已清除主心骨指定');
   });
 
-  // Sub-room / Admin buttons
+  // Sub-room / Lifecycle / Admin buttons
   $('newSubroomFromPanelBtn').addEventListener('click', () => {
     const proj = (state.roomDetail?.project || '').trim();
     if (proj) openNewSubroomDialog(proj);
   });
+  $('closeRoomBtn')?.addEventListener('click', openCloseRoomDialog);
+  $('reopenRoomBtn')?.addEventListener('click', () => reopenRoom(state.currentRoom));
   $('clearRoomMsgsBtn').addEventListener('click', openClearRoomDialog);
 }

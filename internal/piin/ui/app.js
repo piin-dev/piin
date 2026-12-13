@@ -221,7 +221,8 @@ async function enterApp(me) {
     await selectRoom(target.room, { fromHash: true });
     if (target.msgId) await jumpToMessage(target.room, target.msgId);
   } else if (state.rooms.length > 0) {
-    await selectRoom(state.rooms[0].name, { replace: true });
+    const firstActive = state.rooms.find(r => !r.archived_at) || state.rooms[0];
+    await selectRoom(firstActive.name, { replace: true });
   } else {
     renderStageEmpty();
   }
@@ -252,7 +253,7 @@ initSync(sharedHooks);
 
 onInvalidate('nav', renderNav);
 onInvalidate('header', () => { renderStageHeader(); renderHeaderBadges(); });
-onInvalidate('panel', renderRoomPanel);
+onInvalidate('panel', () => { renderRoomPanel(); syncComposerAccess(); });
 onInvalidate('overview', renderOverview);
 onInvalidate('presence', patchOverviewPresence);
 

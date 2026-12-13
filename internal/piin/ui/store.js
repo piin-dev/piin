@@ -51,11 +51,18 @@ export function applyPresence(list) {
 
 export function applyRoomDetail(detail) {
   if (!detail || !detail.name) return;
+  const archivedAt = detail.archived_at ?? '';
   if (detail.name === state.currentRoom) {
-    state.roomDetail = { ...(state.roomDetail || {}), ...detail };
+    state.roomDetail = { ...(state.roomDetail || {}), ...detail, archived_at: archivedAt };
+    if (archivedAt) {
+      state.roomCanPost = false;
+      state.roomCanBoard = false;
+    }
   }
   const idx = state.rooms.findIndex(r => r.name === detail.name);
   if (idx >= 0) {
+    const prevArchived = Boolean(state.rooms[idx].archived_at);
+    const nowArchived = Boolean(archivedAt);
     state.rooms[idx] = {
       ...state.rooms[idx],
       project: detail.project ?? state.rooms[idx].project,
@@ -64,7 +71,10 @@ export function applyRoomDetail(detail) {
       lead_agent: detail.lead_agent ?? state.rooms[idx].lead_agent,
       board_rev: detail.board_rev ?? state.rooms[idx].board_rev,
       board_updated_by: detail.board_updated_by ?? state.rooms[idx].board_updated_by,
-      board_updated_at: detail.board_updated_at ?? state.rooms[idx].board_updated_at
+      board_updated_at: detail.board_updated_at ?? state.rooms[idx].board_updated_at,
+      archived_at: archivedAt,
+      ...(nowArchived ? { unread_count: 0, read_only: true, can_board: false } : {}),
+      ...(prevArchived && !nowArchived ? { read_only: false, can_board: Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin')) } : {})
     };
   } else {
     state.rooms.unshift({
@@ -76,22 +86,29 @@ export function applyRoomDetail(detail) {
       board_rev: detail.board_rev || 0,
       board_updated_by: detail.board_updated_by || '',
       board_updated_at: detail.board_updated_at || '',
+      archived_at: archivedAt,
       last_message_id: 0,
       last_message_at: detail.created_at || '',
       unread_count: 0,
       open_questions: 0,
-      read_only: false,
-      can_board: Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'))
+      read_only: Boolean(archivedAt),
+      can_board: !archivedAt && Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'))
     });
   }
   if (state.overview?.rooms) {
     const oi = state.overview.rooms.findIndex(r => r.name === detail.name);
-    if (oi >= 0) {
-      state.overview.rooms[oi] = { ...state.overview.rooms[oi], ...detail };
+    if (archivedAt) {
+      if (oi >= 0) {
+        state.overview.rooms.splice(oi, 1);
+        state.overview.archived_count = (state.overview.archived_count || 0) + 1;
+      }
+    } else if (oi >= 0) {
+      state.overview.rooms[oi] = { ...state.overview.rooms[oi], ...detail, archived_at: '' };
     }
   }
   updateDocumentTitle();
   invalidate('nav', 'header', 'panel');
+  if (state.view === 'overview') invalidate('overview');
 }
 
 export function applyIncomingMessageDelta(m) {

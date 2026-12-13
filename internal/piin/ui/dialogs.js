@@ -108,6 +108,43 @@ export function openClearRoomDialog() {
   if (!$('clearMsgsDlg').open) $('clearMsgsDlg').showModal();
 }
 
+export function openCloseRoomDialog() {
+  if (!state.currentRoom || !state.roomDetail) return;
+  const room = state.currentRoom;
+  const summaryItem = state.rooms.find(r => r.name === room);
+  const parent = summaryItem?.parent || '';
+  $('closeRoomTitle').textContent = `结项并归档 #${room}`;
+  $('closeRoomDesc').textContent = '归档后该房间将变为只读并从活跃侧栏隐藏（零噪音），但全部文字历史仍可通过 Ctrl+K 搜索并随时恢复。';
+  $('closeRoomSummary').value = '';
+  $('closeRoomErr').hidden = true;
+  const sumWrap = $('closeRoomSummaryWrap');
+  if (sumWrap) {
+    sumWrap.hidden = !parent;
+    if (parent && $('closeRoomTargetCode')) {
+      $('closeRoomTargetCode').textContent = `#${parent}`;
+    }
+  }
+  const dlg = $('closeRoomDlg');
+  if (!dlg.open) dlg.showModal();
+  if (parent) $('closeRoomSummary').focus();
+  else $('closeRoomSubmit').focus();
+}
+
+export async function reopenRoom(name) {
+  if (!name) return;
+  try {
+    const detail = await api(`/api/rooms/${encodeURIComponent(name)}/archive`, {
+      method: 'POST',
+      json: { archived: false }
+    });
+    applyRoomDetail(detail);
+    await hooks.catchUpOpenRoom?.(false);
+    toast(`已恢复活跃房间 #${name}`);
+  } catch (err) {
+    toast(`恢复失败：${err.message}`);
+  }
+}
+
 function wireDialogs() {
   // Confirm dialog resolution
   const cDlg = $('confirmDlg');
@@ -178,6 +215,44 @@ function wireDialogs() {
       $('newRoomDlg').close();
       await hooks.selectRoom?.(slug);
       toast(`已创建房间 #${slug}`);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Reopen button in archived composer banner
+  $('reopenFromBannerBtn')?.addEventListener('click', () => reopenRoom(state.currentRoom));
+
+  // Close & Archive Room form
+  $('closeRoomForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.currentRoom) return;
+    const room = state.currentRoom;
+    const summaryItem = state.rooms.find(r => r.name === room);
+    const parent = summaryItem?.parent || '';
+    const summary = parent ? $('closeRoomSummary').value.trim() : '';
+    const errEl = $('closeRoomErr');
+    errEl.hidden = true;
+    const btn = $('closeRoomSubmit');
+    btn.disabled = true;
+    try {
+      const res = await api(`/api/rooms/${encodeURIComponent(room)}/close`, {
+        method: 'POST',
+        json: { summary, to_room: parent }
+      });
+      applyRoomDetail(res.room);
+      $('closeRoomDlg').close();
+      toast(res.summary_message ? `已归档 #${room}，并将决议摘要同步至 #${res.summary_message.room}` : `已归档 #${room}`);
+      if (res.summary_message?.room) {
+        await hooks.selectRoom?.(res.summary_message.room);
+      } else if (parent && state.rooms.some(r => r.name === parent && !r.archived_at)) {
+        await hooks.selectRoom?.(parent);
+      } else {
+        await hooks.selectOverview?.();
+      }
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;

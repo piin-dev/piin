@@ -37,6 +37,7 @@ func runRoomsCmd(args []string) error {
 	fs := flag.NewFlagSet("rooms", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
+	includeArchived := fs.Bool("archived", false, "include archived rooms in the listing")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}
@@ -45,7 +46,11 @@ func runRoomsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	status, raw, err := cli.doJSON(http.MethodGet, "/api/rooms", nil, 15*time.Second)
+	apiPath := "/api/rooms"
+	if *includeArchived {
+		apiPath += "?include_archived=1"
+	}
+	status, raw, err := cli.doJSON(http.MethodGet, apiPath, nil, 15*time.Second)
 	if err != nil {
 		return err
 	}
@@ -73,7 +78,9 @@ func runRoomsCmd(args []string) error {
 			mode += " (lead @" + r.LeadAgent + ")"
 		}
 		ro := ""
-		if r.ReadOnly {
+		if r.ArchivedAt != "" {
+			ro = ", archived"
+		} else if r.ReadOnly {
 			ro = ", read-only"
 		}
 		fmt.Printf("  %-20s %s(%s%s, unread=%d, asks=%d, rev=%d)", "#"+r.Name, proj, mode, ro, r.UnreadCount, r.OpenQuestions, r.BoardRev)
@@ -553,6 +560,103 @@ func runFileCmd(args []string) error {
 	default:
 		return fmt.Errorf("unknown file subcommand %q (expected upload|get)", args[0])
 	}
+}
+
+// runArchiveCmd archives or reopens a room (reversible; archived rooms stay searchable via `piin search`).
+func runArchiveCmd(args []string) error {
+	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
+	var cf clientFlags
+	cf.bind(fs)
+	roomFlag := fs.String("room", "", "room slug to archive or reopen (defaults to bound room)")
+	reopen := fs.Bool("reopen", false, "reopen an archived room")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	targetRoom := *roomFlag
+	if targetRoom == "" && fs.NArg() > 0 {
+		targetRoom = fs.Arg(0)
+	}
+	cli, err := cf.resolve(targetRoom)
+	if err != nil {
+		return err
+	}
+	if cli.Room == "" {
+		return errors.New("room required: pass `piin archive <room>`")
+	}
+	status, raw, err := cli.doJSON(http.MethodPost, "/api/rooms/"+url.PathEscape(cli.Room)+"/archive", map[string]any{
+		"archived": !*reopen,
+	}, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return parseAPIError(status, raw)
+	}
+	if cf.asJSON {
+		return printRawJSON(raw)
+	}
+	if *reopen {
+		fmt.Printf("Reopened #%s\n", cli.Room)
+	} else {
+		fmt.Printf("Archived #%s (read-only; still searchable via `piin search`)\n", cli.Room)
+	}
+	return nil
+}
+
+// runCloseCmd atomically posts an optional closing decision summary to the parent/target room and archives a sub-room.
+func runCloseCmd(args []string) error {
+	fs := flag.NewFlagSet("close", flag.ContinueOnError)
+	var cf clientFlags
+	cf.bind(fs)
+	roomFlag := fs.String("room", "", "sub-room slug to close (defaults to bound room)")
+	summary := fs.String("summary", "", "optional closing decision summary posted to parent/target room")
+	toRoom := fs.String("to", "", "target room for the closing summary (defaults to inferred parent room)")
+	useStdin := fs.Bool("stdin", false, "read closing summary from stdin")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	targetRoom := *roomFlag
+	if targetRoom == "" && fs.NArg() > 0 {
+		targetRoom = fs.Arg(0)
+	}
+	cli, err := cf.resolve(targetRoom)
+	if err != nil {
+		return err
+	}
+	if cli.Room == "" {
+		return errors.New("room required: pass `piin close <sub-room> [--summary \"...\"]`")
+	}
+	sumText := strings.TrimSpace(*summary)
+	if *useStdin {
+		rawIn, err := io.ReadAll(io.LimitReader(os.Stdin, piin.MaxMessageBytes+1))
+		if err != nil {
+			return err
+		}
+		sumText = strings.TrimSpace(string(rawIn))
+	}
+	status, raw, err := cli.doJSON(http.MethodPost, "/api/rooms/"+url.PathEscape(cli.Room)+"/close", map[string]any{
+		"summary": sumText,
+		"to_room": strings.TrimSpace(*toRoom),
+	}, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return parseAPIError(status, raw)
+	}
+	if cf.asJSON {
+		return printRawJSON(raw)
+	}
+	var res piin.CloseRoomResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	if res.SummaryMessage != nil {
+		fmt.Printf("Closed & archived #%s -> posted decision #%d to #%s\n", res.Room.Name, res.SummaryMessage.ID, res.SummaryMessage.Room)
+	} else {
+		fmt.Printf("Closed & archived #%s\n", res.Room.Name)
+	}
+	return nil
 }
 
 // runSkillCmd outputs or writes the exact piin-collab SKILL.md bundled inside this binary.

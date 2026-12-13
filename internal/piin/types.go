@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	ServerVersion     = "0.5.1"
+	ServerVersion     = "0.6.0"
 	MaxMessageBytes   = 32 * 1024
 	MaxBoardBytes     = 64 * 1024
 	OverviewBoardMax  = 2048
@@ -41,6 +41,7 @@ var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0
 var (
 	ErrForbidden    = errors.New("forbidden")
 	ErrNotFound     = errors.New("not found")
+	ErrGone         = errors.New("gone")
 	ErrConflict     = errors.New("conflict")
 	ErrInvalidInput = errors.New("invalid input")
 	ErrFileTooLarge = errors.New("file too large")
@@ -58,6 +59,7 @@ type RoomSummary struct {
 	BoardRev       int64           `json:"board_rev"`
 	BoardUpdatedBy string          `json:"board_updated_by,omitempty"`
 	BoardUpdatedAt string          `json:"board_updated_at,omitempty"`
+	ArchivedAt     string          `json:"archived_at,omitempty"`
 	LastMessageID  int64           `json:"last_message_id"`
 	LastMessageAt  string          `json:"last_message_at,omitempty"`
 	UnreadCount    int64           `json:"unread_count"`
@@ -73,13 +75,22 @@ type OverviewRoom struct {
 	Board string `json:"board"`
 }
 
-// OverviewResult aggregates cross-room workflows, presence, open questions, decisions, and visual artifacts.
+// StorageUsage summarizes current attachment quota consumption for the Overview dashboard.
+type StorageUsage struct {
+	AttachmentBytes   int64 `json:"attachment_bytes"`
+	MaxStorageBytes   int64 `json:"max_storage_bytes"`
+	ActiveAttachments int64 `json:"active_attachments"`
+}
+
+// OverviewResult aggregates cross-room workflows, presence, open questions, decisions, visual artifacts, and storage usage.
 type OverviewResult struct {
 	Rooms           []OverviewRoom   `json:"rooms"`
+	ArchivedCount   int              `json:"archived_count,omitempty"`
 	Presence        []PresenceEntry  `json:"presence"`
 	OpenQuestions   []Message        `json:"open_questions"`
 	RecentDecisions []Message        `json:"recent_decisions"`
 	RecentMedia     []AttachmentMeta `json:"recent_media"`
+	Storage         StorageUsage     `json:"storage"`
 }
 
 // RoomDetail holds full room metadata including the pinned Markdown board.
@@ -93,7 +104,14 @@ type RoomDetail struct {
 	BoardRev       int64  `json:"board_rev"`
 	BoardUpdatedBy string `json:"board_updated_by,omitempty"`
 	BoardUpdatedAt string `json:"board_updated_at,omitempty"`
+	ArchivedAt     string `json:"archived_at,omitempty"`
 	CreatedAt      string `json:"created_at"`
+}
+
+// CloseRoomResult reports the archived room and optional decision summary posted to its parent/target room.
+type CloseRoomResult struct {
+	Room           RoomDetail `json:"room"`
+	SummaryMessage *Message   `json:"summary_message,omitempty"`
 }
 
 // AttachmentMeta describes an uploaded file attached to a room/message.
@@ -107,6 +125,7 @@ type AttachmentMeta struct {
 	SHA256    string `json:"sha256"`
 	CreatedAt string `json:"created_at"`
 	IsImage   bool   `json:"is_image"`
+	Expired   bool   `json:"expired,omitempty"`
 }
 
 // Message is a single append-only entry in a room timeline.

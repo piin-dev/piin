@@ -198,6 +198,8 @@ func runServe(args []string) error {
 	noUpdateCheck := fs.Bool("no-update-check", envBool("PIIN_NO_UPDATE_CHECK") || envBool("DO_NOT_TRACK"), "disable passive 24h release update checks (also honors PIIN_NO_UPDATE_CHECK=1 / DO_NOT_TRACK=1)")
 	maxFileMB := fs.Int("max-file-mb", envIntOr("PIIN_MAX_FILE_MB", 10), "max single attachment size in MiB")
 	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "max total attachment storage quota in MiB")
+	retainAttDays := fs.Int("retain-attachments-days", envIntOr("PIIN_RETAIN_ATTACHMENTS_DAYS", 0), "auto-expire binary attachments older than N days while preserving text & decisions (0 = keep forever)")
+	retainArchDays := fs.Int("retain-archived-days", envIntOr("PIIN_RETAIN_ARCHIVED_DAYS", 0), "auto-expire binary attachments inside archived rooms N days after archival (0 = keep forever)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}
@@ -229,7 +231,16 @@ func runServe(args []string) error {
 
 	rootCtx, cancelRoot := context.WithCancel(context.Background())
 	defer cancelRoot()
-	store.StartOrphanGC(rootCtx, 6*time.Hour, 24*time.Hour)
+	maintOpts := piin.PruneOptions{
+		OrphanOlderThan: 24 * time.Hour,
+	}
+	if *retainAttDays > 0 {
+		maintOpts.AttachmentsOlderThan = time.Duration(*retainAttDays) * 24 * time.Hour
+	}
+	if *retainArchDays > 0 {
+		maintOpts.ArchivedAttachmentsOlderThan = time.Duration(*retainArchDays) * 24 * time.Hour
+	}
+	store.StartMaintenance(rootCtx, 6*time.Hour, maintOpts)
 
 	var updateChecker *piin.UpdateChecker
 	if !*noUpdateCheck {

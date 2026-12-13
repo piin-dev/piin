@@ -194,9 +194,9 @@ func runStats(args []string) error {
 		return err
 	}
 	fmt.Printf("Piin storage stats (%s):\n", *dataDir)
-	fmt.Printf("  Rooms:        %d\n", st.Rooms)
+	fmt.Printf("  Rooms:        %d active (%d archived)\n", st.Rooms, st.ArchivedRooms)
 	fmt.Printf("  Messages:     %d (%d open ask_human)\n", st.Messages, st.OpenQuestions)
-	fmt.Printf("  Attachments:  %d (%.2f MiB / %.0f MiB quota)\n", st.Attachments, float64(st.AttachmentBytes)/(1024*1024), float64(st.MaxStorageBytes)/(1024*1024))
+	fmt.Printf("  Attachments:  %d active, %d expired (%.2f MiB / %.0f MiB quota)\n", st.Attachments, st.ExpiredAttachments, float64(st.AttachmentBytes)/(1024*1024), float64(st.MaxStorageBytes)/(1024*1024))
 	fmt.Printf("  SQLite DB:    %.2f MiB (WAL: %.2f MiB)\n", float64(st.DBBytes)/(1024*1024), float64(st.WALBytes)/(1024*1024))
 	return nil
 }
@@ -205,6 +205,8 @@ func runPrune(args []string) error {
 	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 	olderThan := fs.String("older-than", "", "optional age threshold for pruning old messages (e.g. 30d, 720h); preserves open ask_human")
+	attOlderThan := fs.String("attachments-older-than", "", "expire binary attachments on disk older than this while keeping message text & decisions searchable (e.g. 30d)")
+	archAttOlderThan := fs.String("archived-attachments-older-than", "", "expire binary attachments in archived rooms older than this after archival (e.g. 14d)")
 	orphanAge := fs.String("orphan-age", "24h", "minimum age of unreferenced orphan attachments to remove (0 = all unreferenced)")
 	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting")
 	vacuum := fs.Bool("vacuum", false, "run WAL checkpoint + VACUUM after pruning to shrink piin.db on disk")
@@ -212,12 +214,24 @@ func runPrune(args []string) error {
 		return err
 	}
 
-	var msgDur, orphDur time.Duration
+	var msgDur, attDur, archAttDur, orphDur time.Duration
 	var err error
 	if strings.TrimSpace(*olderThan) != "" {
 		msgDur, err = parseHumanDuration(*olderThan)
 		if err != nil {
 			return fmt.Errorf("invalid --older-than %q: %w", *olderThan, err)
+		}
+	}
+	if strings.TrimSpace(*attOlderThan) != "" {
+		attDur, err = parseHumanDuration(*attOlderThan)
+		if err != nil {
+			return fmt.Errorf("invalid --attachments-older-than %q: %w", *attOlderThan, err)
+		}
+	}
+	if strings.TrimSpace(*archAttOlderThan) != "" {
+		archAttDur, err = parseHumanDuration(*archAttOlderThan)
+		if err != nil {
+			return fmt.Errorf("invalid --archived-attachments-older-than %q: %w", *archAttOlderThan, err)
 		}
 	}
 	if strings.TrimSpace(*orphanAge) != "" && strings.TrimSpace(*orphanAge) != "0" {
@@ -237,10 +251,12 @@ func runPrune(args []string) error {
 	defer store.Close()
 
 	rep, err := store.Prune(piin.PruneOptions{
-		OrphanOlderThan:   orphDur,
-		MessagesOlderThan: msgDur,
-		DryRun:            *dryRun,
-		Vacuum:            *vacuum,
+		OrphanOlderThan:              orphDur,
+		MessagesOlderThan:            msgDur,
+		AttachmentsOlderThan:         attDur,
+		ArchivedAttachmentsOlderThan: archAttDur,
+		DryRun:                       *dryRun,
+		Vacuum:                       *vacuum,
 	})
 	if err != nil {
 		return err
@@ -249,7 +265,8 @@ func runPrune(args []string) error {
 	if *dryRun {
 		prefix = "Would prune"
 	}
-	fmt.Printf("%s %d messages and %d attachments (%.2f MiB reclaimed).\n", prefix, rep.PrunedMessages, rep.PrunedAttachments, float64(rep.FreedBytes)/(1024*1024))
+	fmt.Printf("%s %d messages, %d orphan attachments, and expired %d aged attachments (%.2f MiB reclaimed).\n",
+		prefix, rep.PrunedMessages, rep.PrunedAttachments, rep.ExpiredAttachments, float64(rep.FreedBytes)/(1024*1024))
 	return nil
 }
 

@@ -58,8 +58,8 @@ func (a *api) handleReadMessages(w http.ResponseWriter, r *http.Request, p *Prin
 	}{
 		ReadResult: res,
 		Members:    a.auth.ListRoomMembers(room),
-		CanPost:    p.HasRoomPerm(room, PermPost),
-		CanBoard:   p.HasRoomPerm(room, PermBoard),
+		CanPost:    res.Room.ArchivedAt == "" && p.HasRoomPerm(room, PermPost),
+		CanBoard:   res.Room.ArchivedAt == "" && p.HasRoomPerm(room, PermBoard),
 	})
 }
 

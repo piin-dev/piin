@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release target**: `v0.5.1` (retire hardcoded `bod` special-casing in favor of Discord/Slack-style project sections + on-demand sub-rooms & brainstorm template; automatic `piin wait` wake-up on server version upgrade)
+- **Current release target**: `v0.6.0` (task sub-room archiving & atomic `close` flow, decoupled binary attachment expiration & optional retention flags, Overview storage usage & idle sub-room indicator, anti-context-rot `SKILL.md` lifecycle)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

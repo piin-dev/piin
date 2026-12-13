@@ -136,16 +136,23 @@ export function renderNav() {
     `;
   };
 
+  const activeRooms = (state.rooms || []).filter(r => !r.archived_at);
+  const archivedRooms = (state.rooms || []).filter(r => Boolean(r.archived_at));
+  const wasArchivedOpen = Boolean($('roomsList')?.querySelector('.archived-drawer')?.open);
+  const viewingArchived = archivedRooms.some(r => state.view === 'room' && r.name === state.currentRoom);
+
   let roomsHTML = '';
-  if (state.rooms.length === 0) {
+  if (activeRooms.length === 0 && archivedRooms.length === 0) {
     roomsHTML = `<div class="nav-empty">暂无房间，点上方「+」新建</div>`;
   } else {
-    const hasProjects = state.rooms.some(r => effectiveProject(r) !== '');
-    if (!hasProjects) {
-      roomsHTML = orderSectionRooms(state.rooms, '').map(({ room, isSub }) => renderRoomItem(room, '', isSub)).join('');
+    const hasProjects = activeRooms.some(r => effectiveProject(r) !== '');
+    if (activeRooms.length === 0) {
+      roomsHTML = `<div class="nav-empty">当前没有活跃房间</div>`;
+    } else if (!hasProjects) {
+      roomsHTML = orderSectionRooms(activeRooms, '').map(({ room, isSub }) => renderRoomItem(room, '', isSub)).join('');
     } else {
       const groups = new Map();
-      for (const r of state.rooms) {
+      for (const r of activeRooms) {
         const key = effectiveProject(r) || '';
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(r);
@@ -193,6 +200,19 @@ export function renderNav() {
         `;
       }).join('');
     }
+    if (archivedRooms.length > 0) {
+      const archItems = archivedRooms
+        .slice()
+        .sort((a, b) => (b.archived_at || '').localeCompare(a.archived_at || '') || a.name.localeCompare(b.name))
+        .map(r => renderRoomItem(r, '', false))
+        .join('');
+      roomsHTML += `
+        <details class="archived-drawer" ${(wasArchivedOpen || viewingArchived) ? 'open' : ''}>
+          <summary><svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg><span>已归档 · ${archivedRooms.length}</span></summary>
+          <div class="room-group-list">${archItems}</div>
+        </details>
+      `;
+    }
   }
   setHTMLIfChanged($('roomsList'), roomsHTML);
   renderProjectDatalist();
@@ -232,6 +252,7 @@ function rankedRooms(q) {
     .filter(r => !q || r.name.includes(q) || (r.topic || '').toLowerCase().includes(q) || (r.project || '').toLowerCase().includes(q))
     .slice()
     .sort((a, b) => {
+      if (Boolean(a.archived_at) !== Boolean(b.archived_at)) return a.archived_at ? 1 : -1;
       const score = (r) => (r.open_questions > 0 ? 4 : 0) + (r.unread_count > 0 ? 2 : 0) + (r.name === state.currentRoom ? -1 : 0);
       if (score(b) !== score(a)) return score(b) - score(a);
       return (b.last_message_id - a.last_message_id) || a.name.localeCompare(b.name);
@@ -304,6 +325,7 @@ export function renderQuickSwitcher() {
           <button type="button" class="qs-item" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
               <strong>#${esc(r.name)}</strong>
+              ${r.archived_at ? `<span class="pill pill-xs">已归档</span>` : ''}
               ${r.project ? `<span class="pill pill-xs">${esc(r.project)}</span>` : ''}
               ${r.topic ? `<span class="qs-sub">${esc(r.topic)}</span>` : ''}
             </span>

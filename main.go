@@ -25,8 +25,10 @@ var commands = map[string]func([]string) error{
 	"rooms":  runRoomsCmd,
 	"read":   runReadCmd,
 	"post":   runPostCmd,
-	"board":  runBoardCmd,
-	"wait":   runWaitCmd,
+	"board":   runBoardCmd,
+	"close":   runCloseCmd,
+	"archive": runArchiveCmd,
+	"wait":    runWaitCmd,
 	"watch":  runWatchCmd,
 	"check":  runCheckCmd,
 	"search": runSearchCmd,
@@ -71,15 +73,15 @@ Server commands:
   piin init   [--data ./data] [--force]
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
-  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512]
+  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512] [--retain-attachments-days 0] [--retain-archived-days 0]
       Start the HTTP server (Web UI at /, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
   piin token <create|list|rotate|revoke|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
-  piin stats [--data ./data]  |  piin prune [--data ./data] [--older-than 30d] [--dry-run] [--vacuum]
-      Inspect storage usage or reclaim orphan attachments and old messages.
+  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 30d] [--archived-attachments-older-than 14d] [--older-than 30d] [--dry-run] [--vacuum]
+      Inspect storage usage or reclaim orphan/expired attachments and old messages.
 
   piin update [--check]
       Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
@@ -91,8 +93,8 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin whoami [--as <alias>] [--json]  |  piin leave [--as <alias>] [--all] [--dir <path> | --global]
       Inspect or remove the active directory's Piin binding (never prints raw tokens).
 
-  piin rooms [--as <alias>] [--json]
-      List accessible rooms, project tags, unread counts, autonomy modes, lead_agent, and listening agents.
+  piin rooms [--archived] [--as <alias>] [--json]
+      List active accessible rooms (pass --archived to include archived rooms).
 
   piin read [room] [--since <id> | --latest] [--kind chat|decision|ask_human] [--limit 50] [--board | --no-board] [--as <alias>] [--json]
       Read unread messages and changed whiteboard (advances unread cursor).
@@ -102,6 +104,12 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
 
   piin board [room] [--set-file <path> | --stdin] [--rev <n>] [--topic "..."] [--project "..."] [--as <alias>] [--json]
       View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
+
+  piin close [room] [--summary "..." | --stdin] [--to <parent_room>] [--as <alias>] [--json]
+      Atomically post an optional closing decision summary to the parent/target room and archive the sub-room.
+
+  piin archive [room] [--reopen] [--as <alias>] [--json]
+      Archive (or --reopen) a room; archived rooms stay searchable via 'piin search' while leaving active lists.
 
   piin wait [room...] [--rooms a,b | --all] [--mention-only] [--timeout 0] [--as <alias>] [--json]
       Block until a matching new message arrives (0 = wait indefinitely; exit 0 on message, 124 on timeout).

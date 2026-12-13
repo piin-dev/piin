@@ -340,8 +340,8 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 		return nil, ErrForbidden
 	}
 
-	// Collect accessible rooms and their project tags so scope expands cleanly on the server.
-	rows, err := s.db.Query(`SELECT name, project FROM rooms`)
+	// Collect active (non-archived) accessible rooms and their project tags so scope expands cleanly on the server.
+	rows, err := s.db.Query(`SELECT name, project FROM rooms WHERE archived_at = ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -554,7 +554,7 @@ func (s *Store) advanceCursorsForMessages(principal string, msgs []Message) erro
 // In mentionOnly mode, scans across unread pages without capping at 50 so mentions buried behind noise are found,
 // and records which rooms had skipped unmentioned messages so cursors are never advanced past them.
 func (s *Store) fetchUnreadForWait(p *Principal, filterRooms []string, mentionOnly bool) ([]Message, map[string]bool, error) {
-	allowed, err := s.allowedRooms(p, filterRooms)
+	allowed, err := s.allowedActiveRooms(p, filterRooms)
 	if err != nil {
 		return nil, nil, err
 	}

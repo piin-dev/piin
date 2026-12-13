@@ -66,10 +66,19 @@ export function primeAskReply(id, author, resolveOnSend = true) {
 }
 
 export function syncComposerAccess() {
-  const canPost = caps().post;
+  const archived = Boolean(state.roomDetail?.archived_at);
+  const canPost = !archived && caps().post;
+  const canReopen = Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'));
+  const archBanner = $('archivedBanner');
+  if (archBanner) {
+    archBanner.hidden = !archived;
+    const reopenBtn = $('reopenFromBannerBtn');
+    if (reopenBtn) reopenBtn.hidden = !canReopen;
+  }
   const box = $('composerBox');
   const ta = $('msgInput');
   if (!box || !ta) return;
+  box.hidden = archived;
   box.classList.toggle('is-readonly', !canPost);
   ta.readOnly = !canPost;
   ta.placeholder = canPost

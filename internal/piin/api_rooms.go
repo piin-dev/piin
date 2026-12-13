@@ -19,7 +19,9 @@ func (a *api) handleMe(w http.ResponseWriter, _ *http.Request, p *Principal) {
 }
 
 func (a *api) handleListRooms(w http.ResponseWriter, r *http.Request, p *Principal) {
-	rooms, err := a.store.ListRooms(p)
+	incArchRaw := r.URL.Query().Get("include_archived")
+	includeArchived := incArchRaw == "1" || strings.EqualFold(incArchRaw, "true")
+	rooms, err := a.store.ListRoomsWithOptions(p, includeArchived)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -123,6 +125,49 @@ func (a *api) handleUpdateRoom(w http.ResponseWriter, r *http.Request, p *Princi
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (a *api) handleArchiveRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
+	room := r.PathValue("room")
+	req := struct {
+		Archived *bool `json:"archived"`
+	}{}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSONBody(r, &req, 4096); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	archived := true
+	if req.Archived != nil {
+		archived = *req.Archived
+	}
+	detail, err := a.store.ArchiveRoom(p, room, archived)
+	if err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
+	room := r.PathValue("room")
+	var req struct {
+		Summary string `json:"summary"`
+		ToRoom  string `json:"to_room"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSONBody(r, &req, MaxMessageBytes+4096); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	res, err := a.store.CloseRoom(p, room, req.Summary, req.ToRoom)
+	if err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *api) handleDeleteRoom(w http.ResponseWriter, r *http.Request, p *Principal) {

@@ -67,7 +67,7 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 	}
 
 	var totalBytes int64
-	if err := s.db.QueryRow(`SELECT COALESCE(SUM(size_bytes), 0) FROM attachments`).Scan(&totalBytes); err != nil {
+	if err := s.db.QueryRow(`SELECT COALESCE(SUM(size_bytes), 0) FROM attachments WHERE expired_at = ''`).Scan(&totalBytes); err != nil {
 		return AttachmentMeta{}, err
 	}
 	if totalBytes+int64(len(data)) > s.maxStorageBytes {
@@ -114,6 +114,15 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 		_ = os.Remove(diskPath)
 		return AttachmentMeta{}, err
 	}
+	var archivedAt string
+	if err := tx.QueryRow(`SELECT archived_at FROM rooms WHERE name = ?`, room).Scan(&archivedAt); err != nil {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, err
+	}
+	if archivedAt != "" {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, fmt.Errorf("%w: room #%s is archived; reopen before uploading files", ErrConflict, room)
+	}
 	_, err = tx.Exec(`
 INSERT INTO attachments (id, room, uploader, filename, mime_type, size_bytes, sha256, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -155,6 +164,9 @@ func (s *Store) OpenAttachment(p *Principal, fileID string) (AttachmentMeta, *os
 	}
 	if !p.CanAccessRoom(meta.Room) {
 		return AttachmentMeta{}, nil, ErrForbidden
+	}
+	if meta.Expired {
+		return AttachmentMeta{}, nil, fmt.Errorf("%w: attachment %q expired by retention policy", ErrGone, meta.Filename)
 	}
 	f, err := os.Open(filepath.Join(s.filesDir, meta.ID))
 	if err != nil {

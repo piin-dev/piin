@@ -225,6 +225,11 @@
 
     <footer id="composerWrap" class="composer-wrap" hidden>
       <div class="col">
+        <div id="archivedBanner" class="archived-banner" hidden>
+          <span id="archivedBannerText">此房间已归档（只读，历史仍可全站检索）</span>
+          <button id="reopenFromBannerBtn" type="button" class="btn btn-sm" hidden>恢复活跃</button>
+        </div>
+
         <div id="resolvingBar" class="resolving-bar" hidden>
           <div class="resolving-info">
             <strong id="resolvingTitle"></strong>
@@ -381,6 +386,13 @@
           <button id="newSubroomFromPanelBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             <span>新建子房间</span>
+          </button>
+          <button id="closeRoomBtn" type="button" class="btn btn-sm btn-ghost" hidden>
+            <svg class="i i-sm" aria-hidden="true"><use href="#i-check-circle"/></svg>
+            <span>结项归档…</span>
+          </button>
+          <button id="reopenRoomBtn" type="button" class="btn btn-sm" hidden>
+            <span>恢复活跃</span>
           </button>
         </div>
 
@@ -719,6 +731,30 @@
     <div class="tokens-foot">
       <span class="field-hint mt-0">所有修改原子写入 <code>tokens.json</code> 并立即热生效</span>
     </div>
+  </div>
+</dialog>
+
+<!-- Native Dialog: Close & Archive Room / Sub-room -->
+<dialog id="closeRoomDlg" class="dlg" aria-labelledby="closeRoomTitle">
+  <div class="dlg-inner">
+    <div class="dlg-head">
+      <h2 id="closeRoomTitle">结项并归档房间</h2>
+      <button type="button" class="icon-btn" data-close-dlg="closeRoomDlg" aria-label="关闭">
+        <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <p id="closeRoomDesc" class="dlg-desc"></p>
+    <form id="closeRoomForm">
+      <div id="closeRoomSummaryWrap">
+        <label class="field-label mt-0" for="closeRoomSummary">结项摘要（可选 · 作为「决议」回写至 <code id="closeRoomTargetCode"></code>）</label>
+        <textarea id="closeRoomSummary" class="input" rows="3" placeholder="例如：完成方案对齐与验证，结论已提交主干，关键取舍：…（留空则仅归档不发摘要）"></textarea>
+      </div>
+      <p id="closeRoomErr" class="field-error" role="alert" hidden></p>
+      <div class="dlg-foot">
+        <button type="button" class="btn" data-close-dlg="closeRoomDlg">取消</button>
+        <button id="closeRoomSubmit" type="submit" class="btn btn-primary">确认归档</button>
+      </div>
+    </form>
   </div>
 </dialog>
 

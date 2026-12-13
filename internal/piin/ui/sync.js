@@ -30,7 +30,7 @@ export async function refreshRooms() {
   if (roomsInFlight) return;
   roomsInFlight = true;
   try {
-    const data = await api('/api/rooms?include=open_questions');
+    const data = await api('/api/rooms?include_archived=1&include=open_questions');
     setRoomsData(data.rooms || [], data.open_questions || []);
     if (state.view === 'overview') {
       await refreshOverview();

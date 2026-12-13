@@ -2,7 +2,7 @@
 // active workflow cards with unread & ask badges, recent decisions, and collapsible screenshots.
 
 import { $, AUTONOMY_INFO, state, caps, api, toast } from './state.js';
-import { esc, icon, stripMd, colorFor, formatTime, setHTMLIfChanged } from './markdown.js';
+import { esc, icon, stripMd, colorFor, formatTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
 
@@ -167,6 +167,9 @@ export function renderOverview() {
         const parsed = parseBoardSummary(r.board);
         const pct = parsed.total > 0 ? Math.round((parsed.done / parsed.total) * 100) : 0;
         const agents = r.active_agents || [];
+        const lastTs = r.last_message_at || r.board_updated_at || '';
+        const idleDays = lastTs ? (Date.now() - new Date(lastTs).getTime()) / (24 * 3600 * 1000) : 0;
+        const canSuggestArchive = Boolean(r.parent) && r.open_questions === 0 && r.unread_count === 0 && idleDays >= 7;
         return `
           <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
             <div class="ov-card-head">
@@ -177,6 +180,7 @@ export function renderOverview() {
               <span class="room-badges">
                 ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
                 ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} 待拍板</span>` : ''}
+                ${canSuggestArchive ? `<span class="ov-idle-tag" title="该子房已连续 7 天以上无活动且无待拍板，可考虑结项归档">可归档</span>` : ''}
               </span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
@@ -231,8 +235,26 @@ export function renderOverview() {
     </details>
   `;
 
+  const storage = data.storage;
+  let metaBarHTML = '';
+  if (storage && storage.max_storage_bytes > 0) {
+    const pct = Math.min(100, Math.round((storage.attachment_bytes / storage.max_storage_bytes) * 100));
+    const cls = pct >= 95 ? 'is-crit' : (pct >= 80 ? 'is-warn' : '');
+    const archTxt = data.archived_count > 0 ? ` · 已归档 ${data.archived_count} 个历史房（Ctrl+K 仍可检索）` : '';
+    metaBarHTML = `
+      <div class="ov-meta-bar" aria-label="存储与归档概览">
+        <span>活跃工作流 ${allRooms.length} 个${archTxt}</span>
+        <span class="ov-storage" title="活跃附件 ${storage.active_attachments || 0} 个">
+          <span>附件空间 ${formatSize(storage.attachment_bytes || 0)} / ${formatSize(storage.max_storage_bytes)}</span>
+          <span class="ov-storage-track ${cls}" aria-hidden="true"><i style="width:${pct}%"></i></span>
+        </span>
+      </div>
+    `;
+  }
+
   host.innerHTML = `
     <div class="ov-col">
+      ${metaBarHTML}
       ${projBarHTML}
       ${needsHTML}
       ${pulseHTML}

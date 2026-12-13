@@ -846,4 +846,40 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	if !errors.As(err, &ecUp) || ecUp.code != 124 || strings.Contains(srvUpOut2, "Server upgraded") {
 		t.Fatalf("expected second wait on same server version not to spin-loop (exit 124), got err=%v out=%q", err, srvUpOut2)
 	}
+
+	// 9. CLI `piin close` atomically summarizes sub-room into parent and archives it; `piin rooms --archived` & `piin archive --reopen` work cleanly.
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "alpha", "--room", "proj-task1", "Investigated root cause of memory spike"})
+	}); err != nil {
+		t.Fatalf("post sub-room: %v", err)
+	}
+	closeOut, err := captureStdout(t, func() error {
+		return runCloseCmd([]string{"--as", "alpha", "proj-task1", "--summary", "Memory spike fixed via bounded buffer."})
+	})
+	if err != nil || !strings.Contains(closeOut, "Closed & archived #proj-task1") || !strings.Contains(closeOut, "#proj") {
+		t.Fatalf("unexpected close output: err=%v out=%q", err, closeOut)
+	}
+	activeRoomsOut, err := captureStdout(t, func() error {
+		return runRoomsCmd([]string{"--as", "alpha"})
+	})
+	if err != nil || strings.Contains(activeRoomsOut, "#proj-task1") {
+		t.Fatalf("expected archived #proj-task1 hidden from default `piin rooms`, got err=%v out=%q", err, activeRoomsOut)
+	}
+	archRoomsOut, err := captureStdout(t, func() error {
+		return runRoomsCmd([]string{"--as", "alpha", "--archived"})
+	})
+	if err != nil || !strings.Contains(archRoomsOut, "#proj-task1") || !strings.Contains(archRoomsOut, "archived") {
+		t.Fatalf("expected #proj-task1 in `piin rooms --archived`, got err=%v out=%q", err, archRoomsOut)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runArchiveCmd([]string{"--as", "alpha", "proj-task1", "--reopen"})
+	}); err != nil {
+		t.Fatalf("reopen via CLI: %v", err)
+	}
+	reopenedOut, err := captureStdout(t, func() error {
+		return runRoomsCmd([]string{"--as", "alpha"})
+	})
+	if err != nil || !strings.Contains(reopenedOut, "#proj-task1") {
+		t.Fatalf("expected reopened #proj-task1 back in active rooms, got err=%v out=%q", err, reopenedOut)
+	}
 }

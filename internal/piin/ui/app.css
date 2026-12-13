@@ -299,6 +299,38 @@
   .room-badges .pill-ask { background: transparent; border-color: transparent; padding: 0 2px; }
   .inbox-btn .pill-ask { background: var(--ask-bg); border-color: var(--ask-line); padding: 1px 7px; }
 
+  .archived-drawer { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .archived-drawer summary {
+    list-style: none; cursor: pointer; display: flex; align-items: center; gap: 5px;
+    padding: 4px 6px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--muted);
+  }
+  .archived-drawer summary::-webkit-details-marker { display: none; }
+  .archived-drawer summary:hover { background: var(--surface); color: var(--text); }
+  .archived-drawer .chev { transition: transform var(--t-fast); transform: rotate(-90deg); }
+  .archived-drawer[open] .chev { transform: rotate(0deg); }
+  .archived-drawer .room-btn { opacity: .78; }
+  .archived-drawer .room-btn[aria-current="page"] { opacity: 1; }
+
+  .archived-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-radius: var(--r-card);
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2);
+    font-size: var(--fs-ui);
+  }
+  .archived-banner[hidden] { display: none; }
+  .att-expired { opacity: .68; border-style: dashed; }
+  .ov-meta-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 8px 12px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+    background: var(--surface); font-size: var(--fs-meta); color: var(--muted);
+  }
+  .ov-storage { display: inline-flex; align-items: center; gap: 8px; }
+  .ov-storage-track { width: 72px; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .ov-storage-track i { display: block; height: 100%; background: var(--dec); border-radius: 99px; }
+  .ov-storage-track.is-warn i { background: var(--ask-ink); }
+  .ov-storage-track.is-crit i { background: var(--danger); }
+  .ov-idle-tag { color: var(--muted); font-size: 11px; padding: 1px 6px; border-radius: 99px; border: 1px dashed var(--line-strong); }
+
   .update-pill {
     margin: 0 10px 8px; padding: 8px 9px 8px 10px;
     border-radius: var(--r-ctl); border: 1px solid var(--line-strong);

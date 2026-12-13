@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 	board_rev INTEGER NOT NULL DEFAULT 0,
 	board_updated_by TEXT NOT NULL DEFAULT '',
 	board_updated_at TEXT NOT NULL DEFAULT '',
+	archived_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
 
@@ -127,6 +128,7 @@ CREATE TABLE IF NOT EXISTS attachments (
 	mime_type TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	sha256 TEXT NOT NULL,
+	expired_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_room ON attachments(room, created_at);
@@ -157,6 +159,12 @@ CREATE TABLE IF NOT EXISTS cursors (
 		return err
 	}
 	if err := ensureColumn(db, "cursors", "last_notified_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "rooms", "archived_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "attachments", "expired_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	// Migrate legacy 4th autonomy mode "via-lead" to orthogonal lead_agent on "ask-on-major".
@@ -210,9 +218,9 @@ func sqlInPlaceholders(n int) string {
 func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {
 	var d RoomDetail
 	err := q.QueryRow(
-		`SELECT name, project, topic, autonomy, lead_agent, board, board_rev, board_updated_by, board_updated_at, created_at FROM rooms WHERE name = ?`,
+		`SELECT name, project, topic, autonomy, lead_agent, board, board_rev, board_updated_by, board_updated_at, archived_at, created_at FROM rooms WHERE name = ?`,
 		name,
-	).Scan(&d.Name, &d.Project, &d.Topic, &d.Autonomy, &d.LeadAgent, &d.Board, &d.BoardRev, &d.BoardUpdatedBy, &d.BoardUpdatedAt, &d.CreatedAt)
+	).Scan(&d.Name, &d.Project, &d.Topic, &d.Autonomy, &d.LeadAgent, &d.Board, &d.BoardRev, &d.BoardUpdatedBy, &d.BoardUpdatedAt, &d.ArchivedAt, &d.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RoomDetail{}, ErrNotFound
 	}
@@ -221,17 +229,19 @@ func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {
 
 func getAttachmentTx(q queryRower, id string) (AttachmentMeta, error) {
 	var a AttachmentMeta
+	var expiredAt string
 	err := q.QueryRow(
-		`SELECT id, room, uploader, filename, mime_type, size_bytes, sha256, created_at FROM attachments WHERE id = ?`,
+		`SELECT id, room, uploader, filename, mime_type, size_bytes, sha256, expired_at, created_at FROM attachments WHERE id = ?`,
 		id,
-	).Scan(&a.ID, &a.Room, &a.Uploader, &a.Filename, &a.MIMEType, &a.SizeBytes, &a.SHA256, &a.CreatedAt)
+	).Scan(&a.ID, &a.Room, &a.Uploader, &a.Filename, &a.MIMEType, &a.SizeBytes, &a.SHA256, &expiredAt, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AttachmentMeta{}, ErrNotFound
 	}
 	if err != nil {
 		return AttachmentMeta{}, err
 	}
-	a.IsImage = IsSafeInlineImage(a.MIMEType)
+	a.Expired = expiredAt != ""
+	a.IsImage = !a.Expired && IsSafeInlineImage(a.MIMEType)
 	return a, nil
 }
 

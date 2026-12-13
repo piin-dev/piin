@@ -5,10 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -704,4 +706,170 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 func itoa64(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{
+		DBPath:          filepath.Join(dir, "piin.db"),
+		FilesDir:        filepath.Join(dir, "files"),
+		MaxFileBytes:    2 * 1024 * 1024,
+		MaxStorageBytes: 10 * 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_v06_owner_token_123456"
+	agentTok := "piin_v06_agent_token_123456"
+	auth, err := NewStaticAuthenticator([]TokenRecord{
+		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+		{Name: "codex", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+	})
+	if err != nil {
+		t.Fatalf("auth: %v", err)
+	}
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	reqJSON := func(method, path, tok string, body any) (int, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rdr)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		return resp.StatusCode, buf.Bytes()
+	}
+
+	// 1. Seed root room #piik and sub-room #piik-webrtc with an attachment + open ask_human.
+	reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "Piik"})
+	reqJSON(http.MethodPost, "/api/rooms", agentTok, map[string]any{"name": "piik-webrtc"})
+	code, attRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/files", agentTok, map[string]any{
+		"filename":  "trace.log",
+		"content":   "ICE candidate negotiation debug trace payload",
+		"mime_type": "text/plain",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("upload attachment: %d %s", code, attRaw)
+	}
+	var att AttachmentMeta
+	_ = json.Unmarshal(attRaw, &att)
+
+	reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{
+		"body":     "Root cause of ICE timeout documented in trace",
+		"file_ids": []string{att.ID},
+	})
+	_, askRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{
+		"body": "Confirm TURN fallback threshold?",
+		"kind": "ask_human",
+	})
+	var askMsg Message
+	_ = json.Unmarshal(askRaw, &askMsg)
+
+	// 2. Closing a sub-room with unresolved ask_human MUST fail with 409 Conflict.
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/close", agentTok, map[string]any{
+		"summary": "ICE timeout fixed",
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 when closing room with open ask_human, got %d", code)
+	}
+
+	// 3. Resolve ask, then close #piik-webrtc atomically -> posts decision to parent #piik and archives #piik-webrtc.
+	code, _ = reqJSON(http.MethodPost, "/api/messages/"+itoa64(askMsg.ID)+"/resolve", ownerTok, map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("resolve ask: %d", code)
+	}
+	code, closeRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/close", agentTok, map[string]any{
+		"summary": "WebRTC ICE fallback settled: retry twice before TURN relay.",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("close room: %d %s", code, closeRaw)
+	}
+	var closeRes CloseRoomResult
+	_ = json.Unmarshal(closeRaw, &closeRes)
+	if closeRes.Room.ArchivedAt == "" || closeRes.SummaryMessage == nil || closeRes.SummaryMessage.Room != "piik" || closeRes.SummaryMessage.Kind != KindDecision {
+		t.Fatalf("unexpected CloseRoomResult: %+v", closeRes)
+	}
+
+	// 4. Archived room is read-only (409 on post/board/upload), hidden from default /api/rooms & /api/overview,
+	// visible with ?include_archived=1, and STILL searchable via /api/search!
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{"body": "blocked post"})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 posting to archived room, got %d", code)
+	}
+	code, _ = reqJSON(http.MethodPut, "/api/rooms/piik-webrtc/board", agentTok, map[string]any{"content": "blocked", "expected_rev": 0})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 editing board on archived room, got %d", code)
+	}
+	_, activeRaw := reqJSON(http.MethodGet, "/api/rooms", agentTok, nil)
+	if strings.Contains(string(activeRaw), `"piik-webrtc"`) {
+		t.Fatalf("expected archived room to be hidden from default /api/rooms, got %s", activeRaw)
+	}
+	_, allRaw := reqJSON(http.MethodGet, "/api/rooms?include_archived=1", agentTok, nil)
+	if !strings.Contains(string(allRaw), `"piik-webrtc"`) {
+		t.Fatalf("expected archived room in /api/rooms?include_archived=1, got %s", allRaw)
+	}
+	_, ovRaw := reqJSON(http.MethodGet, "/api/overview", ownerTok, nil)
+	var ov OverviewResult
+	_ = json.Unmarshal(ovRaw, &ov)
+	if ov.ArchivedCount != 1 || ov.Storage.ActiveAttachments != 1 || ov.Storage.AttachmentBytes <= 0 {
+		t.Fatalf("unexpected overview archived_count/storage: archived=%d storage=%+v", ov.ArchivedCount, ov.Storage)
+	}
+	_, searchRaw := reqJSON(http.MethodGet, "/api/search?q=ICE+timeout", agentTok, nil)
+	if !strings.Contains(string(searchRaw), "Root cause of ICE timeout") {
+		t.Fatalf("expected /api/search to still find text inside archived room, got %s", searchRaw)
+	}
+
+	// 5. Decoupled binary attachment expiration on archived room frees disk blob & quota while keeping text + filename stub!
+	oldArch := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	if _, err := store.db.Exec(`UPDATE rooms SET archived_at = ? WHERE name = 'piik-webrtc'`, oldArch); err != nil {
+		t.Fatalf("backdate archived_at: %v", err)
+	}
+	rep, err := store.Prune(PruneOptions{ArchivedAttachmentsOlderThan: 24 * time.Hour})
+	if err != nil {
+		t.Fatalf("Prune archived attachments: %v", err)
+	}
+	if rep.ExpiredAttachments != 1 || rep.FreedBytes != att.SizeBytes {
+		t.Fatalf("expected 1 expired attachment freeing %d bytes, got %+v", att.SizeBytes, rep)
+	}
+	// Disk blob removed -> GET /api/files/{id} returns 410 Gone.
+	code, _ = reqJSON(http.MethodGet, "/api/files/"+att.ID, agentTok, nil)
+	if code != http.StatusGone {
+		t.Fatalf("expected 410 Gone for expired attachment, got %d", code)
+	}
+	// Message text & filename stub remain intact with Expired=true, while active storage bytes dropped to 0.
+	_, readRaw := reqJSON(http.MethodGet, "/api/rooms/piik-webrtc/messages?latest=1&limit=10", agentTok, nil)
+	var rr ReadResult
+	_ = json.Unmarshal(readRaw, &rr)
+	if len(rr.Messages) < 1 || len(rr.Messages[0].Attachments) != 1 || !rr.Messages[0].Attachments[0].Expired {
+		t.Fatalf("expected message text + expired attachment stub preserved, got %+v", rr.Messages)
+	}
+	st, err := store.Stats()
+	if err != nil || st.AttachmentBytes != 0 || st.ExpiredAttachments != 1 || st.ArchivedRooms != 1 {
+		t.Fatalf("unexpected stats after expiry: err=%v st=%+v", err, st)
+	}
+
+	// 6. Reopen restores posting cleanly.
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/archive", agentTok, map[string]any{"archived": false})
+	if code != http.StatusOK {
+		t.Fatalf("reopen room: %d", code)
+	}
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{"body": "reopened for follow-up"})
+	if code != http.StatusCreated {
+		t.Fatalf("expected post to succeed after reopen, got %d", code)
+	}
 }
