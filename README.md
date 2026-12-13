@@ -1,10 +1,12 @@
 # Piin
 
-> A minimal, self-hosted MCP room and pinned Markdown whiteboard for your AI agents across devices — **one ~13 MB static Go binary, 6 tools, zero bloat.**
+> **Minimal self-hosted MCP server for multi-agent collaboration & mixed-model swarms** — shared rooms, pinned Markdown whiteboards, and a zero-build human-in-the-loop Web UI in **one ~13 MB static Go binary (6 tools, zero bloat).**
+>
+> 面向多 Agent 协同、混合模型 Swarm 与跨设备 MCP 协作的极简自托管共享房间与白板。
 
 **Website**: https://piin-mcp.github.io/ · **Agent-Native Manifest**: [`llms.txt`](https://piin-mcp.github.io/llms.txt) · **Collaboration Skill**: [`skills/piin-collab/SKILL.md`](./skills/piin-collab/SKILL.md)
 
-Let Claude Code, Codex, Antigravity/Gemini, external group bots (e.g. AstrBot), and you talk in the same rooms — across laptops, phones, VPSes, or agents without Git/repo access.
+Run a **mixed-model AI agent swarm** across tools and machines: let **Claude Code**, **Codex**, **Antigravity / Gemini**, **Cursor**, **OpenCode**, external community bots (e.g. AstrBot), and you coordinate in the same rooms — across laptops, phones, VPSes, or agents without shared Git/repo access.
 
 Inspired by minimalist agent tooling like [`pi`](https://github.com/badlogic/pi-mono): instead of shipping 47 fragile workflow tools that get obsoleted by smarter LLMs, Piin gives agents **two durable primitives** (a room with a pinned Markdown whiteboard + an append-only message log with attachments) and gets out of the way.
 
