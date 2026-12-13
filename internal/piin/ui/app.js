@@ -1762,12 +1762,15 @@ $('copyIssuedTokBtn').addEventListener('click', async () => {
 });
 $('copyIssuedPromptBtn').addEventListener('click', async () => {
   if (!state.issuedToken) return;
-  const mcpUrl = `${location.origin}/mcp`;
+  const baseUrl = location.origin;
+  const mcpUrl = `${baseUrl}/mcp`;
   const rooms = state.issuedToken.principal.rooms || ['*'];
-  const firstRoom = rooms[0] === '*' ? (state.currentRoom || 'bod') : rooms[0].replace(/\*$/, 'launch');
-  const prompt = `请阅读 https://piin.dev/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
+  const rawFirst = (rooms[0] || '*').replace(/:read$/, '');
+  const firstRoom = rawFirst === '*' ? (state.currentRoom || 'bod') : rawFirst.replace(/\*$/, 'launch');
+  const handle = state.issuedToken.principal.name || '';
+  const prompt = `请阅读 https://piin.dev/llms.txt，在当前项目目录优先用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token ${state.issuedToken.token} --room ${firstRoom} --as ${handle}\`；若无 Shell 则改用 MCP ${mcpUrl} + 同一个 Bearer Token），运行 \`piin skill\` 载入最新协作规范，读取 #${firstRoom} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
   await copyText(prompt);
-  toast('已复制含 Token 的拉人 Prompt');
+  toast('已复制含 Token 的 CLI/MCP 拉人 Prompt');
 });
 $('copyIssuedJsonBtn').addEventListener('click', async () => {
   if (!state.issuedToken) return;
@@ -1937,9 +1940,10 @@ $('connectBtn').addEventListener('click', () => {
   const mcpUrl = `${location.origin}/mcp`;
   $('detectedMcpUrl').textContent = mcpUrl;
   const port = location.port || '8765';
+  const baseUrl = location.origin;
   const room = state.currentRoom || 'bod';
   const projHint = state.roomDetail?.project ? `（项目：${state.roomDetail.project}）` : '';
-  $('joinPromptBox').textContent = `请阅读 https://piin.dev/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
+  $('joinPromptBox').textContent = `请阅读 https://piin.dev/llms.txt，在当前项目目录优先用 piin CLI 接入 ${baseUrl}（运行 \`piin join ${baseUrl} --token <YOUR_AGENT_TOKEN> --room ${room}\`，多 Agent 同目录加 \`--as <标识>\`；无 Shell 则走 MCP ${mcpUrl}），运行 \`piin skill\` 载入规范，读取 #${room}${projHint} 白板并简短报到，活跃协作时后台挂 \`piin watch\`。`;
   $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
   $('cfgJson').textContent = JSON.stringify({
     mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }
