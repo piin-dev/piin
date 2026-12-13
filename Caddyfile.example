@@ -1,0 +1,9 @@
+# Example Caddyfile for automatic HTTPS on a VPS with a domain.
+# Replace piin.example.com with your own domain.
+
+piin.example.com {
+	reverse_proxy 127.0.0.1:8765 {
+		# Flush SSE (/api/events) and MCP Streamable HTTP immediately.
+		flush_interval -1
+	}
+}

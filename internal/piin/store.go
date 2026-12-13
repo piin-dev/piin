@@ -1,0 +1,1369 @@
+package piin
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	_ "modernc.org/sqlite"
+)
+
+// Room autonomy modes express how much agents should digest internally vs escalate to the human.
+const (
+	AutonomyAutonomous = "autonomous"
+	AutonomyAskOnMajor = "ask-on-major"
+	AutonomyHandsOn    = "hands-on"
+)
+
+// Message kinds keep the timeline scannable without inventing heavy workflow states.
+const (
+	KindChat     = "chat"
+	KindDecision = "decision"
+	KindAskHuman = "ask_human"
+)
+
+const (
+	MaxMessageBytes = 32 * 1024
+	MaxBoardBytes   = 64 * 1024
+	DefaultMaxFile  = 10 * 1024 * 1024 // 10 MiB
+	MaxReadLimit    = 200
+	DefaultReadLim  = 50
+	PresenceTTL     = 10 * time.Minute
+)
+
+var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})`)
+
+var (
+	ErrForbidden     = errors.New("forbidden")
+	ErrNotFound      = errors.New("not found")
+	ErrInvalidInput  = errors.New("invalid input")
+	ErrFileTooLarge  = errors.New("file too large")
+	ErrBoardConflict = errors.New("board revision conflict")
+)
+
+// RoomSummary is returned by ListRooms and CreateRoom.
+type RoomSummary struct {
+	Name           string          `json:"name"`
+	Topic          string          `json:"topic"`
+	Autonomy       string          `json:"autonomy"`
+	BoardRev       int64           `json:"board_rev"`
+	BoardUpdatedBy string          `json:"board_updated_by,omitempty"`
+	BoardUpdatedAt string          `json:"board_updated_at,omitempty"`
+	LastMessageID  int64           `json:"last_message_id"`
+	LastMessageAt  string          `json:"last_message_at,omitempty"`
+	UnreadCount    int64           `json:"unread_count"`
+	OpenQuestions  int64           `json:"open_questions"`
+	ActiveAgents   []PresenceEntry `json:"active_agents,omitempty"`
+}
+
+// RoomDetail holds full room metadata including the pinned Markdown board.
+type RoomDetail struct {
+	Name           string `json:"name"`
+	Topic          string `json:"topic"`
+	Autonomy       string `json:"autonomy"`
+	Board          string `json:"board"`
+	BoardRev       int64  `json:"board_rev"`
+	BoardUpdatedBy string `json:"board_updated_by,omitempty"`
+	BoardUpdatedAt string `json:"board_updated_at,omitempty"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// AttachmentMeta describes an uploaded file attached to a room/message.
+type AttachmentMeta struct {
+	ID        string `json:"id"`
+	Room      string `json:"room"`
+	Uploader  string `json:"uploader"`
+	Filename  string `json:"filename"`
+	MIMEType  string `json:"mime_type"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+	CreatedAt string `json:"created_at"`
+	IsImage   bool   `json:"is_image"`
+}
+
+// Message is a single append-only entry in a room timeline.
+type Message struct {
+	ID          int64            `json:"id"`
+	Room        string           `json:"room"`
+	Author      string           `json:"author"`
+	Kind        string           `json:"kind"`
+	Body        string           `json:"body"`
+	Mentions    []string         `json:"mentions,omitempty"`
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
+	ResolvedBy  string           `json:"resolved_by,omitempty"`
+	ResolvedAt  string           `json:"resolved_at,omitempty"`
+	CreatedAt   string           `json:"created_at"`
+}
+
+// ReadResult is returned by ReadRoom.
+type ReadResult struct {
+	Room       RoomDetail `json:"room"`
+	Messages   []Message  `json:"messages"`
+	Cursor     int64      `json:"cursor"`
+	HasMore    bool       `json:"has_more"`
+	OpenAsks   int64      `json:"open_questions"`
+}
+
+// BoardUpdateResult reports either a committed board update or an optimistic concurrency conflict.
+type BoardUpdateResult struct {
+	OK       bool       `json:"ok"`
+	Conflict bool       `json:"conflict,omitempty"`
+	Room     RoomDetail `json:"room"`
+}
+
+// PresenceEntry captures live or recent activity of a principal.
+type PresenceEntry struct {
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Status    string   `json:"status"` // "listening" | "active"
+	Rooms     []string `json:"rooms,omitempty"`
+	LastSeen  string   `json:"last_seen"`
+}
+
+// Event is pushed over live SSE streams and wakes up MCP wait calls.
+type Event struct {
+	Type     string          `json:"type"` // "message" | "board" | "room" | "resolved" | "presence"
+	Room     string          `json:"room,omitempty"`
+	Message  *Message        `json:"message,omitempty"`
+	RoomInfo *RoomDetail     `json:"room_info,omitempty"`
+	Presence []PresenceEntry `json:"presence,omitempty"`
+}
+
+type presenceState struct {
+	name      string
+	role      string
+	lastSeen  time.Time
+	listeners map[int64][]string // subID -> watched rooms (empty = all)
+}
+
+type subscriber struct {
+	id        int64
+	principal *Principal
+	rooms     map[string]struct{} // empty = all allowed rooms
+	ch        chan Event
+}
+
+// Store owns persistent SQLite state, disk attachments, and the in-memory live hub.
+type Store struct {
+	db           *sql.DB
+	filesDir     string
+	maxFileBytes int64
+
+	hubMu       sync.Mutex
+	nextSubID   int64
+	subscribers map[int64]*subscriber
+	presence    map[string]*presenceState
+}
+
+// StoreOptions configures Store initialization.
+type StoreOptions struct {
+	DBPath       string
+	FilesDir     string
+	MaxFileBytes int64
+}
+
+// OpenStore opens (and migrates) the SQLite database and attachment directory.
+func OpenStore(opts StoreOptions) (*Store, error) {
+	if opts.DBPath == "" {
+		return nil, fmt.Errorf("%w: db path required", ErrInvalidInput)
+	}
+	if opts.FilesDir == "" {
+		opts.FilesDir = filepath.Join(filepath.Dir(opts.DBPath), "files")
+	}
+	if opts.MaxFileBytes <= 0 {
+		opts.MaxFileBytes = DefaultMaxFile
+	}
+	if err := os.MkdirAll(filepath.Dir(opts.DBPath), 0o755); err != nil {
+		return nil, fmt.Errorf("create db dir: %w", err)
+	}
+	if err := os.MkdirAll(opts.FilesDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create files dir: %w", err)
+	}
+
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", filepath.ToSlash(opts.DBPath))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	// Single connection keeps SQLite WAL completely immune to SQLITE_BUSY under concurrent goroutines.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if err := migrate(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	return &Store{
+		db:           db,
+		filesDir:     opts.FilesDir,
+		maxFileBytes: opts.MaxFileBytes,
+		subscribers:  make(map[int64]*subscriber),
+		presence:     make(map[string]*presenceState),
+	}, nil
+}
+
+// Close closes the underlying SQLite database.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func migrate(db *sql.DB) error {
+	const schema = `
+CREATE TABLE IF NOT EXISTS rooms (
+	name TEXT PRIMARY KEY,
+	topic TEXT NOT NULL DEFAULT '',
+	autonomy TEXT NOT NULL DEFAULT 'ask-on-major',
+	board TEXT NOT NULL DEFAULT '',
+	board_rev INTEGER NOT NULL DEFAULT 0,
+	board_updated_by TEXT NOT NULL DEFAULT '',
+	board_updated_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	room TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
+	author TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'chat',
+	body TEXT NOT NULL,
+	mentions_json TEXT NOT NULL DEFAULT '[]',
+	file_ids_json TEXT NOT NULL DEFAULT '[]',
+	resolved_by TEXT NOT NULL DEFAULT '',
+	resolved_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
+CREATE INDEX IF NOT EXISTS idx_messages_kind_resolved ON messages(kind, resolved_at);
+
+CREATE TABLE IF NOT EXISTS attachments (
+	id TEXT PRIMARY KEY,
+	room TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
+	uploader TEXT NOT NULL,
+	filename TEXT NOT NULL,
+	mime_type TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	sha256 TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_room ON attachments(room, created_at);
+
+CREATE TABLE IF NOT EXISTS cursors (
+	principal TEXT NOT NULL,
+	room TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
+	last_read_id INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (principal, room)
+);
+`
+	_, err := db.Exec(schema)
+	return err
+}
+
+func nowUTC() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// ValidAutonomy checks whether an autonomy mode string is accepted.
+func ValidAutonomy(v string) bool {
+	return v == AutonomyAutonomous || v == AutonomyAskOnMajor || v == AutonomyHandsOn
+}
+
+// ValidKind checks whether a message kind string is accepted.
+func ValidKind(v string) bool {
+	return v == KindChat || v == KindDecision || v == KindAskHuman
+}
+
+// IsSafeInlineImage returns true only for raster image MIME types safe to preview inline (never SVG/HTML).
+func IsSafeInlineImage(mimeType string) bool {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	switch base {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractMentions(body string) []string {
+	matches := mentionRe.FindAllStringSubmatch(body, -1)
+	seen := make(map[string]struct{}, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		h := strings.ToLower(m[1])
+		if _, ok := seen[h]; !ok {
+			seen[h] = struct{}{}
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func sanitizeFilename(name string) string {
+	name = strings.TrimSpace(name)
+	// Handle both Unix and Windows separators cleanly.
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = filepath.Base(name)
+	var b strings.Builder
+	for _, r := range name {
+		if unicode.IsControl(r) || r == '/' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.TrimSpace(b.String())
+	if clean == "" || clean == "." || clean == ".." {
+		clean = "attachment.bin"
+	}
+	if len(clean) > 160 {
+		ext := filepath.Ext(clean)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		clean = clean[:160-len(ext)] + ext
+	}
+	return clean
+}
+
+// Touch marks a principal as recently active in the in-memory presence map.
+func (s *Store) Touch(p *Principal) {
+	if p == nil {
+		return
+	}
+	s.hubMu.Lock()
+	st, ok := s.presence[p.Name]
+	if !ok {
+		st = &presenceState{
+			name:      p.Name,
+			role:      p.Role,
+			listeners: make(map[int64][]string),
+		}
+		s.presence[p.Name] = st
+	}
+	st.role = p.Role
+	st.lastSeen = time.Now().UTC()
+	s.hubMu.Unlock()
+}
+
+// Presence returns active/listening principals visible to caller p.
+func (s *Store) Presence(p *Principal) []PresenceEntry {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	return s.presenceLocked(p, "")
+}
+
+func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceEntry {
+	cutoff := time.Now().UTC().Add(-PresenceTTL)
+	out := make([]PresenceEntry, 0, len(s.presence))
+	for _, st := range s.presence {
+		listening := len(st.listeners) > 0
+		if !listening && st.lastSeen.Before(cutoff) {
+			continue
+		}
+		roomSet := make(map[string]struct{})
+		for _, rooms := range st.listeners {
+			for _, r := range rooms {
+				if viewer == nil || viewer.CanAccessRoom(r) {
+					roomSet[r] = struct{}{}
+				}
+			}
+		}
+		if filterRoom != "" {
+			if !listening {
+				continue
+			}
+			matches := false
+			for _, rooms := range st.listeners {
+				if len(rooms) == 0 || slices.Contains(rooms, filterRoom) {
+					matches = true
+					break
+				}
+			}
+			if !matches {
+				continue
+			}
+		}
+		rooms := make([]string, 0, len(roomSet))
+		for r := range roomSet {
+			rooms = append(rooms, r)
+		}
+		slices.Sort(rooms)
+		status := "active"
+		if listening {
+			status = "listening"
+		}
+		out = append(out, PresenceEntry{
+			Name:     st.name,
+			Role:     st.role,
+			Status:   status,
+			Rooms:    rooms,
+			LastSeen: st.lastSeen.Format(time.RFC3339),
+		})
+	}
+	slices.SortFunc(out, func(a, b PresenceEntry) int {
+		if a.Status != b.Status {
+			if a.Status == "listening" {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
+}
+
+// Subscribe listens for live events permitted for principal p.
+// If trackListening is true (used by MCP wait), the principal shows up as "listening" in presence.
+func (s *Store) Subscribe(p *Principal, rooms []string, trackListening bool) (<-chan Event, func()) {
+	ch := make(chan Event, 32)
+	roomMap := make(map[string]struct{}, len(rooms))
+	cleanRooms := make([]string, 0, len(rooms))
+	for _, r := range rooms {
+		if p.CanAccessRoom(r) {
+			if _, ok := roomMap[r]; !ok {
+				roomMap[r] = struct{}{}
+				cleanRooms = append(cleanRooms, r)
+			}
+		}
+	}
+
+	s.hubMu.Lock()
+	s.nextSubID++
+	id := s.nextSubID
+	s.subscribers[id] = &subscriber{
+		id:        id,
+		principal: p,
+		rooms:     roomMap,
+		ch:        ch,
+	}
+	if trackListening {
+		st, ok := s.presence[p.Name]
+		if !ok {
+			st = &presenceState{name: p.Name, role: p.Role, listeners: make(map[int64][]string)}
+			s.presence[p.Name] = st
+		}
+		st.role = p.Role
+		st.lastSeen = time.Now().UTC()
+		st.listeners[id] = cleanRooms
+	}
+	s.hubMu.Unlock()
+
+	if trackListening {
+		s.broadcastPresence()
+	}
+
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			s.hubMu.Lock()
+			delete(s.subscribers, id)
+			if trackListening {
+				if st, ok := s.presence[p.Name]; ok {
+					delete(st.listeners, id)
+					st.lastSeen = time.Now().UTC()
+				}
+			}
+			s.hubMu.Unlock()
+			if trackListening {
+				s.broadcastPresence()
+			}
+		})
+	}
+	return ch, cancel
+}
+
+func (s *Store) publish(ev Event) {
+	s.hubMu.Lock()
+	subs := make([]*subscriber, 0, len(s.subscribers))
+	for _, sub := range s.subscribers {
+		subs = append(subs, sub)
+	}
+	s.hubMu.Unlock()
+
+	for _, sub := range subs {
+		if ev.Room != "" {
+			if !sub.principal.CanAccessRoom(ev.Room) {
+				continue
+			}
+			if len(sub.rooms) > 0 {
+				if _, ok := sub.rooms[ev.Room]; !ok {
+					continue
+				}
+			}
+		}
+		select {
+		case sub.ch <- ev:
+		default:
+			// Drop if subscriber is stalled; client can re-sync via REST/read.
+		}
+	}
+}
+
+func (s *Store) broadcastPresence() {
+	s.hubMu.Lock()
+	type delivery struct {
+		ch chan Event
+		ev Event
+	}
+	deliveries := make([]delivery, 0, len(s.subscribers))
+	for _, sub := range s.subscribers {
+		ev := Event{
+			Type:     "presence",
+			Presence: s.presenceLocked(sub.principal, ""),
+		}
+		deliveries = append(deliveries, delivery{ch: sub.ch, ev: ev})
+	}
+	s.hubMu.Unlock()
+
+	for _, d := range deliveries {
+		select {
+		case d.ch <- d.ev:
+		default:
+		}
+	}
+}
+
+func (s *Store) ensureRoomTx(tx *sql.Tx, name string) error {
+	_, err := tx.Exec(
+		`INSERT OR IGNORE INTO rooms (name, topic, autonomy, board, board_rev, created_at) VALUES (?, '', ?, '', 0, ?)`,
+		name, AutonomyAskOnMajor, nowUTC(),
+	)
+	return err
+}
+
+// CreateOrUpdateRoom creates a room (or updates its topic/autonomy/initial board if new).
+func (s *Store) CreateOrUpdateRoom(p *Principal, name, topic, autonomy, initialBoard string) (RoomDetail, error) {
+	s.Touch(p)
+	if !ValidRoomName(name) {
+		return RoomDetail{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, name)
+	}
+	if !p.CanAccessRoom(name) || (!p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard) && !p.HasPerm(PermPost)) {
+		return RoomDetail{}, ErrForbidden
+	}
+	if autonomy == "" {
+		autonomy = AutonomyAskOnMajor
+	}
+	if !ValidAutonomy(autonomy) {
+		return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, autonomy)
+	}
+	if len(initialBoard) > MaxBoardBytes {
+		return RoomDetail{}, fmt.Errorf("%w: board exceeds %d bytes", ErrInvalidInput, MaxBoardBytes)
+	}
+	if len(topic) > 200 {
+		topic = topic[:200]
+	}
+
+	now := nowUTC()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM rooms WHERE name = ?`, name).Scan(&exists); err != nil {
+		return RoomDetail{}, err
+	}
+	if exists == 0 {
+		rev := int64(0)
+		updatedBy, updatedAt := "", ""
+		if initialBoard != "" {
+			rev = 1
+			updatedBy = p.Name
+			updatedAt = now
+		}
+		_, err = tx.Exec(
+			`INSERT INTO rooms (name, topic, autonomy, board, board_rev, board_updated_by, board_updated_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			name, topic, autonomy, initialBoard, rev, updatedBy, updatedAt, now,
+		)
+		if err != nil {
+			return RoomDetail{}, err
+		}
+	} else {
+		if !p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard) {
+			return RoomDetail{}, ErrForbidden
+		}
+		_, err = tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, topic, autonomy, name)
+		if err != nil {
+			return RoomDetail{}, err
+		}
+	}
+
+	detail, err := getRoomDetailTx(tx, name)
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RoomDetail{}, err
+	}
+
+	s.publish(Event{Type: "room", Room: name, RoomInfo: &detail})
+	return detail, nil
+}
+
+// UpdateRoomSettings updates topic and/or autonomy on an existing room.
+func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, autonomy *string) (RoomDetail, error) {
+	s.Touch(p)
+	if !ValidRoomName(name) {
+		return RoomDetail{}, fmt.Errorf("%w: invalid room name", ErrInvalidInput)
+	}
+	if !p.CanAccessRoom(name) || (!p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard)) {
+		return RoomDetail{}, ErrForbidden
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	detail, err := getRoomDetailTx(tx, name)
+	if err != nil {
+		return RoomDetail{}, err
+	}
+	newTopic := detail.Topic
+	if topic != nil {
+		newTopic = strings.TrimSpace(*topic)
+		if len(newTopic) > 200 {
+			newTopic = newTopic[:200]
+		}
+	}
+	newAutonomy := detail.Autonomy
+	if autonomy != nil && *autonomy != "" {
+		if !ValidAutonomy(*autonomy) {
+			return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *autonomy)
+		}
+		newAutonomy = *autonomy
+	}
+	if _, err := tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, newTopic, newAutonomy, name); err != nil {
+		return RoomDetail{}, err
+	}
+	detail.Topic = newTopic
+	detail.Autonomy = newAutonomy
+	if err := tx.Commit(); err != nil {
+		return RoomDetail{}, err
+	}
+	s.publish(Event{Type: "room", Room: name, RoomInfo: &detail})
+	return detail, nil
+}
+
+func getRoomDetailTx(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, name string) (RoomDetail, error) {
+	var d RoomDetail
+	err := q.QueryRow(
+		`SELECT name, topic, autonomy, board, board_rev, board_updated_by, board_updated_at, created_at FROM rooms WHERE name = ?`,
+		name,
+	).Scan(&d.Name, &d.Topic, &d.Autonomy, &d.Board, &d.BoardRev, &d.BoardUpdatedBy, &d.BoardUpdatedAt, &d.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RoomDetail{}, ErrNotFound
+	}
+	return d, err
+}
+
+// ListRooms lists all rooms visible to p with unread counts, open questions, and active agents.
+func (s *Store) ListRooms(p *Principal) ([]RoomSummary, error) {
+	s.Touch(p)
+	if !p.HasPerm(PermRead) {
+		return nil, ErrForbidden
+	}
+
+	rows, err := s.db.Query(`
+SELECT
+	r.name,
+	r.topic,
+	r.autonomy,
+	r.board_rev,
+	r.board_updated_by,
+	r.board_updated_at,
+	COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) AS last_msg_id,
+	COALESCE((SELECT m.created_at FROM messages m WHERE m.room = r.name ORDER BY m.id DESC LIMIT 1), '') AS last_msg_at,
+	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0)), 0) AS unread_cnt,
+	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.kind = 'ask_human' AND m.resolved_at = ''), 0) AS open_q
+FROM rooms r
+LEFT JOIN cursors c ON c.room = r.name AND c.principal = ?
+ORDER BY COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) DESC, r.name ASC
+`, p.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	s.hubMu.Lock()
+	out := make([]RoomSummary, 0)
+	for rows.Next() {
+		var r RoomSummary
+		if err := rows.Scan(
+			&r.Name, &r.Topic, &r.Autonomy, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt,
+			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.OpenQuestions,
+		); err != nil {
+			s.hubMu.Unlock()
+			return nil, err
+		}
+		if !p.CanAccessRoom(r.Name) {
+			continue
+		}
+		r.ActiveAgents = s.presenceLocked(p, r.Name)
+		out = append(out, r)
+	}
+	s.hubMu.Unlock()
+	return out, rows.Err()
+}
+
+// ListOpenQuestions returns unresolved ask_human messages across all rooms visible to p.
+func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
+	s.Touch(p)
+	if !p.HasPerm(PermRead) {
+		return nil, ErrForbidden
+	}
+	rows, err := s.db.Query(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+FROM messages
+WHERE kind = 'ask_human' AND resolved_at = ''
+ORDER BY id DESC
+LIMIT 100
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	msgs, err := s.scanMessages(rows, p)
+	return msgs, err
+}
+
+// ReadRoom reads messages from a room. If sinceID is nil, reads strictly after the principal's saved cursor.
+// When advanceCursor is true, monotonically advances the cursor to the highest returned message ID.
+func (s *Store) ReadRoom(p *Principal, room string, sinceID *int64, limit int, advanceCursor bool) (ReadResult, error) {
+	s.Touch(p)
+	if !ValidRoomName(room) {
+		return ReadResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.CanAccessRoom(room) || !p.HasPerm(PermRead) {
+		return ReadResult{}, ErrForbidden
+	}
+	if limit <= 0 {
+		limit = DefaultReadLim
+	}
+	if limit > MaxReadLimit {
+		limit = MaxReadLimit
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ReadResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	detail, err := getRoomDetailTx(tx, room)
+	if err != nil {
+		return ReadResult{}, err
+	}
+
+	var savedCursor int64
+	_ = tx.QueryRow(`SELECT last_read_id FROM cursors WHERE principal = ? AND room = ?`, p.Name, room).Scan(&savedCursor)
+
+	effectiveSince := savedCursor
+	if sinceID != nil {
+		effectiveSince = *sinceID
+	}
+
+	rows, err := tx.Query(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+FROM messages
+WHERE room = ? AND id > ?
+ORDER BY id ASC
+LIMIT ?
+`, room, effectiveSince, limit+1)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	msgs, err := scanMessagesWithDB(tx, rows, p)
+	_ = rows.Close()
+	if err != nil {
+		return ReadResult{}, err
+	}
+
+	hasMore := false
+	if len(msgs) > limit {
+		hasMore = true
+		msgs = msgs[:limit]
+	}
+
+	newCursor := savedCursor
+	if advanceCursor && len(msgs) > 0 {
+		lastID := msgs[len(msgs)-1].ID
+		if lastID > newCursor {
+			newCursor = lastID
+			_, err = tx.Exec(`
+INSERT INTO cursors (principal, room, last_read_id, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(principal, room) DO UPDATE SET
+	last_read_id = MAX(cursors.last_read_id, excluded.last_read_id),
+	updated_at = excluded.updated_at
+`, p.Name, room, newCursor, nowUTC())
+			if err != nil {
+				return ReadResult{}, err
+			}
+		}
+	}
+
+	var openAsks int64
+	_ = tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks)
+
+	if err := tx.Commit(); err != nil {
+		return ReadResult{}, err
+	}
+	return ReadResult{
+		Room:     detail,
+		Messages: msgs,
+		Cursor:   newCursor,
+		HasMore:  hasMore,
+		OpenAsks: openAsks,
+	}, nil
+}
+
+// PostInput holds parameters for PostMessage.
+type PostInput struct {
+	Room       string
+	Body       string
+	Kind       string
+	FileIDs    []string
+	ResolvesID int64
+}
+
+// PostMessage appends a message to a room (creating the room automatically if allowed by ACL).
+func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
+	s.Touch(p)
+	if !ValidRoomName(in.Room) {
+		return Message{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, in.Room)
+	}
+	if !p.CanAccessRoom(in.Room) || !p.HasPerm(PermPost) {
+		return Message{}, ErrForbidden
+	}
+	body := strings.TrimSpace(in.Body)
+	if body == "" && len(in.FileIDs) == 0 {
+		return Message{}, fmt.Errorf("%w: message body or file_ids required", ErrInvalidInput)
+	}
+	if len(body) > MaxMessageBytes {
+		return Message{}, fmt.Errorf("%w: body exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
+	}
+	kind := strings.TrimSpace(in.Kind)
+	if kind == "" {
+		kind = KindChat
+	}
+	if !ValidKind(kind) {
+		return Message{}, fmt.Errorf("%w: invalid kind %q (expected chat|decision|ask_human)", ErrInvalidInput, kind)
+	}
+
+	// Deduplicate file IDs preserving order.
+	fileIDs := make([]string, 0, len(in.FileIDs))
+	seenFiles := make(map[string]struct{}, len(in.FileIDs))
+	for _, fid := range in.FileIDs {
+		fid = strings.TrimSpace(fid)
+		if fid == "" {
+			continue
+		}
+		if _, ok := seenFiles[fid]; !ok {
+			seenFiles[fid] = struct{}{}
+			fileIDs = append(fileIDs, fid)
+		}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := s.ensureRoomTx(tx, in.Room); err != nil {
+		return Message{}, err
+	}
+
+	// Verify every attached file exists and belongs to the same room (prevents cross-room leaks).
+	attachments := make([]AttachmentMeta, 0, len(fileIDs))
+	for _, fid := range fileIDs {
+		att, err := getAttachmentTx(tx, fid)
+		if err != nil {
+			return Message{}, fmt.Errorf("%w: attachment %q not found", ErrInvalidInput, fid)
+		}
+		if att.Room != in.Room {
+			return Message{}, fmt.Errorf("%w: attachment %q belongs to another room", ErrForbidden, fid)
+		}
+		attachments = append(attachments, att)
+	}
+
+	mentions := extractMentions(body)
+	mentionsJSON, _ := json.Marshal(mentions)
+	fileIDsJSON, _ := json.Marshal(fileIDs)
+	now := nowUTC()
+
+	res, err := tx.Exec(`
+INSERT INTO messages (room, author, kind, body, mentions_json, file_ids_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+`, in.Room, p.Name, kind, body, string(mentionsJSON), string(fileIDsJSON), now)
+	if err != nil {
+		return Message{}, err
+	}
+	msgID, err := res.LastInsertId()
+	if err != nil {
+		return Message{}, err
+	}
+
+	// Advance author's own cursor so they don't immediately re-read their own message.
+	_, err = tx.Exec(`
+INSERT INTO cursors (principal, room, last_read_id, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(principal, room) DO UPDATE SET
+	last_read_id = MAX(cursors.last_read_id, excluded.last_read_id),
+	updated_at = excluded.updated_at
+`, p.Name, in.Room, msgID, now)
+	if err != nil {
+		return Message{}, err
+	}
+
+	var resolvedMsg *Message
+	if in.ResolvesID > 0 {
+		updated, err := resolveMessageTx(tx, p, in.Room, in.ResolvesID, now)
+		if err == nil && updated != nil {
+			resolvedMsg = updated
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+
+	msg := Message{
+		ID:          msgID,
+		Room:        in.Room,
+		Author:      p.Name,
+		Kind:        kind,
+		Body:        body,
+		Mentions:    mentions,
+		Attachments: attachments,
+		CreatedAt:   now,
+	}
+	s.publish(Event{Type: "message", Room: in.Room, Message: &msg})
+	if resolvedMsg != nil {
+		s.publish(Event{Type: "resolved", Room: in.Room, Message: resolvedMsg})
+	}
+	return msg, nil
+}
+
+// ResolveMessage marks an ask_human message resolved (or re-opens if reopen=true).
+func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Message, error) {
+	s.Touch(p)
+	if messageID <= 0 {
+		return Message{}, fmt.Errorf("%w: invalid message id", ErrInvalidInput)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var room string
+	err = tx.QueryRow(`SELECT room FROM messages WHERE id = ?`, messageID).Scan(&room)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	if !p.CanAccessRoom(room) || (!p.HasPerm(PermPost) && !p.HasPerm(PermAdmin)) {
+		return Message{}, ErrForbidden
+	}
+
+	if reopen {
+		_, err = tx.Exec(`UPDATE messages SET resolved_by = '', resolved_at = '' WHERE id = ?`, messageID)
+	} else {
+		_, err = tx.Exec(`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ?`, p.Name, nowUTC(), messageID)
+	}
+	if err != nil {
+		return Message{}, err
+	}
+
+	msg, err := getMessageByIDTx(tx, messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	s.publish(Event{Type: "resolved", Room: room, Message: &msg})
+	return msg, nil
+}
+
+func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
+	res, err := tx.Exec(
+		`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND room = ? AND resolved_at = ''`,
+		p.Name, now, messageID, room,
+	)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return nil, nil
+	}
+	m, err := getMessageByIDTx(tx, messageID)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// UpdateBoard atomically updates the pinned Markdown board using optimistic concurrency (expectedRev).
+func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int64, topic *string) (BoardUpdateResult, error) {
+	s.Touch(p)
+	if !ValidRoomName(room) {
+		return BoardUpdateResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.CanAccessRoom(room) || !p.HasPerm(PermBoard) {
+		return BoardUpdateResult{}, ErrForbidden
+	}
+	if len(content) > MaxBoardBytes {
+		return BoardUpdateResult{}, fmt.Errorf("%w: board exceeds %d bytes", ErrInvalidInput, MaxBoardBytes)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return BoardUpdateResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := s.ensureRoomTx(tx, room); err != nil {
+		return BoardUpdateResult{}, err
+	}
+
+	now := nowUTC()
+	var res sql.Result
+	if topic != nil {
+		cleanTopic := strings.TrimSpace(*topic)
+		if len(cleanTopic) > 200 {
+			cleanTopic = cleanTopic[:200]
+		}
+		res, err = tx.Exec(`
+UPDATE rooms
+SET board = ?, board_rev = board_rev + 1, board_updated_by = ?, board_updated_at = ?, topic = ?
+WHERE name = ? AND board_rev = ?
+`, content, p.Name, now, cleanTopic, room, expectedRev)
+	} else {
+		res, err = tx.Exec(`
+UPDATE rooms
+SET board = ?, board_rev = board_rev + 1, board_updated_by = ?, board_updated_at = ?
+WHERE name = ? AND board_rev = ?
+`, content, p.Name, now, room, expectedRev)
+	}
+	if err != nil {
+		return BoardUpdateResult{}, err
+	}
+
+	affected, _ := res.RowsAffected()
+	detail, err := getRoomDetailTx(tx, room)
+	if err != nil {
+		return BoardUpdateResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return BoardUpdateResult{}, err
+	}
+
+	if affected == 0 {
+		return BoardUpdateResult{OK: false, Conflict: true, Room: detail}, nil
+	}
+
+	s.publish(Event{Type: "board", Room: room, RoomInfo: &detail})
+	return BoardUpdateResult{OK: true, Room: detail}, nil
+}
+
+// SaveAttachment stores raw file bytes on disk and records metadata in SQLite.
+func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, data []byte) (AttachmentMeta, error) {
+	s.Touch(p)
+	if !ValidRoomName(room) {
+		return AttachmentMeta{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if !p.CanAccessRoom(room) || !p.HasPerm(PermPost) {
+		return AttachmentMeta{}, ErrForbidden
+	}
+	if int64(len(data)) > s.maxFileBytes {
+		return AttachmentMeta{}, fmt.Errorf("%w: max %d bytes", ErrFileTooLarge, s.maxFileBytes)
+	}
+	if len(data) == 0 {
+		return AttachmentMeta{}, fmt.Errorf("%w: empty file", ErrInvalidInput)
+	}
+
+	cleanName := sanitizeFilename(filename)
+	mimeType = strings.TrimSpace(mimeType)
+	if mimeType == "" {
+		if ext := filepath.Ext(cleanName); ext != "" {
+			mimeType = mime.TypeByExtension(ext)
+		}
+		if mimeType == "" {
+			mimeType = http.DetectContentType(data)
+		}
+	}
+	// Strip MIME parameters for cleaner display while keeping main type.
+	if mediaType, _, err := mime.ParseMediaType(mimeType); err == nil && mediaType != "" {
+		mimeType = mediaType
+	}
+
+	idBytes := make([]byte, 12)
+	if _, err := rand.Read(idBytes); err != nil {
+		return AttachmentMeta{}, err
+	}
+	id := "f_" + hex.EncodeToString(idBytes)
+
+	sum := sha256.Sum256(data)
+	shaHex := hex.EncodeToString(sum[:])
+
+	diskPath := filepath.Join(s.filesDir, id)
+	if err := os.WriteFile(diskPath, data, 0o600); err != nil {
+		return AttachmentMeta{}, fmt.Errorf("write attachment: %w", err)
+	}
+
+	now := nowUTC()
+	tx, err := s.db.Begin()
+	if err != nil {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := s.ensureRoomTx(tx, room); err != nil {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, err
+	}
+	_, err = tx.Exec(`
+INSERT INTO attachments (id, room, uploader, filename, mime_type, size_bytes, sha256, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, id, room, p.Name, cleanName, mimeType, len(data), shaHex, now)
+	if err != nil {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		_ = os.Remove(diskPath)
+		return AttachmentMeta{}, err
+	}
+
+	return AttachmentMeta{
+		ID:        id,
+		Room:      room,
+		Uploader:  p.Name,
+		Filename:  cleanName,
+		MIMEType:  mimeType,
+		SizeBytes: int64(len(data)),
+		SHA256:    shaHex,
+		CreatedAt: now,
+		IsImage:   IsSafeInlineImage(mimeType),
+	}, nil
+}
+
+// GetAttachment enforces room ACL and returns metadata + raw bytes for a file ID.
+func (s *Store) GetAttachment(p *Principal, fileID string) (AttachmentMeta, []byte, error) {
+	s.Touch(p)
+	if !p.HasPerm(PermRead) {
+		return AttachmentMeta{}, nil, ErrForbidden
+	}
+	if !strings.HasPrefix(fileID, "f_") || len(fileID) != 26 {
+		return AttachmentMeta{}, nil, ErrNotFound
+	}
+	meta, err := getAttachmentTx(s.db, fileID)
+	if err != nil {
+		return AttachmentMeta{}, nil, err
+	}
+	if !p.CanAccessRoom(meta.Room) {
+		return AttachmentMeta{}, nil, ErrForbidden
+	}
+	data, err := os.ReadFile(filepath.Join(s.filesDir, meta.ID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return AttachmentMeta{}, nil, ErrNotFound
+		}
+		return AttachmentMeta{}, nil, err
+	}
+	return meta, data, nil
+}
+
+// WaitResult is returned by WaitForMessages.
+type WaitResult struct {
+	TimedOut bool      `json:"timed_out"`
+	Messages []Message `json:"messages"`
+}
+
+// WaitForMessages blocks until at least one new unread message arrives in the watched rooms,
+// or until timeout/context cancellation. Subscribes before querying to eliminate missed-event races.
+func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []string, timeout time.Duration) (WaitResult, error) {
+	s.Touch(p)
+	if !p.HasPerm(PermRead) {
+		return WaitResult{}, ErrForbidden
+	}
+	for _, r := range rooms {
+		if !ValidRoomName(r) {
+			return WaitResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, r)
+		}
+		if !p.CanAccessRoom(r) {
+			return WaitResult{}, ErrForbidden
+		}
+	}
+	if timeout < time.Second {
+		timeout = time.Second
+	}
+	if timeout > 55*time.Second {
+		timeout = 55 * time.Second
+	}
+
+	// Subscribe BEFORE checking DB so no concurrent post slips between check and wait.
+	ch, cancel := s.Subscribe(p, rooms, true)
+	defer cancel()
+
+	// Immediate check for already-unread messages.
+	if unread, err := s.fetchUnreadAcrossRooms(p, rooms); err == nil && len(unread) > 0 {
+		return WaitResult{TimedOut: false, Messages: unread}, nil
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
+		case <-timer.C:
+			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
+		case ev := <-ch:
+			if ev.Type == "message" && ev.Message != nil && ev.Message.Author != p.Name {
+				return WaitResult{TimedOut: false, Messages: []Message{*ev.Message}}, nil
+			}
+		}
+	}
+}
+
+func (s *Store) fetchUnreadAcrossRooms(p *Principal, filterRooms []string) ([]Message, error) {
+	rows, err := s.db.Query(`
+SELECT m.id, m.room, m.author, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.created_at
+FROM messages m
+LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
+WHERE m.id > COALESCE(c.last_read_id, 0)
+ORDER BY m.id ASC
+LIMIT 50
+`, p.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	all, err := s.scanMessages(rows, p)
+	if err != nil {
+		return nil, err
+	}
+	if len(filterRooms) == 0 {
+		return all, nil
+	}
+	filtered := make([]Message, 0, len(all))
+	for _, m := range all {
+		if slices.Contains(filterRooms, m.Room) {
+			filtered = append(filtered, m)
+		}
+	}
+	return filtered, nil
+}
+
+type queryRower interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func getAttachmentTx(q queryRower, id string) (AttachmentMeta, error) {
+	var a AttachmentMeta
+	err := q.QueryRow(
+		`SELECT id, room, uploader, filename, mime_type, size_bytes, sha256, created_at FROM attachments WHERE id = ?`,
+		id,
+	).Scan(&a.ID, &a.Room, &a.Uploader, &a.Filename, &a.MIMEType, &a.SizeBytes, &a.SHA256, &a.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AttachmentMeta{}, ErrNotFound
+	}
+	if err != nil {
+		return AttachmentMeta{}, err
+	}
+	a.IsImage = IsSafeInlineImage(a.MIMEType)
+	return a, nil
+}
+
+func getMessageByIDTx(q queryRower, id int64) (Message, error) {
+	var m Message
+	var mentionsRaw, fileIDsRaw string
+	err := q.QueryRow(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+FROM messages WHERE id = ?
+`, id).Scan(&m.ID, &m.Room, &m.Author, &m.Kind, &m.Body, &mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	_ = json.Unmarshal([]byte(mentionsRaw), &m.Mentions)
+	var fileIDs []string
+	_ = json.Unmarshal([]byte(fileIDsRaw), &fileIDs)
+	for _, fid := range fileIDs {
+		if att, err := getAttachmentTx(q, fid); err == nil {
+			m.Attachments = append(m.Attachments, att)
+		}
+	}
+	return m, nil
+}
+
+func (s *Store) scanMessages(rows *sql.Rows, p *Principal) ([]Message, error) {
+	return scanMessagesWithDB(s.db, rows, p)
+}
+
+func scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, error) {
+	out := make([]Message, 0)
+	var rawFileIDs [][]string
+	for rows.Next() {
+		var m Message
+		var mentionsRaw, fileIDsRaw string
+		if err := rows.Scan(
+			&m.ID, &m.Room, &m.Author, &m.Kind, &m.Body,
+			&mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if p != nil && !p.CanAccessRoom(m.Room) {
+			continue
+		}
+		_ = json.Unmarshal([]byte(mentionsRaw), &m.Mentions)
+		var fids []string
+		_ = json.Unmarshal([]byte(fileIDsRaw), &fids)
+		out = append(out, m)
+		rawFileIDs = append(rawFileIDs, fids)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Resolve attachment metadata after rows iteration finishes (required for single-conn SQLite).
+	for i, fids := range rawFileIDs {
+		for _, fid := range fids {
+			if att, err := getAttachmentTx(q, fid); err == nil {
+				out[i].Attachments = append(out[i].Attachments, att)
+			}
+		}
+	}
+	return out, nil
+}

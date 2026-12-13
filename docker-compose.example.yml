@@ -1,0 +1,20 @@
+# Example one-command deployment with Docker Compose.
+# First initialize tokens once:
+#   docker compose run --rm piin init --data /data
+# Then start:
+#   docker compose up -d
+
+services:
+  piin:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Bind loopback by default when fronting with Caddy, Tailscale Serve, or Cloudflare Tunnel.
+      # Change to "8765:8765" to expose on your LAN / Tailscale IP directly.
+      - "127.0.0.1:8765:8765"
+    environment:
+      PIIN_ADDR: ":8765"
+      PIIN_DATA: "/data"
+      PIIN_MAX_FILE_MB: "10"
+    volumes:
+      - ./data:/data

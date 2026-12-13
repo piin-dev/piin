@@ -1,0 +1,23 @@
+# Local runtime data & secrets (never commit!)
+data/
+*.db
+*.db-wal
+*.db-shm
+tokens.json
+.env
+
+# Build outputs
+/bin/
+/dist/
+/piin
+/piin.exe
+*.exe
+*.test
+*.out
+coverage.txt
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

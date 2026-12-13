@@ -1,0 +1,32 @@
+{
+  "tokens": [
+    {
+      "name": "owner",
+      "role": "human",
+      "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_INIT",
+      "rooms": ["*"],
+      "perms": ["read", "post", "board", "admin"]
+    },
+    {
+      "name": "claude",
+      "role": "agent",
+      "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_INIT",
+      "rooms": ["*"],
+      "perms": ["read", "post", "board"]
+    },
+    {
+      "name": "codex",
+      "role": "agent",
+      "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_INIT",
+      "rooms": ["*"],
+      "perms": ["read", "post", "board"]
+    },
+    {
+      "name": "bot",
+      "role": "agent",
+      "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_INIT",
+      "rooms": ["feedback"],
+      "perms": ["read", "post"]
+    }
+  ]
+}
