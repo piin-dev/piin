@@ -43,6 +43,14 @@ func main() {
 		if err := runToken(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "stats":
+		if err := runStats(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	case "prune":
+		if err := runPrune(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("piin %s\n", piin.ServerVersion)
 	case "help", "-h", "--help":
@@ -72,6 +80,15 @@ Usage:
 
   piin token list [--data ./data]
       List configured principals, roles, room ACLs, and permissions.
+
+  piin token revoke --name <handle> [--data ./data]
+      Revoke a principal's Bearer token (hot-reloads in a running server without restart).
+
+  piin stats [--data ./data] [--max-storage-mb 512]
+      Show room/message counts and SQLite, WAL, and attachment disk usage.
+
+  piin prune [--data ./data] [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]
+      Clean up unreferenced orphan attachments and optionally prune old messages (preserves open ask_human).
 
   piin version
       Print version.
@@ -227,9 +244,10 @@ func runServe(args []string) error {
 	}
 	defer store.Close()
 
-	// Root context cancels active SSE & MCP wait streams immediately on shutdown so exit is instant and clean.
+	// Root context cancels active SSE, MCP wait streams, and background orphan GC on shutdown.
 	rootCtx, cancelRoot := context.WithCancel(context.Background())
 	defer cancelRoot()
+	store.StartOrphanGC(rootCtx, 6*time.Hour, 24*time.Hour)
 
 	srv := &http.Server{
 		Addr:              *addr,
@@ -274,7 +292,7 @@ func runServe(args []string) error {
 
 func runToken(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: piin token <create|list> [flags]")
+		return errors.New("usage: piin token <create|list|revoke> [flags]")
 	}
 	switch args[0] {
 	case "create":
@@ -386,9 +404,143 @@ func runToken(args []string) error {
 		}
 		return nil
 
+	case "revoke":
+		fs := flag.NewFlagSet("token revoke", flag.ExitOnError)
+		name := fs.String("name", "", "principal handle to revoke")
+		dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
+		tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json")
+		_ = fs.Parse(args[1:])
+
+		handle := strings.ToLower(strings.TrimSpace(*name))
+		if handle == "" {
+			return errors.New("--name is required")
+		}
+		tPath := *tokensPath
+		if tPath == "" {
+			tPath = filepath.Join(*dataDir, "tokens.json")
+		}
+		raw, err := os.ReadFile(tPath)
+		if err != nil {
+			return err
+		}
+		var tf piin.TokensFile
+		if err := json.Unmarshal(raw, &tf); err != nil {
+			return fmt.Errorf("parse %s: %w", tPath, err)
+		}
+		kept := make([]piin.TokenRecord, 0, len(tf.Tokens))
+		found := false
+		for _, r := range tf.Tokens {
+			if strings.ToLower(strings.TrimSpace(r.Name)) == handle {
+				found = true
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if !found {
+			return fmt.Errorf("principal %q not found in %s", handle, tPath)
+		}
+		if len(kept) == 0 {
+			return errors.New("refusing to revoke the last remaining token in tokens.json")
+		}
+		if err := writeTokensAtomic(tPath, piin.TokensFile{Tokens: kept}); err != nil {
+			return err
+		}
+		fmt.Printf("Revoked token for %s. Running piin servers will reject it immediately.\n", handle)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown token subcommand %q (expected create or list)", args[0])
+		return fmt.Errorf("unknown token subcommand %q (expected create, list, or revoke)", args[0])
 	}
+}
+
+func runStats(args []string) error {
+	fs := flag.NewFlagSet("stats", flag.ExitOnError)
+	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
+	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "storage quota reference in MiB")
+	_ = fs.Parse(args)
+
+	store, err := piin.OpenStore(piin.StoreOptions{
+		DBPath:          filepath.Join(*dataDir, "piin.db"),
+		FilesDir:        filepath.Join(*dataDir, "files"),
+		MaxStorageBytes: int64(*maxStorageMB) * 1024 * 1024,
+	})
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	st, err := store.Stats()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Piin storage stats (%s):\n", *dataDir)
+	fmt.Printf("  Rooms:        %d\n", st.Rooms)
+	fmt.Printf("  Messages:     %d (%d open ask_human)\n", st.Messages, st.OpenQuestions)
+	fmt.Printf("  Attachments:  %d (%.2f MiB / %.0f MiB quota)\n", st.Attachments, float64(st.AttachmentBytes)/(1024*1024), float64(st.MaxStorageBytes)/(1024*1024))
+	fmt.Printf("  SQLite DB:    %.2f MiB (WAL: %.2f MiB)\n", float64(st.DBBytes)/(1024*1024), float64(st.WALBytes)/(1024*1024))
+	return nil
+}
+
+func runPrune(args []string) error {
+	fs := flag.NewFlagSet("prune", flag.ExitOnError)
+	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
+	olderThan := fs.String("older-than", "", "optional age threshold for pruning old messages (e.g. 30d, 720h); preserves open ask_human")
+	orphanAge := fs.String("orphan-age", "24h", "minimum age of unreferenced orphan attachments to remove (0 = all unreferenced)")
+	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting")
+	vacuum := fs.Bool("vacuum", false, "run WAL checkpoint + VACUUM after pruning to shrink piin.db on disk")
+	_ = fs.Parse(args)
+
+	var msgDur, orphDur time.Duration
+	var err error
+	if strings.TrimSpace(*olderThan) != "" {
+		msgDur, err = parseHumanDuration(*olderThan)
+		if err != nil {
+			return fmt.Errorf("invalid --older-than %q: %w", *olderThan, err)
+		}
+	}
+	if strings.TrimSpace(*orphanAge) != "" && strings.TrimSpace(*orphanAge) != "0" {
+		orphDur, err = parseHumanDuration(*orphanAge)
+		if err != nil {
+			return fmt.Errorf("invalid --orphan-age %q: %w", *orphanAge, err)
+		}
+	}
+
+	store, err := piin.OpenStore(piin.StoreOptions{
+		DBPath:   filepath.Join(*dataDir, "piin.db"),
+		FilesDir: filepath.Join(*dataDir, "files"),
+	})
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	rep, err := store.Prune(piin.PruneOptions{
+		OrphanOlderThan:   orphDur,
+		MessagesOlderThan: msgDur,
+		DryRun:            *dryRun,
+		Vacuum:            *vacuum,
+	})
+	if err != nil {
+		return err
+	}
+	prefix := "Pruned"
+	if *dryRun {
+		prefix = "Would prune"
+	}
+	fmt.Printf("%s %d messages and %d attachments (%.2f MiB reclaimed).\n", prefix, rep.PrunedMessages, rep.PrunedAttachments, float64(rep.FreedBytes)/(1024*1024))
+	return nil
+}
+
+func parseHumanDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if strings.HasSuffix(s, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
+		if err != nil || days < 0 {
+			return 0, errors.New("expected non-negative integer days like 30d")
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
 }
 
 // writeTokensAtomic writes via a unique temp file, fsyncs, and retries rename briefly for Windows file-sharing locks.

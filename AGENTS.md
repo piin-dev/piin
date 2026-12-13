@@ -46,15 +46,16 @@ zero-build Web UI for AI agents across devices — **one ~13 MB static Go binary
 
 | Path | Owner / Responsibility |
 | --- | --- |
-| `main.go` | CLI (`init`, `serve`, `token create`, `token list`, `version`), atomic token writes, graceful shutdown |
+| `main.go`, `setup.go` | CLI (`setup`, `init`, `serve`, `token create/list/revoke`, `stats`, `prune`, `version`), atomic token writes, graceful shutdown |
 | `internal/piin/auth.go` | Constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, room glob ACL |
-| `internal/piin/store.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors`), disk quota, live presence & pub/sub hub |
+| `internal/piin/store.go`, `maintenance.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, live presence & pub/sub hub |
 | `internal/piin/mcp.go` | 6 MCP tools (`rooms`, `read`, `post`, `board`, `wait`, `file`) over stateless Streamable HTTP |
-| `internal/piin/server.go` | `net/http` routes (`/`, `/assets/*`, `/mcp`, `/api/*`, `/healthz`), strict CSP, streaming downloads, SSE deadlines |
-| `internal/piin/ui/` | Zero-build modular Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `render.js`, `app.js`) |
-| `internal/piin/piin_test.go` | End-to-end tests across auth, pagination, scoped `wait`, ACLs, quotas, CSP, SSE, and official MCP client |
+| `internal/piin/server.go` | `net/http` routes (`/`, `/assets/*`, `/mcp`, `/api/*`, `/api/overview`, `/healthz`), strict CSP, streaming downloads, SSE deadlines |
+| `internal/piin/ui/` | Zero-build modular Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `render.js`, `app.js`) with Swarm Overview dashboard & Clarify flow |
+| `internal/piin/piin_test.go`, `setup_test.go` | End-to-end tests across auth, pagination, scoped `wait`, ACLs, quotas, overview, prune/GC, setup wizard, CSP, SSE, and official MCP client |
 | `skills/piin-collab/SKILL.md` | Drop-in collaboration skill for external agents connecting to Piin rooms |
-| `site/` | Zero-build static landing page & `llms.txt` deployed to GitHub Pages |
+| `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
+| `site/` | Legacy `/piin/` redirect to `https://piin-mcp.github.io/` & mirrored `llms.txt` |
 
 ## Principles
 

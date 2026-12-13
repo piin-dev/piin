@@ -202,6 +202,7 @@ func (sub *subscriber) signalOverflow() {
 // Store owns persistent SQLite state, disk attachments, and the in-memory live hub.
 type Store struct {
 	db              *sql.DB
+	dbPath          string
 	filesDir        string
 	maxFileBytes    int64
 	maxStorageBytes int64
@@ -241,7 +242,7 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 		return nil, fmt.Errorf("create files dir: %w", err)
 	}
 
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", filepath.ToSlash(opts.DBPath))
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)", filepath.ToSlash(opts.DBPath))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -257,6 +258,7 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 
 	return &Store{
 		db:              db,
+		dbPath:          opts.DBPath,
 		filesDir:        opts.FilesDir,
 		maxFileBytes:    opts.MaxFileBytes,
 		maxStorageBytes: opts.MaxStorageBytes,
@@ -265,8 +267,9 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 	}, nil
 }
 
-// Close closes the underlying SQLite database.
+// Close checkpoints WAL cleanly to keep disk usage bounded and closes SQLite.
 func (s *Store) Close() error {
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	return s.db.Close()
 }
 

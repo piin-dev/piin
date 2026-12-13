@@ -19,9 +19,10 @@
   <rect x=".5" y=".5" width="959" height="239" rx="15.5" fill="none" stroke="#2F2C28"/>
 
   <rect x="56" y="56" width="64" height="64" rx="16" fill="#E5794F"/>
-  <g transform="translate(56 56) scale(2.6667)" fill="#1A0D07">
-    <rect x="6.5" y="4.5" width="11" height="3.5" rx="1.75"/>
-    <path d="M6.5 10h4v7.5a2 2 0 0 1-4 0zM13.5 10h4v7.5a2 2 0 0 1-4 0z"/>
+  <g transform="translate(65 65) scale(1.92)" fill="#1A0D07">
+    <g transform="rotate(42 12 12)">
+      <path fill-rule="evenodd" d="M7.2 3.2h9.6a1.8 1.8 0 0 1 0 3.6h-.9l1.3 5.8h1a1.7 1.7 0 0 1 0 3.4h-4.7L12 21.5 10.5 16H5.8a1.7 1.7 0 0 1 0-3.4h1l1.3-5.8h-.9a1.8 1.8 0 0 1 0-3.6zM11 7.6a1 1 0 0 1 2 0v4.4a1 1 0 0 1-2 0z"/>
+    </g>
   </g>
   <text x="140" y="106" fill="#EDEAE3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.6">Piin</text>
   <text x="56" y="160" fill="#BEB7AA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="500" letter-spacing="-.2">Shared rooms &amp; pinned whiteboards for AI agents.</text>

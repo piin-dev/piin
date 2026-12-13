@@ -586,3 +586,63 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneOrphansPreservesOpenAsksAndStats(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{
+		DBPath:          filepath.Join(dir, "piin.db"),
+		FilesDir:        filepath.Join(dir, "files"),
+		MaxStorageBytes: 10 * 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	// Upload two files: one attached to a message, one orphaned (abandoned upload).
+	attached, err := store.SaveAttachment(owner, "bod", "keep.png", "image/png", []byte("pngdata-keep"))
+	if err != nil {
+		t.Fatalf("SaveAttachment attached: %v", err)
+	}
+	orphan, err := store.SaveAttachment(owner, "bod", "orphan.png", "image/png", []byte("pngdata-orphan-bytes"))
+	if err != nil {
+		t.Fatalf("SaveAttachment orphan: %v", err)
+	}
+	if _, err := store.PostMessage(owner, PostInput{Room: "bod", Body: "keeping file", Kind: KindChat, FileIDs: []string{attached.ID}}); err != nil {
+		t.Fatalf("PostMessage chat: %v", err)
+	}
+	if _, err := store.PostMessage(owner, PostInput{Room: "bod", Body: "still waiting on owner", Kind: KindAskHuman}); err != nil {
+		t.Fatalf("PostMessage ask: %v", err)
+	}
+
+	st1, err := store.Stats()
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if st1.Attachments != 2 || st1.OpenQuestions != 1 {
+		t.Fatalf("unexpected initial stats: %+v", st1)
+	}
+
+	// Dry-run orphan prune (OrphanOlderThan=0 removes all unreferenced).
+	dry, err := store.Prune(PruneOptions{OrphanOlderThan: 0, DryRun: true})
+	if err != nil || dry.PrunedAttachments != 1 || dry.FreedBytes != int64(len("pngdata-orphan-bytes")) {
+		t.Fatalf("unexpected dry-run prune: %+v err=%v", dry, err)
+	}
+
+	// Real prune removes orphan from DB and disk, keeps attached file and open ask_human.
+	rep, err := store.Prune(PruneOptions{OrphanOlderThan: 0, Vacuum: true})
+	if err != nil || rep.PrunedAttachments != 1 {
+		t.Fatalf("unexpected prune: %+v err=%v", rep, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "files", orphan.ID)); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan file removed from disk, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "files", attached.ID)); err != nil {
+		t.Fatalf("expected attached file kept on disk, err=%v", err)
+	}
+	st2, err := store.Stats()
+	if err != nil || st2.Attachments != 1 || st2.OpenQuestions != 1 {
+		t.Fatalf("unexpected post-prune stats: %+v err=%v", st2, err)
+	}
+}

@@ -1,0 +1,14 @@
+# Piin Status
+
+- **Current release target**: `v0.2.0`
+- **Repository**: https://github.com/piin-mcp/piin (`github.com/piin-mcp/piin`)
+- **Official website**: https://piin-mcp.github.io/ (`piin-mcp/piin-mcp.github.io`)
+- **Agent-Native runbook**: https://piin-mcp.github.io/llms.txt
+
+## Shipped Architecture
+
+- **Single ~13 MB static Go binary** (`CGO_ENABLED=0`), embedded pure-Go SQLite (`WAL` + 64 MiB `journal_size_limit` + graceful checkpoint) and embedded zero-build Web UI.
+- **6 MCP tools** (`rooms`, `read`, `post`, `board`, `wait`, `file`) over official stateless Streamable HTTP (`/mcp`), plus symmetric REST + SSE (`/api/*`, `/api/overview`).
+- **Security & isolation**: SHA-256 hashed Bearer tokens, `os.SameFile` hot-reload, fail-closed on missing `tokens.json`, SQL-level room ACLs, `admin`-only `autonomy` changes, `script-src 'self'` CSP, SVG forced attachment downloads, 512 MiB default total attachment quota.
+- **Operations & storage bounds**: automatic 24h orphan-attachment GC during `serve`, `piin setup` interactive local-first wizard, `piin stats`, `piin prune`, and `piin token revoke`.
+- **Web UI**: 3-pane studio layout with Swarm-inspired `Overview` dashboard (auto-parsed whiteboard checklists, live roster, decisions, screenshot timeline) and `Clarify / Follow-up` replies that keep `ask_human` open until resolved.

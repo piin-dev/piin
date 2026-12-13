@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	ServerVersion   = "0.1.1"
+	ServerVersion   = "0.2.0"
 	maxInlineTextKB = 256
 )
 
