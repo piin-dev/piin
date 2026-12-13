@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release target**: `v0.5.0` (pi-harness single-owner Go/CLI refactor, unified server-owned `/api/wait`, zero-build 12-module Web UI craft & state-loss fixes)
+- **Current release target**: `v0.5.1` (retire hardcoded `bod` special-casing in favor of Discord/Slack-style project sections + on-demand sub-rooms & brainstorm template; automatic `piin wait` wake-up on server version upgrade)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

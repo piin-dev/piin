@@ -3,7 +3,7 @@
 
 import { $, AUTONOMY_INFO, state, caps, api, toast } from './state.js';
 import { esc, icon, stripMd, colorFor, formatTime, setHTMLIfChanged } from './markdown.js';
-import { openLightbox, openNewSubroomDialog, openOrCreateProjectBod } from './dialogs.js';
+import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
 
 let hooks = {};
@@ -95,8 +95,7 @@ export function renderOverview() {
       </div>
       ${activeRealProj && caps().create ? `
         <div class="ov-proj-actions">
-          <button type="button" class="btn btn-sm" data-project-bod="${esc(activeRealProj)}">${icon('landmark', 'i-sm')}<span>进入/创建 ${esc(activeRealProj)} BoD</span></button>
-          <button type="button" class="btn btn-sm btn-ghost" data-new-subroom="${esc(activeRealProj)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
+          <button type="button" class="btn btn-sm" data-new-subroom="${esc(activeRealProj)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
         </div>
       ` : ''}
     </div>
@@ -257,11 +256,6 @@ function wireOverview() {
     if (projPill) {
       state.overviewProject = projPill.dataset.ovProj;
       renderOverview();
-      return;
-    }
-    const bodBtn = e.target.closest('[data-project-bod]');
-    if (bodBtn) {
-      openOrCreateProjectBod(bodBtn.dataset.projectBod);
       return;
     }
     const subBtn = e.target.closest('[data-new-subroom]');

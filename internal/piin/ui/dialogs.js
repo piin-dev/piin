@@ -1,7 +1,7 @@
 // Native <dialog> controllers: Confirm, Lightbox, Text Preview, New Room, Clear/Delete Room, Connect Guide.
 
 import {
-  $, TEMPLATES, state, caps, projectSlug, isBodRoom,
+  $, TEMPLATES, state, caps, projectSlug,
   buildCliCommand, buildJoinPrompt, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
 import { copyText } from './markdown.js';
@@ -87,30 +87,6 @@ export function openNewRoomDialog(prefill = {}) {
 export function openNewSubroomDialog(project) {
   const slug = projectSlug(project);
   openNewRoomDialog({ project, slug: slug ? `${slug}-` : '', tpl: 'subroom' });
-}
-
-// Single server-owned BoD opener: POSTs {name} and lets the server inherit parent project/autonomy/lead!
-export async function openOrCreateProjectBod(project) {
-  const slug = projectSlug(project);
-  if (!slug) return;
-  const bodName = `${slug}-bod`;
-  if (state.rooms.some(r => r.name === bodName)) {
-    hooks.selectRoom?.(bodName);
-    return;
-  }
-  const tpl = TEMPLATES.bod;
-  const parentExists = state.rooms.some(r => r.name === slug);
-  try {
-    const body = parentExists
-      ? { name: bodName, topic: `${project} 专属议事会 (Council)`, board: tpl.board }
-      : { name: bodName, project, topic: `${project} 专属议事会 (Council)`, autonomy: tpl.autonomy, board: tpl.board };
-    const created = await api('/api/rooms', { method: 'POST', json: body });
-    applyRoomDetail(created);
-    await hooks.selectRoom?.(bodName);
-    toast(`已开启 ${project} 项目议事会 #${bodName}`);
-  } catch (err) {
-    toast(`开启项目议事会失败：${err.message}`);
-  }
 }
 
 export function openConnectDialog() {
@@ -262,5 +238,3 @@ function wireDialogs() {
     }
   });
 }
-
-export { isBodRoom };

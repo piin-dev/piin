@@ -2,11 +2,11 @@
 // D4 form-preservation fix, Ctrl/Cmd+S save, single patchRoom() helper, fast ?kind=decision minutes export.
 
 import {
-  $, AUTONOMY_INFO, state, caps, isBodRoom, api, toast
+  $, AUTONOMY_INFO, state, caps, api, toast
 } from './state.js';
 import { esc, formatTime, formatFullTime, copyText, renderMarkdown } from './markdown.js';
 import { applyRoomDetail } from './store.js';
-import { confirmDialog, openClearRoomDialog, openNewSubroomDialog, openOrCreateProjectBod } from './dialogs.js';
+import { confirmDialog, openClearRoomDialog, openNewSubroomDialog } from './dialogs.js';
 
 let hooks = {};
 export function initPanel(h) {
@@ -38,9 +38,6 @@ export function renderRoomPanel() {
   if ($('roomQuickRow')) {
     const hasProj = Boolean((d.project || '').trim());
     $('roomQuickRow').hidden = !(hasProj && c.create);
-    if ($('openProjectBodBtn')) {
-      $('openProjectBodBtn').hidden = isBodRoom(d.name, d.project);
-    }
   }
   if ($('roomAdminRow')) $('roomAdminRow').hidden = !c.admin;
 
@@ -92,7 +89,7 @@ export function renderRoomPanel() {
     $('boardReadView').hidden = false;
     $('boardReadView').innerHTML = d.board
       ? `<div class="md">${renderMarkdown(d.board)}</div>`
-      : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、Manager 分工或 BoD 章程。</div>`;
+      : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、Manager 分工或协作约定。</div>`;
   }
 }
 
@@ -315,11 +312,7 @@ function wirePanel() {
     await patchRoom({ lead_agent: lead }, lead ? `已指定主心骨 @${lead}` : '已清除主心骨指定');
   });
 
-  // Project BoD / Sub-room / Admin buttons
-  $('openProjectBodBtn').addEventListener('click', () => {
-    const proj = (state.roomDetail?.project || '').trim();
-    if (proj) openOrCreateProjectBod(proj);
-  });
+  // Sub-room / Admin buttons
   $('newSubroomFromPanelBtn').addEventListener('click', () => {
     const proj = (state.roomDetail?.project || '').trim();
     if (proj) openNewSubroomDialog(proj);

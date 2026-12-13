@@ -134,11 +134,11 @@ func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOv
 		Rooms: []string{"*"},
 		Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin},
 	}
-	bodTopic := "全局大厅与跨项目议事入口（多项目可在项目下单独召开 <项目>-bod）"
-	bodAutonomy := piin.AutonomyAskOnMajor
-	bodBoard := "# Piin 全局大厅\n\n- **说明**：单项目可直接在此协作；推进多个项目时，建议按项目创建专属房间与子房间（如 `#piik`、`#piik-bod`、`#piik-ui`），并用 `piik, piik-*` 隔离各项目 Agent 权限。\n- **协作约定**：常规方案内部消化并标为 `decision`；重大取舍用 `ask_human` 提给主人拍板，或指定主心骨 Agent 汇总转达。"
+	genTopic := "默认协作大厅（多项目可按项目创建专属主房与子房间）"
+	genAutonomy := piin.AutonomyAskOnMajor
+	genBoard := "# Piin 协作大厅\n\n- **说明**：单项目可直接在此协作；推进多个项目时，建议按项目创建专属主房与按需子房间（如 `#piik`、`#piik-rfc`、`#piik-ui`），并用 `piik, piik-*` 隔离各项目 Agent 权限。\n- **协作约定**：常规方案内部质疑消化并标为 `decision`；重大取舍用 `ask_human` 提给主人拍板，或指定主心骨 Agent 汇总转达。"
 	_, _ = store.CreateOrUpdateRoom(owner, piin.RoomUpsertInput{
-		Name: "bod", Topic: &bodTopic, Autonomy: &bodAutonomy, Board: &bodBoard,
+		Name: "general", Topic: &genTopic, Autonomy: &genAutonomy, Board: &genBoard,
 	})
 
 	fbTopic := "外部群机器人反馈隔离室（仅限 feedback 权限可见）"

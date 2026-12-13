@@ -139,7 +139,7 @@ func runSetupWithIO(args []string, in io.Reader, out io.Writer, startServer func
 
 		fmt.Fprintln(out)
 		fmt.Fprintf(out, "Web UI:  http://127.0.0.1:%d/\n", port)
-		fmt.Fprintf(out, "Join:    piin join http://127.0.0.1:%d --token <AGENT_TOKEN> --room bod\n", port)
+		fmt.Fprintf(out, "Join:    piin join http://127.0.0.1:%d --token <AGENT_TOKEN> --room general\n", port)
 		if remoteHint != "" {
 			fmt.Fprintf(out, "Remote:  %s\n", remoteHint)
 		}

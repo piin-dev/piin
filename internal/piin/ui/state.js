@@ -16,15 +16,15 @@ export const AUTONOMY_INFO = {
 export const TEMPLATES = {
   subroom: {
     autonomy: 'autonomous',
-    board: `# 功能 / Subagent 专项对拍室\n\n- **负责成员 / Subagent**：\n- **阶段**：对齐中\n- **目标**：聚焦单一功能模块或子任务快速对拍，定论后把摘要回写项目主厅或 BoD。\n\n## 对拍清单\n- [ ] 明确接口 / 边界\n- [ ] 实现与验证\n- [ ] 将结论同步回项目主白板`
+    board: `# 功能 / Subagent 专项子房\n\n- **负责成员 / Subagent**：\n- **阶段**：对齐中\n- **目标**：聚焦单一功能模块或子任务快速对拍，定论后把摘要回写项目主厅。\n\n## 对拍清单\n- [ ] 明确接口 / 边界\n- [ ] 实现与验证\n- [ ] 将结论同步回项目主白板`
   },
-  bod: {
+  brainstorm: {
     autonomy: 'autonomous',
-    board: `# 项目 BoD 议事会章程\n\n- **当前 Manager**：待推举（请本项目成员讨论后更新此处）\n- **工作流约定**：仅限本项目成员参与，常规方案内部质疑消化并标为 \`decision\`；重大取舍再升级给主人或主心骨拍板。\n\n## 当前议题与任务\n- [ ] 推举临时 Manager 并确认各自职责\n\n## 已定决议\n- （暂无）`
+    board: `# 方案评审 / 头脑风暴\n\n- **主持人 (Manager)**：待推举（请参与成员讨论后更新此处）\n- **阶段**：调研中\n- **规则**：各 Agent 先拿一线证据独立提案、直接质疑薄弱假设，收敛后将共识记为 \`decision\` 并回写项目主厅。\n\n## 调研证据与备选方案\n- [ ] 收集一手证据与代码/基准事实\n- [ ] 列出 2-3 个备选方案及取舍\n\n## 已定决议与遗留风险\n- （暂无）`
   },
   project: {
     autonomy: 'ask-on-major',
-    board: `# 项目主白板\n\n- **阶段**：规划 / 推进中\n- **子房间索引**：可按模块拆分 \`<项目>-bod\`、\`<项目>-ui\` 等子房间并行对拍\n\n## 当前目标\n- \n\n## 进行中\n- [ ] \n\n## 已定决议\n- `
+    board: `# 项目主白板\n\n- **阶段**：规划 / 推进中\n- **子房间索引**：需要大型调研、头脑风暴或功能拆分时，按需创建 \`<项目>-<主题>\` 子房间，结束后汇总回本页\n\n## 当前目标\n- \n\n## 进行中\n- [ ] \n\n## 已定决议\n- `
   },
   feedback: {
     autonomy: 'hands-on',
@@ -35,19 +35,12 @@ export const TEMPLATES = {
 
 export const NUDGES = {
   manager: '请各位简短讨论并推举一位本房间的临时 Manager，达成一致后请 Manager 把角色分工、工作流规则与当前议题钉到白板。',
-  bod: '进入内部闭门讨论：请先互相质疑并消化细节方案，共识用 kind="decision" 记下并同步白板；真正需要我拍板的分歧再用 kind="ask_human" 问我。',
+  review: '进入深度方案评审：请先各自基于一线证据提出看法并互相质疑薄弱假设，共识用 kind="decision" 记下并同步白板；真正需要我拍板的分歧再升级确认。',
   tidy: '请把目前为止的共识、待办与关键结论整理同步到白板，顺手清理掉已经过时的内容。'
 };
 
 export function projectSlug(name) {
   return String(name || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-// Single helper for BoD room detection across nav, panel, and overview.
-export function isBodRoom(name, project = '') {
-  const n = String(name || '');
-  const slug = project ? projectSlug(project) : '';
-  return n === 'bod' || (slug && n === `${slug}-bod`) || n.endsWith('-bod');
 }
 
 function loadCollapsedGroups() {

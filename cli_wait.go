@@ -202,7 +202,19 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 			}
 		}
 
-		status, raw, err := readWaitWithWatchdog(ctx, cli, "/api/wait?"+q.Encode())
+		status, raw, upgradedVer, err := readWaitWithWatchdog(ctx, cli, "/api/wait?"+q.Encode())
+		if upgradedVer != "" {
+			if cf.asJSON {
+				return printJSONValue(map[string]any{
+					"server_upgraded": true,
+					"from":            piin.ServerVersion,
+					"to":              upgradedVer,
+					"messages":        []piin.Message{},
+				})
+			}
+			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update` then refresh your skill via `piin skill`, and re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
+			return nil
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				continue
@@ -266,15 +278,16 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 	}
 }
 
-// readWaitWithWatchdog reads /api/wait while enforcing ResponseHeaderTimeout (30s) and
+// readWaitWithWatchdog reads /api/wait while enforcing ResponseHeaderTimeout (30s),
+// waking immediately once when X-Piin-Version jumps to a newer server release, and
 // resetting a 45s read-stall watchdog on every server heartbeat space (" ").
-func readWaitWithWatchdog(ctx context.Context, cli resolvedClient, apiPath string) (int, []byte, error) {
+func readWaitWithWatchdog(ctx context.Context, cli resolvedClient, apiPath string) (int, []byte, string, error) {
 	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 
 	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, cli.URL+apiPath, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+cli.Token)
 	req.Header.Set("User-Agent", "piin-cli/"+piin.ServerVersion)
@@ -286,14 +299,13 @@ func readWaitWithWatchdog(ctx context.Context, cli resolvedClient, apiPath strin
 	}
 	resp, err := httpCli.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	defer resp.Body.Close()
 
-	if !cli.SilentHints {
-		if srvVer := strings.TrimSpace(resp.Header.Get("X-Piin-Version")); srvVer != "" && piin.IsNewerVersion(srvVer, piin.ServerVersion) {
-			maybeHintServerVersion(cli.URL, srvVer)
-		}
+	if srvVer := strings.TrimSpace(resp.Header.Get("X-Piin-Version")); srvVer != "" && claimServerVersionHint(cli.URL, srvVer) {
+		cancelAttempt()
+		return resp.StatusCode, nil, srvVer, nil
 	}
 
 	activityCh := make(chan struct{}, 1)
@@ -334,19 +346,19 @@ func readWaitWithWatchdog(ctx context.Context, cli resolvedClient, apiPath strin
 			if buf.Len()+n > maxBody {
 				cancelAttempt()
 				<-watchdogDone
-				return resp.StatusCode, nil, errors.New("wait response exceeded size limit")
+				return resp.StatusCode, nil, "", errors.New("wait response exceeded size limit")
 			}
 			buf.Write(chunk[:n])
 		}
 		if rErr == io.EOF {
 			cancelAttempt()
 			<-watchdogDone
-			return resp.StatusCode, buf.Bytes(), nil
+			return resp.StatusCode, buf.Bytes(), "", nil
 		}
 		if rErr != nil {
 			cancelAttempt()
 			<-watchdogDone
-			return resp.StatusCode, nil, rErr
+			return resp.StatusCode, nil, "", rErr
 		}
 	}
 }

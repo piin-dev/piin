@@ -822,4 +822,28 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	if err != nil || !strings.Contains(checkAfterMention, "#proj (2 unread)") {
 		t.Fatalf("expected mention-only NOT to advance cursor past unmentioned noise, got err=%v out=%q", err, checkAfterMention)
 	}
+
+	// 8. `piin wait` wakes up immediately ONCE when server responds with a newer X-Piin-Version,
+	// and does NOT spin-loop on subsequent `piin wait` calls for the same server version.
+	fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Piin-Version", "9.9.9")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"timed_out":true,"messages":[]}`))
+	}))
+	defer fakeSrv.Close()
+
+	srvUpOut, err := captureStdout(t, func() error {
+		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "--rooms", "proj", "--timeout", "2"})
+	})
+	if err != nil || !strings.Contains(srvUpOut, "Server upgraded to v9.9.9") || !strings.Contains(srvUpOut, "piin update") {
+		t.Fatalf("expected piin wait to auto-wake on newer X-Piin-Version, got err=%v out=%q", err, srvUpOut)
+	}
+	srvUpOut2, err := captureStdout(t, func() error {
+		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "--rooms", "proj", "--timeout", "1"})
+	})
+	var ecUp exitCodeError
+	if !errors.As(err, &ecUp) || ecUp.code != 124 || strings.Contains(srvUpOut2, "Server upgraded") {
+		t.Fatalf("expected second wait on same server version not to spin-loop (exit 124), got err=%v out=%q", err, srvUpOut2)
+	}
 }

@@ -1,10 +1,10 @@
 // Left navigation rail (unified Inbox row, collapsible project groups) and Ctrl/Cmd+K switcher + search.
 
 import {
-  $, state, caps, projectSlug, isBodRoom, saveCollapsedGroups, totalOpenAsks, api, closeSheet
+  $, state, caps, projectSlug, saveCollapsedGroups, totalOpenAsks, api, closeSheet
 } from './state.js';
 import { esc, icon, stripMd, formatTime, setHTMLIfChanged } from './markdown.js';
-import { openNewRoomDialog, openNewSubroomDialog, openOrCreateProjectBod } from './dialogs.js';
+import { openNewRoomDialog, openNewSubroomDialog } from './dialogs.js';
 
 let hooks = {};
 let searchTimer = null;
@@ -80,11 +80,7 @@ export function renderNav() {
   const orderSectionRooms = (list, groupProject) => {
     const inGroup = new Set(list.map(r => r.name));
     const pSlug = projectSlug(groupProject);
-    const rankRoot = (x) => {
-      if (pSlug && x.name === pSlug) return 0;
-      if (isBodRoom(x.name, groupProject)) return 1;
-      return 2;
-    };
+    const rankRoot = (x) => (pSlug && x.name === pSlug ? 0 : 1);
     const cmp = (a, b) => {
       if (rankRoot(a) !== rankRoot(b)) return rankRoot(a) - rankRoot(b);
       return (b.last_message_id - a.last_message_id) || a.name.localeCompare(b.name);
@@ -110,11 +106,8 @@ export function renderNav() {
   const renderRoomItem = (r, groupProject = '', isSub = false) => {
     const isCurrent = state.view === 'room' && r.name === state.currentRoom;
     const slug = (isSub && r.parent) ? r.parent : (groupProject ? projectSlug(groupProject) : (r.parent || ''));
-    const isBod = isBodRoom(r.name, groupProject);
     const hasPrefix = slug && r.name.startsWith(`${slug}-`) && r.name.length > slug.length + 1;
-    const prefixGlyph = isBod
-      ? `<svg class="i i-sm glyph-dec" aria-hidden="true"><use href="#i-landmark"/></svg>`
-      : `<span class="room-hash" aria-hidden="true">#</span>`;
+    const prefixGlyph = `<span class="room-hash" aria-hidden="true">#</span>`;
     const nameHTML = hasPrefix
       ? (isSub
           ? `<span class="room-slug">${esc(r.name.slice(slug.length + 1))}</span>`
@@ -178,9 +171,6 @@ export function renderNav() {
         ` : '';
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
-            <button type="button" class="icon-btn" data-project-bod="${esc(k)}" aria-label="进入或创建 ${esc(k)} 项目 BoD 房" title="进入/创建「${esc(k)}」项目 BoD 房">
-              <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
-            </button>
             <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" aria-label="在 ${esc(k)} 下新建子房间" title="在「${esc(k)}」下新建子房间">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             </button>
@@ -368,12 +358,6 @@ function wireNav() {
       else state.collapsedGroups.add(k);
       saveCollapsedGroups();
       renderNav();
-      return;
-    }
-    const bodBtn = e.target.closest('[data-project-bod]');
-    if (bodBtn) {
-      closeSheet(false);
-      openOrCreateProjectBod(bodBtn.dataset.projectBod);
       return;
     }
     const subBtn = e.target.closest('[data-new-subroom]');

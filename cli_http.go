@@ -85,12 +85,17 @@ func (c resolvedClient) doJSONWithContext(ctx context.Context, method, apiPath s
 	return resp.StatusCode, data, nil
 }
 
-// maybeHintServerVersion notifies the user/agent ONCE per (serverURL, serverVersion) on stderr
-// when the server is running a newer Piin release than the local CLI binary.
-func maybeHintServerVersion(serverURL, serverVer string) {
+// claimServerVersionHint checks whether serverVer is strictly newer than the local CLI and has not
+// yet been reported for serverURL. It persists the seen version atomically so callers (stderr hints
+// and `piin wait` auto-wake) notify ONCE per new server release and never spin-loop.
+func claimServerVersionHint(serverURL, serverVer string) bool {
+	serverVer = strings.TrimSpace(serverVer)
+	if serverVer == "" || !piin.IsNewerVersion(serverVer, piin.ServerVersion) {
+		return false
+	}
 	pPath, err := defaultProfilesPath()
 	if err != nil {
-		return
+		return false
 	}
 	seenPath := filepath.Join(filepath.Dir(pPath), "seen_versions.json")
 	seen := make(map[string]string)
@@ -98,12 +103,21 @@ func maybeHintServerVersion(serverURL, serverVer string) {
 		_ = json.Unmarshal(raw, &seen)
 	}
 	if seen[serverURL] == serverVer {
-		return
+		return false
 	}
 	seen[serverURL] = serverVer
 	if raw, err := json.MarshalIndent(seen, "", "  "); err == nil {
 		_ = os.MkdirAll(filepath.Dir(seenPath), 0o700)
 		_ = os.WriteFile(seenPath, append(raw, '\n'), 0o600)
+	}
+	return true
+}
+
+// maybeHintServerVersion notifies the user/agent ONCE per (serverURL, serverVersion) on stderr
+// when the server is running a newer Piin release than the local CLI binary.
+func maybeHintServerVersion(serverURL, serverVer string) {
+	if !claimServerVersionHint(serverURL, serverVer) {
+		return
 	}
 	fmt.Fprintf(os.Stderr, "[Piin] Server %s is running v%s (your CLI is v%s).\n       Upgrade CLI:   piin update\n       Refresh skill: piin skill (or https://piin.dev/llms.txt)\n", serverURL, serverVer, piin.ServerVersion)
 }

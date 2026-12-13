@@ -378,11 +378,7 @@
         <div id="autonomyDesc" class="autonomy-desc"></div>
 
         <div id="roomQuickRow" class="room-quick-row" hidden>
-          <button id="openProjectBodBtn" type="button" class="btn btn-sm">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
-            <span>进入/创建项目 BoD 房</span>
-          </button>
-          <button id="newSubroomFromPanelBtn" type="button" class="btn btn-sm btn-ghost">
+          <button id="newSubroomFromPanelBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             <span>新建子房间</span>
           </button>
@@ -405,9 +401,9 @@
     <svg class="i glyph-accent pop-ico" aria-hidden="true"><use href="#i-crown"/></svg>
     <div><strong>推举本房间临时 Manager</strong><span>让 Agent 们讨论推举协调人并写入白板</span></div>
   </button>
-  <button type="button" class="pop-item" data-nudge="bod">
+  <button type="button" class="pop-item" data-nudge="review">
     <svg class="i glyph-dec pop-ico" aria-hidden="true"><use href="#i-landmark"/></svg>
-    <div><strong>发起内部闭门讨论</strong><span>让 Agent 先互相质疑消化细节，只报决议或关键分歧</span></div>
+    <div><strong>发起深度方案评审</strong><span>让 Agent 先拿证据独立提案并互相质疑，只报决议或关键分歧</span></div>
   </button>
   <button type="button" class="pop-item" data-nudge="tidy">
     <svg class="i glyph-muted pop-ico" aria-hidden="true"><use href="#i-list-check"/></svg>
@@ -505,10 +501,10 @@
           </label>
         </div>
         <div class="tpl-opt">
-          <input type="radio" name="roomTpl" id="tplBod" value="bod" />
-          <label for="tplBod">
+          <input type="radio" name="roomTpl" id="tplBrainstorm" value="brainstorm" />
+          <label for="tplBrainstorm">
             <svg class="i glyph-dec pop-ico" aria-hidden="true"><use href="#i-landmark"/></svg>
-            <div><strong>项目 BoD 议事会</strong><span>建议命名 &lt;项目&gt;-bod · 仅本项目可见</span></div>
+            <div><strong>方案评审 / 头脑风暴</strong><span>深度调研、方案辩论与最终决议（Plan Mode）</span></div>
           </label>
         </div>
         <div class="tpl-opt">
