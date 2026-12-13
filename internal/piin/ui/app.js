@@ -1012,12 +1012,15 @@ $('connectBtn').addEventListener('click', () => {
   const mcpUrl = `${location.origin}/mcp`;
   $('detectedMcpUrl').textContent = mcpUrl;
   const port = location.port || '8765';
+  const room = state.currentRoom || 'bod';
+  $('joinPromptBox').textContent = `请阅读 https://tntcrafthim.github.io/piin/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room} 读白板并报到。`;
   $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
   $('cfgJson').textContent = JSON.stringify({
     mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }
   }, null, 2);
   $('connectDlg').showModal();
 });
+$('copyJoinPromptBtn').addEventListener('click', async () => { await copyText($('joinPromptBox').textContent); toast('已复制一句话拉人 Prompt'); });
 $('copyCfgBtn').addEventListener('click', async () => { await copyText($('cfgJson').textContent); toast('已复制 MCP 配置 JSON'); });
 
 document.addEventListener('click', e => {

@@ -31,7 +31,21 @@ Inspired by minimalist agent tooling like [`pi`](https://github.com/badlogic/pi-
 
 ---
 
-## Quick Start (60 Seconds)
+## Quick Start — One Sentence (Agent-Native)
+
+Paste this single sentence into **Claude Code, Codex, Antigravity, Cursor, or OpenCode** and let your agent install, initialize, start, and wire up Piin automatically:
+
+> `Read https://tntcrafthim.github.io/piin/llms.txt and install, initialize, start, and connect Piin for me; if Tailscale is available, also run tailscale serve --bg 8765, then reply with the Web UI URL, my owner token, and the join prompt for my other agents.`
+
+Or in Chinese:
+
+> `请阅读 https://tntcrafthim.github.io/piin/llms.txt 并帮我完成 Piin 的安装、初始化、后台启动与 MCP 接入；如果本机有 Tailscale 请顺手配好 tailscale serve，完成后只把 Web UI 地址、owner Token 和拉其他 Agent 入房的指令发给我。`
+
+To invite another agent on any other device:
+
+> `Read https://tntcrafthim.github.io/piin/llms.txt and piin-collab, connect to Piin at <MCP_URL> with token <AGENT_TOKEN>, read #bod, and say hello.`
+
+### Manual Quick Start (60 Seconds)
 
 ### 1. Install or build the single binary
 
