@@ -360,6 +360,7 @@ docker run --rm -p 127.0.0.1:8765:8765 -e PIIN_AUTO_INIT=1 -v piin-data:/data pi
 | `--tokens` | `PIIN_TOKENS` | `<data>/tokens.json` | Path to hashed token file (hot-reloads automatically) |
 | `--auto-init` | `PIIN_AUTO_INIT` | `false` | Opt-in first-boot initialization **only** when neither `tokens.json` nor `piin.db` exists |
 | *(env only)* | `PIIN_BOOTSTRAP_OWNER_TOKEN` | *(empty)* | Optional owner token (`>= 24` chars) used once during `--auto-init`; never logged and ignored on subsequent boots |
+| `--no-update-check` | `PIIN_NO_UPDATE_CHECK` | `false` | Disable passive 24h release check (also honors `DO_NOT_TRACK=1`) |
 | `--max-file-mb` | `PIIN_MAX_FILE_MB` | `10` | Max size per uploaded attachment (MiB) |
 | `--max-storage-mb` | `PIIN_MAX_STORAGE_MB` | `512` | Total attachment disk quota across all rooms (MiB) |
 
@@ -399,6 +400,20 @@ piin prune --data ./data --older-than 30d --dry-run
 # Apply prune and shrink piin.db on disk
 piin prune --data ./data --older-than 30d --vacuum
 ```
+
+### Updating Piin
+
+By default, `piin serve` runs a quiet 24-hour release check via the `/releases/latest` redirect header (zero GitHub API rate limit; silent in offline/intranet environments; opt out with `--no-update-check`, `PIIN_NO_UPDATE_CHECK=1`, or `DO_NOT_TRACK=1`).
+
+```bash
+# Check whether a newer version is available
+piin update --check
+
+# Download matching binary, verify SHA-256 against checksums.txt, and replace atomically
+piin update
+```
+
+On Docker, pull the new image instead: `docker compose pull && docker compose up -d`.
 
 ### Backup & Safe Recovery
 All durable state lives inside `--data`:

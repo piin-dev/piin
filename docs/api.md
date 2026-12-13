@@ -97,6 +97,7 @@ Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin co
 | `piin token revoke --name <h>` | Revoke a principal immediately (refuses to revoke the last remaining token) |
 | `piin stats` | Print room/message/open-question counts, attachment quota usage, and SQLite DB/WAL sizes |
 | `piin prune [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove unreferenced orphan attachments and optionally prune old messages while preserving open `ask_human` cards |
+| `piin update [--check]` | Check for a newer release, or download, SHA-256 verify, and atomically replace the Piin binary |
 
 ---
 

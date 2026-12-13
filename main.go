@@ -51,6 +51,10 @@ func main() {
 		if err := runPrune(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "update":
+		if err := runUpdate(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("piin %s\n", piin.ServerVersion)
 	case "help", "-h", "--help":
@@ -72,7 +76,7 @@ Usage:
   piin init   [--data ./data] [--force]
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
-  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--max-file-mb 10] [--max-storage-mb 512]
+  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512]
       Start the HTTP server (Web UI at /, MCP Streamable HTTP at /mcp, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
@@ -90,6 +94,9 @@ Usage:
 
   piin prune [--data ./data] [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]
       Clean up unreferenced orphan attachments and optionally prune old messages (preserves open ask_human).
+
+  piin update [--check]
+      Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
 
   piin version
       Print version.
@@ -287,6 +294,7 @@ func runServe(args []string) error {
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 	tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json (defaults to <data>/tokens.json)")
 	autoInit := fs.Bool("auto-init", envBool("PIIN_AUTO_INIT"), "initialize a brand-new empty data dir automatically on first boot (for Docker / PaaS)")
+	noUpdateCheck := fs.Bool("no-update-check", envBool("PIIN_NO_UPDATE_CHECK") || envBool("DO_NOT_TRACK"), "disable passive 24h release update checks (also honors PIIN_NO_UPDATE_CHECK=1 / DO_NOT_TRACK=1)")
 	maxFileMB := fs.Int("max-file-mb", envIntOr("PIIN_MAX_FILE_MB", 10), "max single attachment size in MiB")
 	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "max total attachment storage quota in MiB")
 	_ = fs.Parse(args)
@@ -316,14 +324,26 @@ func runServe(args []string) error {
 	}
 	defer store.Close()
 
-	// Root context cancels active SSE, MCP wait streams, and background orphan GC on shutdown.
+	// Root context cancels active SSE, MCP wait streams, background orphan GC, and update checks on shutdown.
 	rootCtx, cancelRoot := context.WithCancel(context.Background())
 	defer cancelRoot()
 	store.StartOrphanGC(rootCtx, 6*time.Hour, 24*time.Hour)
 
+	var updateChecker *piin.UpdateChecker
+	if !*noUpdateCheck {
+		updateChecker = piin.NewUpdateChecker(piin.ServerVersion)
+		updateChecker.Start(rootCtx, 24*time.Hour, func(info piin.UpdateInfo) {
+			hint := "run `piin update`"
+			if piin.RunningInContainer() {
+				hint = "run `docker compose pull && docker compose up -d`"
+			}
+			fmt.Printf("Update available: v%s -> v%s (%s, or see %s)\n", info.Current, info.Latest, hint, info.URL)
+		})
+	}
+
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           piin.NewHTTPHandler(store, auth),
+		Handler:           piin.NewHTTPHandlerWithOptions(store, auth, piin.HTTPHandlerOptions{UpdateChecker: updateChecker}),
 		BaseContext:       func(net.Listener) context.Context { return rootCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -600,6 +620,29 @@ func runPrune(args []string) error {
 		prefix = "Would prune"
 	}
 	fmt.Printf("%s %d messages and %d attachments (%.2f MiB reclaimed).\n", prefix, rep.PrunedMessages, rep.PrunedAttachments, float64(rep.FreedBytes)/(1024*1024))
+	return nil
+}
+
+func runUpdate(args []string) error {
+	fs := flag.NewFlagSet("update", flag.ExitOnError)
+	checkOnly := fs.Bool("check", false, "check whether a newer version is available without replacing the binary")
+	_ = fs.Parse(args)
+
+	inContainer := piin.RunningInContainer()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	info, avail, err := piin.SelfUpdate(ctx, piin.SelfUpdateOptions{
+		CurrentVersion: piin.ServerVersion,
+		CheckOnly:      *checkOnly || inContainer,
+		Out:            os.Stdout,
+	})
+	if err != nil {
+		return err
+	}
+	if inContainer && avail && !*checkOnly {
+		fmt.Printf("Running inside a container — update the image instead:\n  docker compose pull && docker compose up -d\n  Release notes: %s\n", info.URL)
+	}
 	return nil
 }
 

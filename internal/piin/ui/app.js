@@ -97,6 +97,14 @@ async function bootstrap() {
   $('meAvatar').textContent = state.me.name.slice(0, 2);
   $('meAvatar').style.background = colorFor(state.me.name);
   $('kindAskWrap').hidden = state.me.role === 'human';
+  const upd = state.me.update;
+  if (upd && upd.latest && localStorage.getItem('piin_dismissed_update') !== upd.latest) {
+    $('updateLink').textContent = `新版本 v${upd.latest} 可用 ↗`;
+    $('updateLink').href = upd.url || 'https://github.com/piin-mcp/piin/releases/latest';
+    $('updateBanner').hidden = false;
+  } else {
+    $('updateBanner').hidden = true;
+  }
   if (window.innerWidth < 900) $('presenceDetails').open = false;
   syncDesktopPanelPref();
 
@@ -756,6 +764,10 @@ $('logoutBtn').addEventListener('click', () => {
   state.token = '';
   state.currentRoom = null;
   showLogin();
+});
+$('dismissUpdateBtn').addEventListener('click', () => {
+  if (state.me?.update?.latest) localStorage.setItem('piin_dismissed_update', state.me.update.latest);
+  $('updateBanner').hidden = true;
 });
 
 $('themeBtn').addEventListener('click', () => {

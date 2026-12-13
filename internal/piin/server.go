@@ -33,8 +33,18 @@ func principalFromContext(ctx context.Context) *Principal {
 	return p
 }
 
+// HTTPHandlerOptions configures optional server capabilities.
+type HTTPHandlerOptions struct {
+	UpdateChecker *UpdateChecker
+}
+
 // NewHTTPHandler builds the complete HTTP handler serving /mcp, /api/*, /healthz, and the embedded Web UI at /.
 func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
+	return NewHTTPHandlerWithOptions(store, auth, HTTPHandlerOptions{})
+}
+
+// NewHTTPHandlerWithOptions builds the HTTP handler with optional capabilities such as passive update notices.
+func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandlerOptions) http.Handler {
 	mux := http.NewServeMux()
 
 	// Stateless Streamable HTTP MCP handler bound per authenticated request.
@@ -134,7 +144,14 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 
 	mux.HandleFunc("GET /api/me", requireAuth(func(w http.ResponseWriter, _ *http.Request, p *Principal) {
 		store.Touch(p)
-		writeJSON(w, http.StatusOK, p)
+		resp := struct {
+			*Principal
+			Update *UpdateInfo `json:"update,omitempty"`
+		}{Principal: p}
+		if p.HasPerm(PermAdmin) && opts.UpdateChecker != nil {
+			resp.Update = opts.UpdateChecker.Available()
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}))
 
 	mux.HandleFunc("GET /api/rooms", requireAuth(func(w http.ResponseWriter, _ *http.Request, p *Principal) {
