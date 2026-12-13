@@ -27,3 +27,27 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/piin-darwin .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/piin.exe .
           ls -lh /tmp/piin-linux /tmp/piin-darwin /tmp/piin.exe
+      - name: Docker image and PaaS auto-init smoke check
+        run: |
+          docker build -t piin:ci .
+          CID=$(docker run -d -p 127.0.0.1:18765:9876 \
+            -e PORT=9876 \
+            -e PIIN_AUTO_INIT=1 \
+            -e PIIN_BOOTSTRAP_OWNER_TOKEN=ci-smoke-owner-token-0123456789 \
+            piin:ci)
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18765/healthz | grep -q '"ok":true'; then
+              curl -fsS -H "Authorization: Bearer ci-smoke-owner-token-0123456789" \
+                http://127.0.0.1:18765/api/me | grep -q '"name":"owner"'
+              if docker logs "$CID" | grep -q "ci-smoke-owner-token-0123456789"; then
+                echo "ERROR: bootstrap owner token leaked to container logs"
+                exit 1
+              fi
+              docker exec "$CID" ps -o pid,user,comm
+              exit 0
+            fi
+            sleep 0.5
+          done
+          docker logs "$CID"
+          exit 1

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/piin-mcp/piin/internal/piin"
 )
 
 func TestSetupLocalDefaultInitializesAndStarts(t *testing.T) {
@@ -96,5 +98,85 @@ func TestSetupServerDeployBundles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(vpsOut, "piin.service")); err != nil {
 		t.Fatalf("expected piin.service: %v", err)
+	}
+}
+
+func TestDefaultServeAddrPrecedence(t *testing.T) {
+	t.Setenv("PIIN_ADDR", "")
+	t.Setenv("PORT", "")
+	if got := defaultServeAddr(); got != "127.0.0.1:8765" {
+		t.Fatalf("expected default loopback, got %q", got)
+	}
+
+	t.Setenv("PORT", "10000")
+	if got := defaultServeAddr(); got != ":10000" {
+		t.Fatalf("expected :10000 from PORT, got %q", got)
+	}
+
+	t.Setenv("PIIN_ADDR", "127.0.0.1:9999")
+	if got := defaultServeAddr(); got != "127.0.0.1:9999" {
+		t.Fatalf("expected PIIN_ADDR to override PORT, got %q", got)
+	}
+
+	t.Setenv("PIIN_ADDR", "")
+	t.Setenv("PORT", "not-a-port")
+	if got := defaultServeAddr(); got != "127.0.0.1:8765" {
+		t.Fatalf("expected invalid PORT to fall back safely, got %q", got)
+	}
+}
+
+func TestEnsureServeInitializedAutoInitAndFailClosed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fresh")
+	tokPath := filepath.Join(dir, "tokens.json")
+	var buf bytes.Buffer
+
+	// 1. Without --auto-init, missing tokens.json must fail closed.
+	if err := ensureServeInitialized(dir, tokPath, false, "", &buf); err == nil {
+		t.Fatal("expected error when tokens.json is missing and autoInit=false")
+	}
+
+	// 2. Weak bootstrap owner token must be rejected before creating files.
+	if err := ensureServeInitialized(dir, tokPath, true, "too-short", &buf); err == nil {
+		t.Fatal("expected error for short PIIN_BOOTSTRAP_OWNER_TOKEN")
+	}
+
+	// 3. Brand-new empty dir with autoInit=true + valid bootstrap token initializes once and hides owner secret from logs.
+	const ownerSecret = "piin-bootstrap-owner-secret-1234567890"
+	buf.Reset()
+	if err := ensureServeInitialized(dir, tokPath, true, ownerSecret, &buf); err != nil {
+		t.Fatalf("auto-init on empty dir failed: %v", err)
+	}
+	if strings.Contains(buf.String(), ownerSecret) {
+		t.Fatalf("bootstrap owner secret must never be echoed to logs:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "PIIN_BOOTSTRAP_OWNER_TOKEN") {
+		t.Fatalf("expected masked owner hint in logs:\n%s", buf.String())
+	}
+
+	auth, err := piin.NewFileAuthenticator(tokPath)
+	if err != nil {
+		t.Fatalf("load generated tokens: %v", err)
+	}
+	p, ok := auth.Authenticate(ownerSecret)
+	if !ok || p.Name != "owner" || !p.HasPerm(piin.PermAdmin) {
+		t.Fatalf("expected bootstrap owner token to authenticate as admin owner, got ok=%v p=%+v", ok, p)
+	}
+
+	// 4. Subsequent boot ignores a different PIIN_BOOTSTRAP_OWNER_TOKEN and keeps existing tokens.json.
+	buf.Reset()
+	if err := ensureServeInitialized(dir, tokPath, true, "different-secret-that-must-be-ignored-999999", &buf); err != nil {
+		t.Fatalf("re-boot on initialized dir failed: %v", err)
+	}
+	if _, ok := auth.Authenticate(ownerSecret); !ok {
+		t.Fatal("expected original owner token to stay valid on subsequent boot")
+	}
+
+	// 5. FAIL-CLOSED: if tokens.json is removed while piin.db already exists, --auto-init MUST refuse.
+	if err := os.Remove(tokPath); err != nil {
+		t.Fatalf("remove tokens.json: %v", err)
+	}
+	err = ensureServeInitialized(dir, tokPath, true, ownerSecret, &buf)
+	if err == nil || !strings.Contains(err.Error(), "refusing --auto-init") {
+		t.Fatalf("expected fail-closed refusal when piin.db exists without tokens.json, got: %v", err)
 	}
 }

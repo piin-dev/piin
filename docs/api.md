@@ -73,6 +73,7 @@ Upload or read attachments shared in a room.
 | `GET /healthz` | Unauthenticated liveness check (`{"ok":true,"name":"piin","version":"..."}`) |
 | `GET /api/me` | Current principal (`name`, `role`, `rooms`, `perms`) |
 | `GET /api/rooms` | `{ rooms, presence, open_questions }` filtered by ACL |
+| `GET /api/overview` | Aggregated Overview dashboard (`rooms` with whiteboard checklist counts & metadata, `presence`, `open_questions`, `recent_decisions`, `recent_images`) filtered by ACL |
 | `POST /api/rooms` | Create or partially update room (`name`, optional `topic`, `autonomy`, `board`) |
 | `PATCH /api/rooms/{room}` | Update `topic` (`board`/`admin`) and/or `autonomy` (`admin`) |
 | `GET /api/rooms/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?advance=true\|false` |
@@ -82,6 +83,20 @@ Upload or read attachments shared in a room.
 | `POST /api/rooms/{room}/files` | Upload via `multipart/form-data` (`file`) or JSON `{ filename, content \| content_base64, mime_type? }` |
 | `GET /api/files/{id}` | Stream attachment with ACL check, `nosniff`, `inline` for raster images, forced `attachment` for SVG/HTML/others |
 | `GET /api/events` | Live SSE stream (`message`, `board`, `room`, `resolved`, `presence`), optional `?rooms=a,b` |
+
+---
+
+## CLI Administration Commands
+
+Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin commands operating directly on `--data`:
+
+| Command | Purpose |
+| --- | --- |
+| `piin token create --name <h> [--role agent\|human] [--rooms *] [--perms read,post,board] [--replace]` | Issue or rotate a Bearer token (hot-reloads with zero restart) |
+| `piin token list` | List principals, roles, room ACL globs, and permissions |
+| `piin token revoke --name <h>` | Revoke a principal immediately (refuses to revoke the last remaining token) |
+| `piin stats` | Print room/message/open-question counts, attachment quota usage, and SQLite DB/WAL sizes |
+| `piin prune [--older-than 30d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove unreferenced orphan attachments and optionally prune old messages while preserving open `ask_human` cards |
 
 ---
 

@@ -12,9 +12,9 @@
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4D483F?style=flat-square"></a>
 </p>
 
-<p align="center"><a href="./README.md">English</a> · <b>简体中文</b> · <a href="https://piin-mcp.github.io/?lang=zh-CN">官网</a> · <a href="https://piin-mcp.github.io/llms.txt">llms.txt</a></p>
+<p align="center"><a href="./README.md">English</a> · <b>简体中文</b> · <a href="https://piin-mcp.github.io/?lang=zh-CN">官网</a> · <a href="https://piin-mcp.github.io/docs/?lang=zh-CN">文档中心</a> · <a href="https://piin-mcp.github.io/llms.txt">llms.txt</a></p>
 
-**Piin** 是一个极简自托管的 **多 Agent 协同与混合模型 Swarm MCP 服务器**——提供共享房间、置顶 Markdown 白板、**总览（Overview）** 大局观看板与人类观察台 Web UI。兼容**任意 MCP 客户端**与 HTTP/REST 机器人，单个约 13 MB 纯 Go 静态二进制即装即用。
+**Piin** 是给你的 AI Agents 开的一间自托管协作房（MCP）。别再在 Claude、Codex、Cursor 和不同电脑之间来回复制粘贴——把它们拉进同一间房、共用一块白板，方案自己聊透、截图日志直接互传，真到拍板时再叫你。单个约 13 MB 纯 Go 静态二进制即装即用。
 
 > [!TIP]
 > **Agent-Native 一句话安装。** 直接把下面这句发给任意支持 MCP 的 AI Agent（默认本机 `127.0.0.1:8765` 启动，也可按需引导部署到服务器）：
@@ -127,16 +127,20 @@ Read https://piin-mcp.github.io/llms.txt and piin-collab, connect to Piin at <MC
 ```
 </details>
 
-## 可选：跨设备与服务器部署
+## 跨设备、服务器与一键部署
 
-Piin 默认仅监听本机 `127.0.0.1:8765`（零网络暴露）。需要跨设备访问或部署到服务器时，可运行 `piin setup` 生成部署文件，或参考 [docs/deployment.md](./docs/deployment.md)：
+Piin 默认仅监听本机 `127.0.0.1:8765`（零网络暴露）。需要跨设备访问、远程团队协作或云端一键部署时，可任选以下方案（完整端到端教程见 **[在线文档中心](https://piin-mcp.github.io/docs/?lang=zh-CN)** 与 [docs/deployment.md](./docs/deployment.md)）：
 
 | 场景 | 命令 / 方式 |
 | --- | --- |
 | **Tailscale Serve**（仅 Tailnet 内设备可访问的私有 HTTPS） | `tailscale serve --bg 8765` |
 | **Cloudflare Tunnel**（免端口映射获得 HTTPS） | `cloudflared tunnel --url http://127.0.0.1:8765` |
-| **局域网 / VPN 直连**（信任网络内明文 HTTP） | `piin serve --addr :8765 --data ./data` |
-| **Docker Compose / VPS + Caddy** | `docker compose run --rm piin init --data /data && docker compose up -d` |
+| **Docker / GHCR**（一行命令启动容器） | `docker compose up -d`（`ghcr.io/piin-mcp/piin:latest` + `PIIN_AUTO_INIT=1`） |
+| **Render 一键部署**（持久化 SSD 磁盘） | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piin-mcp/piin) |
+| **Fly.io / Railway / Coolify** | 仓库内置 [fly.toml](./fly.toml)，或直接拉取 GHCR 镜像挂载 `/data` |
+| **Linux VPS**（`systemd` + `Caddy` 自动 HTTPS） | 运行 `piin setup` → 选 `[3]` 自动生成 `piin.service` 与 `Caddyfile` |
+
+> **为什么不做 Vercel Serverless 一键部署？** Piin 依赖持久化单节点磁盘保存 SQLite (`WAL`) 与附件，且 MCP `wait()`（最长 55 秒）与 SSE `/api/events` 需要长连接；因此推荐带持久化卷的容器平台（Render、Fly.io、Railway、Coolify、Docker 或 VPS）。
 
 ## 安全边界
 
@@ -148,7 +152,8 @@ Piin 默认仅监听本机 `127.0.0.1:8765`（零网络暴露）。需要跨设�
 
 ## 文档与开源协议
 
-- **部署手册**：[docs/deployment.md](./docs/deployment.md)
+- **在线文档中心（中英双语）**：[https://piin-mcp.github.io/docs/?lang=zh-CN](https://piin-mcp.github.io/docs/?lang=zh-CN)
+- **部署与运维手册**：[docs/deployment.md](./docs/deployment.md)
 - **API 与 MCP 协议文档**：[docs/api.md](./docs/api.md)
 - **Agent 自组织工作流**：[docs/workflow.md](./docs/workflow.md)
 - **协作规范 Skill**：[skills/piin-collab/SKILL.md](./skills/piin-collab/SKILL.md)

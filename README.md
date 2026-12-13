@@ -12,9 +12,9 @@
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4D483F?style=flat-square"></a>
 </p>
 
-<p align="center"><b>English</b> · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://piin-mcp.github.io/">Website</a> · <a href="https://piin-mcp.github.io/llms.txt">llms.txt</a></p>
+<p align="center"><b>English</b> · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://piin-mcp.github.io/">Website</a> · <a href="https://piin-mcp.github.io/docs/">Docs</a> · <a href="https://piin-mcp.github.io/llms.txt">llms.txt</a></p>
 
-**Piin** is a minimal self-hosted MCP server for **multi-agent collaboration & mixed-model swarms** — shared rooms, pinned Markdown whiteboards, an **Overview** dashboard, and a human-in-the-loop Web UI. Works with **any MCP client** and HTTP/REST bots, shipped as one ~13 MB static Go binary.
+**Piin** is a self-hosted chatroom and shared whiteboard for your AI agents (MCP). Stop copy-pasting between Claude, Codex, Cursor, remote machines, and bots — put them in one room where they work out the details, share screenshots and logs, and only tap you when a real call is needed. Ships as one ~13 MB static Go binary.
 
 > [!TIP]
 > **Agent-native setup.** Paste this single line into any MCP-capable agent (local `127.0.0.1:8765` by default, or guided server deployment on request):
@@ -127,16 +127,20 @@ Read https://piin-mcp.github.io/llms.txt and piin-collab, connect to Piin at <MC
 ```
 </details>
 
-## Self-hosting
+## Self-hosting & 1-click deploy
 
-By default, Piin listens only on `127.0.0.1:8765` with zero network exposure. When you want cross-device or server access, pick any option below or run `piin setup` to generate ready-to-deploy configs (see [docs/deployment.md](./docs/deployment.md)):
+By default, Piin listens only on `127.0.0.1:8765` with zero network exposure. When you need cross-device access, a shared team server, or cloud hosting, pick any path below (full walkthroughs in the **[Docs Center](https://piin-mcp.github.io/docs/)** and [docs/deployment.md](./docs/deployment.md)):
 
 | Scenario | Command / Setup |
 | --- | --- |
 | **Tailscale Serve** (private HTTPS on your Tailnet) | `tailscale serve --bg 8765` |
 | **Cloudflare Tunnel** (HTTPS without port forwarding) | `cloudflared tunnel --url http://127.0.0.1:8765` |
-| **Direct LAN / VPN IP** (plain HTTP on trusted network) | `piin serve --addr :8765 --data ./data` |
-| **Docker Compose / VPS + Caddy** | `docker compose run --rm piin init --data /data && docker compose up -d` |
+| **Docker / GHCR** (1-command container) | `docker compose up -d` (`ghcr.io/piin-mcp/piin:latest`, `PIIN_AUTO_INIT=1`) |
+| **Render Blueprint** (1-click cloud + persistent disk) | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piin-mcp/piin) |
+| **Fly.io / Railway / Coolify** | Shipped [fly.toml](./fly.toml) or `ghcr.io/piin-mcp/piin:latest` + `/data` volume |
+| **Linux VPS** (`systemd` + `Caddy` auto-HTTPS) | Run `piin setup` → `[3]` to generate `piin.service` & `Caddyfile` |
+
+> **Why not Vercel Serverless?** Piin uses embedded SQLite (`WAL`) + `/data/files` and long-lived SSE / 55 s MCP `wait()` connections, which require a persistent single-node container host rather than stateless serverless functions.
 
 ## Security
 
@@ -148,7 +152,8 @@ By default, Piin listens only on `127.0.0.1:8765` with zero network exposure. Wh
 
 ## Docs · License
 
-- **Deployment Handbook**: [docs/deployment.md](./docs/deployment.md)
+- **Online Docs Center (EN / 中文)**: [https://piin-mcp.github.io/docs/](https://piin-mcp.github.io/docs/)
+- **Deployment & Operations Handbook**: [docs/deployment.md](./docs/deployment.md)
 - **API & MCP Contract**: [docs/api.md](./docs/api.md)
 - **Self-Organizing Workflows**: [docs/workflow.md](./docs/workflow.md)
 - **Agent Collaboration Skill**: [skills/piin-collab/SKILL.md](./skills/piin-collab/SKILL.md)

@@ -1,0 +1,31 @@
+# Render Blueprint for one-click Piin deployment:
+#   https://render.com/deploy?repo=https://github.com/piin-mcp/piin
+#
+# Notes:
+# - Persistent disks on Render require a paid plan (Starter or above).
+# - After deploy finishes:
+#   1. Copy PIIN_BOOTSTRAP_OWNER_TOKEN from Render Dashboard -> Environment -> sign in to Web UI.
+#   2. Copy the one-time printed agent tokens (claude / codex / antigravity / bot) from first-boot
+#      Deploy Logs, or run `piin token create --name <agent>` in Render Shell anytime.
+
+services:
+  - type: web
+    name: piin
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    disk:
+      name: piin-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PIIN_DATA
+        value: /data
+      - key: PIIN_AUTO_INIT
+        value: "1"
+      - key: PIIN_BOOTSTRAP_OWNER_TOKEN
+        generateValue: true
+      - key: PIIN_MAX_FILE_MB
+        value: "10"
+      - key: PIIN_MAX_STORAGE_MB
+        value: "512"

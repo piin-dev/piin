@@ -1,18 +1,29 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+ARG TARGETOS=linux
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/piin .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/piin .
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates su-exec \
+    && mkdir -p /data \
+    && chown 65532:65532 /data \
+    && chmod 700 /data
 WORKDIR /app
 COPY --from=builder /out/piin /usr/local/bin/piin
-ENV PIIN_ADDR=:8765 \
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
+# Use PORT (not PIIN_ADDR) so PaaS providers (Render, Railway, Fly, Cloud Run)
+# can inject their own PORT cleanly while plain Docker still binds :8765.
+ENV PORT=8765 \
     PIIN_DATA=/data
 VOLUME ["/data"]
 EXPOSE 8765
-ENTRYPOINT ["/usr/local/bin/piin"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["serve"]

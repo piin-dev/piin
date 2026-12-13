@@ -1,26 +1,41 @@
-# Example one-command deployment with Docker Compose.
-# First initialize tokens once:
-#   docker compose run --rm piin init --data /data
-# Then start:
+# One-command deployment with Docker Compose (uses prebuilt multi-arch GHCR image).
+#
+# Quick start:
+#   cp docker-compose.example.yml docker-compose.yml
 #   docker compose up -d
+#   docker compose logs piin   # copy the one-time printed owner + agent tokens
+#
+# Prefer building from local source instead of pulling GHCR?
+# Comment out `image:` and uncomment `build: .`.
 
 services:
   piin:
-    build: .
+    image: ghcr.io/piin-mcp/piin:latest
+    # build: .
     restart: unless-stopped
     ports:
       # Bind loopback by default when fronting with Caddy, Tailscale Serve, or Cloudflare Tunnel.
-      # Change to "8765:8765" to expose on your LAN / Tailscale IP directly.
+      # Change to "8765:8765" to expose directly on a trusted LAN / VPN interface.
       - "127.0.0.1:8765:8765"
     environment:
-      PIIN_ADDR: ":8765"
+      PORT: "8765"
       PIIN_DATA: "/data"
+      # Auto-initializes tokens.json + piin.db ONCE on a brand-new empty volume.
+      # Still fails closed if piin.db exists while tokens.json is missing.
+      PIIN_AUTO_INIT: "1"
+      # Optional: set a deterministic owner token (>= 24 chars) on first boot instead of random generation.
+      # PIIN_BOOTSTRAP_OWNER_TOKEN: "replace-with-a-32-char-random-secret"
       PIIN_MAX_FILE_MB: "10"
       PIIN_MAX_STORAGE_MB: "512"
     volumes:
-      # Named volume avoids host UID/GID permission issues with distroless nonroot (uid 65532).
-      # If you prefer a host bind mount (`./data:/data`), run `chown -R 65532:65532 ./data` first.
+      # Both named volumes and host bind mounts (`./data:/data`) work out of the box.
       - piin-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8765/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
 volumes:
   piin-data:

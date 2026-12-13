@@ -1,0 +1,11 @@
+.git
+.github
+data
+dist
+piin
+piin.exe
+*.db
+*.db-wal
+*.db-shm
+tokens.json
+docs/assets/*.png

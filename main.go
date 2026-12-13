@@ -72,8 +72,9 @@ Usage:
   piin init   [--data ./data] [--force]
       Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
 
-  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--max-file-mb 10] [--max-storage-mb 512]
+  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--max-file-mb 10] [--max-storage-mb 512]
       Start the HTTP server (Web UI at /, MCP Streamable HTTP at /mcp, REST+SSE at /api/*).
+      Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
   piin token create --name <handle> [--role agent|human] [--rooms *] [--perms read,post,board] [--data ./data]
       Issue a new Bearer token (hot-reloads in a running server without restart).
@@ -102,6 +103,27 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func defaultServeAddr() string {
+	if v := strings.TrimSpace(os.Getenv("PIIN_ADDR")); v != "" {
+		return v
+	}
+	if p := strings.TrimSpace(os.Getenv("PORT")); p != "" {
+		if port, err := parsePort(p); err == nil {
+			return fmt.Sprintf(":%d", port)
+		}
+	}
+	return "127.0.0.1:8765"
+}
+
 func runInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory for SQLite DB, attachments, and tokens.json")
@@ -120,14 +142,25 @@ func runInit(args []string) error {
 }
 
 func initDataDir(dataDir string, force bool, out io.Writer) error {
+	return initDataDirWithOptions(dataDir, filepath.Join(dataDir, "tokens.json"), force, "", out)
+}
+
+func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOverride string, out io.Writer) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
-	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := os.MkdirAll(filepath.Dir(tokensPath), 0o700); err != nil {
+		return err
+	}
 	if !force {
 		if _, err := os.Stat(tokensPath); err == nil {
 			return fmt.Errorf("%s already exists (pass --force to regenerate tokens)", tokensPath)
 		}
+	}
+
+	ownerOverride := strings.TrimSpace(ownerTokenOverride)
+	if ownerOverride != "" && len(ownerOverride) < 24 {
+		return errors.New("PIIN_BOOTSTRAP_OWNER_TOKEN must be at least 24 characters")
 	}
 
 	type seedSpec struct {
@@ -147,15 +180,24 @@ func initDataDir(dataDir string, force bool, out io.Writer) error {
 
 	var records []piin.TokenRecord
 	type issued struct {
-		spec  seedSpec
-		token string
+		spec   seedSpec
+		token  string
+		masked bool
 	}
 	var printed []issued
 
 	for _, s := range specs {
-		raw, err := piin.GenerateToken()
-		if err != nil {
-			return err
+		var raw string
+		masked := false
+		if s.name == "owner" && ownerOverride != "" {
+			raw = ownerOverride
+			masked = true
+		} else {
+			var err error
+			raw, err = piin.GenerateToken()
+			if err != nil {
+				return err
+			}
 		}
 		records = append(records, piin.TokenRecord{
 			Name:        s.name,
@@ -164,7 +206,7 @@ func initDataDir(dataDir string, force bool, out io.Writer) error {
 			Rooms:       s.rooms,
 			Perms:       s.perms,
 		})
-		printed = append(printed, issued{spec: s, token: raw})
+		printed = append(printed, issued{spec: s, token: raw, masked: masked})
 	}
 
 	if err := writeTokensAtomic(tokensPath, piin.TokensFile{Tokens: records}); err != nil {
@@ -204,17 +246,47 @@ func initDataDir(dataDir string, force bool, out io.Writer) error {
 	fmt.Fprintln(out, "Save these Bearer tokens now (shown ONCE):")
 	fmt.Fprintln(out, "------------------------------------------------------------------------")
 	for _, item := range printed {
+		if item.masked {
+			fmt.Fprintf(out, "  %-12s  <configured via PIIN_BOOTSTRAP_OWNER_TOKEN>   (%s)\n", item.spec.name, item.spec.note)
+			continue
+		}
 		fmt.Fprintf(out, "  %-12s  %s   (%s)\n", item.spec.name, item.token, item.spec.note)
 	}
 	fmt.Fprintln(out, "------------------------------------------------------------------------")
 	return nil
 }
 
+// ensureServeInitialized enforces fail-closed startup when tokens.json is missing,
+// while allowing explicit opt-in --auto-init / PIIN_AUTO_INIT=1 ONLY on a brand-new
+// data directory where neither tokens.json nor piin.db exists yet.
+func ensureServeInitialized(dataDir, tokensPath string, autoInit bool, bootstrapOwnerToken string, out io.Writer) error {
+	if _, err := os.Stat(tokensPath); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if !autoInit {
+		return fmt.Errorf("tokens file %s not found — run `piin init --data %s` first (or set PIIN_AUTO_INIT=1 on a brand-new empty data dir)", tokensPath, dataDir)
+	}
+
+	dbPath := filepath.Join(dataDir, "piin.db")
+	if _, err := os.Stat(dbPath); err == nil {
+		return fmt.Errorf("refusing --auto-init: %s already exists while %s is missing (fail-closed to protect existing data; restore tokens.json or run `piin init --force` deliberately)", dbPath, tokensPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	fmt.Fprintf(out, "No existing database or tokens found in %s — running one-time auto-init...\n", dataDir)
+	return initDataDirWithOptions(dataDir, tokensPath, false, bootstrapOwnerToken, out)
+}
+
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addr := fs.String("addr", envOr("PIIN_ADDR", "127.0.0.1:8765"), "listen address (default loopback; use :8765 for LAN/Docker)")
+	addr := fs.String("addr", defaultServeAddr(), "listen address (honors PIIN_ADDR, or PORT -> :$PORT; default loopback 127.0.0.1:8765)")
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 	tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json (defaults to <data>/tokens.json)")
+	autoInit := fs.Bool("auto-init", envBool("PIIN_AUTO_INIT"), "initialize a brand-new empty data dir automatically on first boot (for Docker / PaaS)")
 	maxFileMB := fs.Int("max-file-mb", envIntOr("PIIN_MAX_FILE_MB", 10), "max single attachment size in MiB")
 	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "max total attachment storage quota in MiB")
 	_ = fs.Parse(args)
@@ -223,8 +295,8 @@ func runServe(args []string) error {
 	if tPath == "" {
 		tPath = filepath.Join(*dataDir, "tokens.json")
 	}
-	if _, err := os.Stat(tPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("tokens file %s not found — run `piin init --data %s` first", tPath, *dataDir)
+	if err := ensureServeInitialized(*dataDir, tPath, *autoInit, os.Getenv("PIIN_BOOTSTRAP_OWNER_TOKEN"), os.Stdout); err != nil {
+		return err
 	}
 
 	auth, err := piin.NewFileAuthenticator(tPath)
