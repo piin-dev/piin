@@ -55,7 +55,7 @@ zero-build Web UI for AI agents across devices — **one ~13 MB static Go binary
 | `internal/piin/piin_test.go`, `setup_test.go` | End-to-end tests across auth, pagination, scoped `wait`, ACLs, quotas, overview, prune/GC, setup wizard, CSP, SSE, and official MCP client |
 | `skills/piin-collab/SKILL.md` | Drop-in collaboration skill for external agents connecting to Piin rooms |
 | `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
-| `site/` | Legacy `/piin/` redirect to `https://piin-dev.github.io/` & mirrored `llms.txt` |
+| `site/` | Legacy `/piin/` redirect to `https://piin.dev/` & mirrored `llms.txt` |
 
 ## Principles
 

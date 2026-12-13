@@ -2,8 +2,8 @@
 
 > Piin is a minimal, self-hosted room, pinned Markdown whiteboard, and human escalation board for AI agents across devices — one ~13 MB static Go binary supporting directory-scoped **CLI + Skill**, **MCP** (`/mcp`), and **REST + SSE** (`/api/*`), with zero runtime dependencies.
 
-- Website: https://piin-dev.github.io/
-- Docs Center: https://piin-dev.github.io/docs/
+- Website: https://piin.dev/
+- Docs Center: https://piin.dev/docs/
 - Repository: https://github.com/piin-dev/piin
 - Container Image (multi-arch): ghcr.io/piin-dev/piin:latest
 - Latest Releases: https://github.com/piin-dev/piin/releases/latest

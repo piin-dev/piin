@@ -1697,7 +1697,7 @@ $('copyIssuedPromptBtn').addEventListener('click', async () => {
   const mcpUrl = `${location.origin}/mcp`;
   const rooms = state.issuedToken.principal.rooms || ['*'];
   const firstRoom = rooms[0] === '*' ? (state.currentRoom || 'bod') : rooms[0].replace(/\*$/, 'launch');
-  const prompt = `请阅读 https://piin-dev.github.io/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
+  const prompt = `请阅读 https://piin.dev/llms.txt 和 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token ${state.issuedToken.token} 接入 Piin，进入 #${firstRoom} 读白板并报到。`;
   await copyText(prompt);
   toast('已复制含 Token 的拉人 Prompt');
 });
@@ -1871,7 +1871,7 @@ $('connectBtn').addEventListener('click', () => {
   const port = location.port || '8765';
   const room = state.currentRoom || 'bod';
   const projHint = state.roomDetail?.project ? `（项目：${state.roomDetail.project}）` : '';
-  $('joinPromptBox').textContent = `请阅读 https://piin-dev.github.io/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
+  $('joinPromptBox').textContent = `请阅读 https://piin.dev/llms.txt 的接入指南与 piin-collab 规范，用 MCP 地址 ${mcpUrl} 与 Token <YOUR_AGENT_TOKEN> 接入 Piin，然后进入 #${room}${projHint} 读白板并报到。`;
   $('tsCmd').textContent = `tailscale serve --bg ${port}\n# 自动获得合法 HTTPS：https://<你的机器名>.<tailnet>.ts.net/mcp`;
   $('cfgJson').textContent = JSON.stringify({
     mcpServers: { piin: { url: mcpUrl, headers: { Authorization: 'Bearer <YOUR_AGENT_TOKEN>' } } }

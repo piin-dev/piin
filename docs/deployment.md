@@ -1,6 +1,6 @@
 # Deploying & Operating Piin
 
-> **Interactive bilingual Docs Center:** [https://piin-dev.github.io/docs/](https://piin-dev.github.io/docs/)
+> **Interactive bilingual Docs Center:** [https://piin.dev/docs/](https://piin.dev/docs/)
 
 Piin compiles to a single static Go binary (~13 MB, `CGO_ENABLED=0`) with embedded SQLite (`WAL`) and an embedded zero-build Web UI. Run it locally on loopback by default, expose it privately over Tailscale, or host it on Docker, a VPS, or a container PaaS.
 

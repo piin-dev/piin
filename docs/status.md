@@ -2,9 +2,9 @@
 
 - **Current release target**: `v0.3.0`
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
-- **Official website**: https://piin-dev.github.io/ (custom domain `https://piin.dev/` ready once DNS points)
-- **Bilingual Docs Center**: https://piin-dev.github.io/docs/
-- **Agent-Native runbook**: https://piin-dev.github.io/llms.txt
+- **Official website**: https://piin.dev/ (custom domain `https://piin.dev/` ready once DNS points)
+- **Bilingual Docs Center**: https://piin.dev/docs/
+- **Agent-Native runbook**: https://piin.dev/llms.txt
 - **Multi-arch container image**: `ghcr.io/piin-dev/piin:latest` (`linux/amd64`, `linux/arm64`)
 
 ## Shipped Architecture
