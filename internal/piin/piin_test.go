@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -40,6 +41,11 @@ func (b *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func setupTestEnv(t *testing.T) (*Store, *Authenticator, map[string]string, *httptest.Server) {
 	t.Helper()
+	return setupTestEnvWithStorage(t, 2*1024*1024, 16*1024*1024)
+}
+
+func setupTestEnvWithStorage(t *testing.T, maxFile, maxStorage int64) (*Store, *Authenticator, map[string]string, *httptest.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	tokens := map[string]string{
 		"owner":  "piin_owner_secret_test_token_001",
@@ -58,9 +64,10 @@ func setupTestEnv(t *testing.T) (*Store, *Authenticator, map[string]string, *htt
 		t.Fatalf("NewStaticAuthenticator: %v", err)
 	}
 	store, err := OpenStore(StoreOptions{
-		DBPath:       filepath.Join(dir, "piin.db"),
-		FilesDir:     filepath.Join(dir, "files"),
-		MaxFileBytes: 2 * 1024 * 1024,
+		DBPath:          filepath.Join(dir, "piin.db"),
+		FilesDir:        filepath.Join(dir, "files"),
+		MaxFileBytes:    maxFile,
+		MaxStorageBytes: maxStorage,
 	})
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -88,23 +95,37 @@ func connectMCPClient(t *testing.T, ctx context.Context, baseURL, token string) 
 	return session
 }
 
-func TestAuthFileHotReloadAndGlobACL(t *testing.T) {
+func TestAuthFileHotReloadFailClosedAndValidation(t *testing.T) {
+	// Reject unknown permissions and duplicate names.
+	if _, err := NewStaticAuthenticator([]TokenRecord{
+		{Name: "a", TokenSHA256: HashToken("x"), Rooms: []string{"*"}, Perms: []string{"write"}},
+	}); err == nil {
+		t.Fatal("expected unknown perm 'write' to be rejected")
+	}
+	if _, err := NewStaticAuthenticator([]TokenRecord{
+		{Name: "dup", TokenSHA256: HashToken("x1"), Rooms: []string{"*"}},
+		{Name: "dup", TokenSHA256: HashToken("x2"), Rooms: []string{"*"}},
+	}); err == nil {
+		t.Fatal("expected duplicate principal name to be rejected")
+	}
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tokens.json")
 	tok1 := "piin_initial_token_abc"
 	tok2 := "piin_added_later_xyz"
 
-	write := func(recs []TokenRecord) {
+	writeAtomic := func(recs []TokenRecord) {
 		b, _ := json.Marshal(TokensFile{Tokens: recs})
-		if err := os.WriteFile(path, b, 0o600); err != nil {
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// Bump mtime distinctly for Windows filesystem timestamp granularity.
-		future := time.Now().Add(2 * time.Second)
-		_ = os.Chtimes(path, future, future)
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	write([]TokenRecord{
+	writeAtomic([]TokenRecord{
 		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok1), Rooms: []string{"feedback", "support-*"}},
 	})
 	auth, err := NewFileAuthenticator(path)
@@ -118,18 +139,124 @@ func TestAuthFileHotReloadAndGlobACL(t *testing.T) {
 	if !p.CanAccessRoom("feedback") || !p.CanAccessRoom("support-qq") || p.CanAccessRoom("bod") {
 		t.Fatalf("unexpected glob ACL behavior for %+v", p.Rooms)
 	}
-	if _, ok := auth.Authenticate(tok2); ok {
-		t.Fatal("tok2 should not authenticate before hot reload")
+
+	// Replace with same-size token file (revoking tok1 -> tok2): os.SameFile detects new file identity!
+	writeAtomic([]TokenRecord{
+		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok2), Rooms: []string{"feedback"}},
+	})
+	if _, ok := auth.Authenticate(tok1); ok {
+		t.Fatal("revoked tok1 should fail immediately after atomic replace")
+	}
+	if p2, ok := auth.Authenticate(tok2); !ok || p2.Name != "bot" {
+		t.Fatalf("expected rotated tok2 to authenticate, got %+v ok=%v", p2, ok)
 	}
 
-	// Add tok2 to file and verify immediate hot reload.
-	write([]TokenRecord{
-		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok1), Rooms: []string{"feedback"}},
-		{Name: "claude", Role: RoleAgent, TokenSHA256: HashToken(tok2), Rooms: []string{"*"}},
-	})
-	p2, ok := auth.Authenticate(tok2)
-	if !ok || p2.Name != "claude" {
-		t.Fatalf("expected hot-reloaded claude, got %+v ok=%v", p2, ok)
+	// Deleting tokens.json must fail closed.
+	_ = os.Remove(path)
+	if _, ok := auth.Authenticate(tok2); ok {
+		t.Fatal("expected authentication to fail closed when tokens.json is deleted")
+	}
+}
+
+func TestPaginationScopedWaitAndPermissions(t *testing.T) {
+	store, _, tokens, srv := setupTestEnvWithStorage(t, 1024, 1500)
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	claude := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	bot := &Principal{Name: "bot", Role: RoleAgent, Rooms: []string{"feedback", "support-*"}, Perms: []string{PermRead, PermPost}}
+
+	// P0-1: Seed 65 messages in #bod, verify latest=1 returns newest 20 (46..65), before_id=46 returns 26..45, cursor=65.
+	for i := 1; i <= 65; i++ {
+		if _, err := store.PostMessage(claude, PostInput{Room: "bod", Body: fmt.Sprintf("msg-%d", i)}); err != nil {
+			t.Fatalf("seed msg %d: %v", i, err)
+		}
+	}
+	// P0-2: Seed 2 messages in #feedback (ids 66, 67) AFTER 65 #bod messages.
+	for i := 1; i <= 2; i++ {
+		if _, err := store.PostMessage(claude, PostInput{Room: "feedback", Body: fmt.Sprintf("fb-%d", i), Kind: KindAskHuman}); err != nil {
+			t.Fatalf("seed feedback %d: %v", i, err)
+		}
+	}
+
+	// Verify tail pagination via REST (?latest=1&limit=20 then ?before_id=...).
+	ownerClient := &http.Client{Transport: &bearerTransport{token: tokens["owner"]}}
+	resp, err := ownerClient.Get(srv.URL + "/api/rooms/bod/messages?latest=1&limit=20&advance=true")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("latest=1 failed: %v %v", err, resp)
+	}
+	var latestRes ReadResult
+	_ = json.NewDecoder(resp.Body).Decode(&latestRes)
+	_ = resp.Body.Close()
+	if len(latestRes.Messages) != 20 || latestRes.Messages[0].Body != "msg-46" || latestRes.Messages[19].Body != "msg-65" || !latestRes.HasMore {
+		t.Fatalf("unexpected latest page: len=%d first=%v last=%v hasMore=%v", len(latestRes.Messages), latestRes.Messages[0].Body, latestRes.Messages[len(latestRes.Messages)-1].Body, latestRes.HasMore)
+	}
+	if latestRes.Cursor != latestRes.Messages[19].ID {
+		t.Fatalf("cursor = %d, want %d", latestRes.Cursor, latestRes.Messages[19].ID)
+	}
+
+	olderURL := fmt.Sprintf("%s/api/rooms/bod/messages?before_id=%d&limit=20&advance=false", srv.URL, latestRes.Messages[0].ID)
+	resp, err = ownerClient.Get(olderURL)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("before_id failed: %v %v", err, resp)
+	}
+	var olderRes ReadResult
+	_ = json.NewDecoder(resp.Body).Decode(&olderRes)
+	_ = resp.Body.Close()
+	if len(olderRes.Messages) != 20 || olderRes.Messages[0].Body != "msg-26" || olderRes.Messages[19].Body != "msg-45" || !olderRes.HasMore {
+		t.Fatalf("unexpected older page: len=%d first=%s last=%s", len(olderRes.Messages), olderRes.Messages[0].Body, olderRes.Messages[len(olderRes.Messages)-1].Body)
+	}
+
+	// P0-2 & P1-3: Scoped bot calling wait immediately gets its 2 feedback messages (not starved by 65 #bod msgs),
+	// AND cursor advances so a second wait times out cleanly instead of spinning!
+	ctx := context.Background()
+	w1, err := store.WaitForMessages(ctx, bot, nil, time.Second)
+	if err != nil || w1.TimedOut || len(w1.Messages) != 2 || w1.Messages[0].Room != "feedback" {
+		t.Fatalf("expected bot wait to return 2 feedback msgs, got err=%v res=%+v", err, w1)
+	}
+	w2, err := store.WaitForMessages(ctx, bot, nil, time.Second)
+	if err != nil || !w2.TimedOut || len(w2.Messages) != 0 {
+		t.Fatalf("expected second wait to block/timeout after cursor advance, got err=%v res=%+v", err, w2)
+	}
+
+	// P1-1: Non-admin cannot change autonomy; post-only bot cannot set board on room create.
+	autoMode := AutonomyAutonomous
+	if _, err := store.UpdateRoomSettings(claude, "bod", nil, &autoMode); err == nil {
+		t.Fatal("expected non-admin agent claude to be forbidden from changing autonomy")
+	}
+	boardText := "injected board"
+	if _, err := store.CreateOrUpdateRoom(bot, RoomUpsertInput{Name: "support-1", Board: &boardText}); err == nil {
+		t.Fatal("expected post-only bot to be forbidden from setting board on create")
+	}
+	// Owner sets topic & autonomy, then partial update with nil topic must NOT wipe topic.
+	topic := "重要开发讨论"
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "bod", Topic: &topic, Autonomy: &autoMode}); err != nil {
+		t.Fatalf("owner room update: %v", err)
+	}
+	d2, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "bod"})
+	if err != nil || d2.Topic != topic || d2.Autonomy != AutonomyAutonomous {
+		t.Fatalf("partial room upsert wiped fields: %+v", d2)
+	}
+
+	// P1-5: Total attachment storage quota (1500 bytes max): first 900B succeeds, second 900B fails with ErrStorageFull.
+	if _, err := store.SaveAttachment(bot, "feedback", "a.txt", "text/plain", bytes.Repeat([]byte("a"), 900)); err != nil {
+		t.Fatalf("first upload failed: %v", err)
+	}
+	if _, err := store.SaveAttachment(bot, "feedback", "b.txt", "text/plain", bytes.Repeat([]byte("b"), 900)); err == nil {
+		t.Fatal("expected second upload to hit total storage quota")
+	}
+
+	// P2-6: Resolving a plain chat message must be rejected.
+	if _, err := store.ResolveMessage(owner, latestRes.Messages[0].ID, false); err == nil {
+		t.Fatal("expected resolving a non-ask_human message to fail")
+	}
+
+	// P2-7: Scoped bot presence must not expose internal-only principals (claude/owner).
+	store.Touch(claude)
+	store.Touch(owner)
+	botPres := store.Presence(bot)
+	for _, pe := range botPres {
+		if pe.Name != "bot" {
+			t.Fatalf("scoped bot presence leaked internal principal %q", pe.Name)
+		}
 	}
 }
 
@@ -305,12 +432,12 @@ func TestMCPStreamableHTTPEndToEnd(t *testing.T) {
 	}
 }
 
-func TestRESTFilesXSSHeadersAndSSE(t *testing.T) {
+func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	_, _, tokens, srv := setupTestEnv(t)
 	ownerClient := &http.Client{Transport: &bearerTransport{token: tokens["owner"]}}
 	botClient := &http.Client{Transport: &bearerTransport{token: tokens["bot"]}}
 
-	// 1. Health & UI root work without auth.
+	// 1. Health & UI root work without auth and emit strict CSP + X-Frame-Options.
 	resp, err := http.Get(srv.URL + "/healthz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz failed: %v %v", err, resp)
@@ -321,10 +448,15 @@ func TestRESTFilesXSSHeadersAndSSE(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("root UI failed: %v %v", err, resp)
 	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	xfo := resp.Header.Get("X-Frame-Options")
 	bodyBytes, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if !strings.Contains(string(bodyBytes), "Piin") {
 		t.Fatal("embedded UI missing Piin branding")
+	}
+	if !strings.Contains(csp, "script-src 'sha256-") || !strings.Contains(csp, "frame-ancestors 'none'") || xfo != "DENY" {
+		t.Fatalf("missing strict CSP/XFO headers: csp=%q xfo=%q", csp, xfo)
 	}
 
 	// 2. Unauthenticated /api/rooms must return 401.
@@ -334,7 +466,7 @@ func TestRESTFilesXSSHeadersAndSSE(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// 3. Upload SVG via multipart -> download must force attachment + application/octet-stream + nosniff (anti-XSS!).
+	// 3. Upload SVG via multipart -> download forces attachment + application/octet-stream + nosniff (anti-XSS!).
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	fw, _ := mw.CreateFormFile("file", "evil.svg")
@@ -354,7 +486,6 @@ func TestRESTFilesXSSHeadersAndSSE(t *testing.T) {
 		t.Fatal("SVG must NEVER be marked safe inline image")
 	}
 
-	// Download SVG as owner -> verify safe anti-XSS headers.
 	resp, err = ownerClient.Get(srv.URL + "/api/files/" + svgMeta.ID)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("download svg failed: err=%v resp=%v", err, resp)

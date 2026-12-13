@@ -2,13 +2,17 @@ package piin
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"mime"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +22,33 @@ import (
 
 //go:embed ui.html
 var embeddedUI []byte
+
+var (
+	inlineScriptRe = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+	uiCSPHeader    string
+)
+
+func init() {
+	uiCSPHeader = computeUICSP(embeddedUI)
+}
+
+// computeUICSP hashes every inline <script> block in the embedded UI so CSP allows only our shipped script.
+func computeUICSP(html []byte) string {
+	matches := inlineScriptRe.FindAllSubmatch(html, -1)
+	hashes := make([]string, 0, len(matches))
+	for _, m := range matches {
+		sum := sha256.Sum256(m[1])
+		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	}
+	scriptSrc := "'none'"
+	if len(hashes) > 0 {
+		scriptSrc = strings.Join(hashes, " ")
+	}
+	return fmt.Sprintf(
+		"default-src 'none'; script-src %s; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+		scriptSrc,
+	)
+}
 
 type ctxKeyPrincipal struct{}
 
@@ -31,9 +62,8 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 	mux := http.NewServeMux()
 
 	// Stateless Streamable HTTP MCP handler bound per authenticated request.
-	// DisableLocalhostProtection is safe here because /mcp strictly enforces Bearer authentication
-	// before reaching this handler, and disabling Host-localhost checks ensures tailscale serve,
-	// Caddy, and Cloudflare Tunnel work out of the box.
+	// DisableLocalhostProtection is safe because /mcp enforces Bearer auth before reaching this handler,
+	// and disabling Host-localhost rejection allows tailscale serve, Caddy, and cloudflared proxies.
 	mcpMaxBody := store.maxFileBytes*4/3 + 2*1024*1024
 	if mcpMaxBody < 4*1024*1024 {
 		mcpMaxBody = 4 * 1024 * 1024
@@ -76,12 +106,14 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		})
 	})
 
-	// Embedded zero-build human Web UI (exact root match avoids conflict with methodless /mcp).
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	// Embedded zero-build human Web UI with strict CSP (SHA-256 script allowlist).
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", uiCSPHeader)
 		_, _ = w.Write(embeddedUI)
 	})
 
@@ -117,16 +149,21 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 
 	mux.HandleFunc("POST /api/rooms", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		var req struct {
-			Name     string `json:"name"`
-			Topic    string `json:"topic"`
-			Autonomy string `json:"autonomy"`
-			Board    string `json:"board"`
+			Name     string  `json:"name"`
+			Topic    *string `json:"topic"`
+			Autonomy *string `json:"autonomy"`
+			Board    *string `json:"board"`
 		}
 		if err := decodeJSONBody(r, &req, MaxBoardBytes+4096); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		detail, err := store.CreateOrUpdateRoom(p, strings.ToLower(strings.TrimSpace(req.Name)), req.Topic, req.Autonomy, req.Board)
+		detail, err := store.CreateOrUpdateRoom(p, RoomUpsertInput{
+			Name:     req.Name,
+			Topic:    req.Topic,
+			Autonomy: req.Autonomy,
+			Board:    req.Board,
+		})
 		if err != nil {
 			handleStoreError(w, err)
 			return
@@ -154,26 +191,39 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 
 	mux.HandleFunc("GET /api/rooms/{room}/messages", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		room := r.PathValue("room")
-		var sincePtr *int64
-		if raw := r.URL.Query().Get("since_id"); raw != "" {
+		q := r.URL.Query()
+		opts := ReadOptions{
+			Limit:         DefaultReadLim,
+			AdvanceCursor: q.Get("advance") != "false",
+		}
+		if q.Get("latest") == "1" || q.Get("latest") == "true" {
+			opts.Latest = true
+		}
+		if raw := q.Get("before_id"); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				writeJSONError(w, http.StatusBadRequest, "invalid before_id")
+				return
+			}
+			opts.BeforeID = &v
+		}
+		if raw := q.Get("since_id"); raw != "" {
 			v, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || v < 0 {
 				writeJSONError(w, http.StatusBadRequest, "invalid since_id")
 				return
 			}
-			sincePtr = &v
+			opts.SinceID = &v
 		}
-		limit := DefaultReadLim
-		if raw := r.URL.Query().Get("limit"); raw != "" {
+		if raw := q.Get("limit"); raw != "" {
 			v, err := strconv.Atoi(raw)
 			if err != nil || v <= 0 {
 				writeJSONError(w, http.StatusBadRequest, "invalid limit")
 				return
 			}
-			limit = v
+			opts.Limit = v
 		}
-		advance := r.URL.Query().Get("advance") != "false"
-		res, err := store.ReadRoom(p, room, sincePtr, limit, advance)
+		res, err := store.ReadRoom(p, room, opts)
 		if err != nil {
 			handleStoreError(w, err)
 			return
@@ -319,26 +369,37 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		writeJSON(w, http.StatusCreated, meta)
 	}))
 
+	// Stream attachment directly from disk (no full-file RAM buffering) with RFC 2231 Content-Disposition & XSS headers.
 	mux.HandleFunc("GET /api/files/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
-		meta, data, err := store.GetAttachment(p, r.PathValue("id"))
+		meta, f, err := store.OpenAttachment(p, r.PathValue("id"))
 		if err != nil {
 			handleStoreError(w, err)
 			return
 		}
+		defer f.Close()
+
+		info, err := f.Stat()
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		safeName := strings.ReplaceAll(meta.Filename, `"`, `_`)
+		dispType := "attachment"
 		if meta.IsImage {
 			w.Header().Set("Content-Type", meta.MIMEType)
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
+			dispType = "inline"
 		} else {
 			// Force download for SVG, HTML, scripts, binaries, and text to prevent stored XSS in origin.
 			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		if cd := mime.FormatMediaType(dispType, map[string]string{"filename": meta.Filename}); cd != "" {
+			w.Header().Set("Content-Disposition", cd)
+		} else {
+			w.Header().Set("Content-Disposition", dispType)
+		}
+		http.ServeContent(w, r, "", info.ModTime(), f)
 	}))
 
 	mux.HandleFunc("GET /api/events", requireAuth(func(w http.ResponseWriter, r *http.Request, p *Principal) {
@@ -364,17 +425,29 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no") // Disable nginx/proxy buffering for live SSE.
+		w.Header().Set("X-Accel-Buffering", "no")
 
-		ch, cancel := store.Subscribe(p, rooms, false)
-		defer cancel()
-
-		// Send immediate connected comment + initial presence snapshot.
-		_, _ = fmt.Fprintf(w, ": connected\n\n")
-		if initBytes, err := json.Marshal(Event{Type: "presence", Presence: store.Presence(p)}); err == nil {
-			_, _ = fmt.Fprintf(w, "event: presence\ndata: %s\n\n", initBytes)
+		rc := http.NewResponseController(w)
+		writeSSE := func(format string, args ...any) error {
+			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, err := fmt.Fprintf(w, format, args...); err != nil {
+				return err
+			}
+			flusher.Flush()
+			return nil
 		}
-		flusher.Flush()
+
+		sub := store.Subscribe(p, rooms, false, true)
+		defer sub.Cancel()
+
+		if err := writeSSE(": connected\n\n"); err != nil {
+			return
+		}
+		if initBytes, err := json.Marshal(Event{Type: "presence", Presence: store.Presence(p)}); err == nil {
+			if err := writeSSE("event: presence\ndata: %s\n\n", initBytes); err != nil {
+				return
+			}
+		}
 
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
@@ -383,16 +456,21 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 			select {
 			case <-r.Context().Done():
 				return
+			case <-sub.Done:
+				// Slow consumer overflow: close stream cleanly so the client reconnects and catches up.
+				return
 			case <-ticker.C:
-				_, _ = fmt.Fprintf(w, ": ping\n\n")
-				flusher.Flush()
-			case ev := <-ch:
+				if err := writeSSE(": ping\n\n"); err != nil {
+					return
+				}
+			case ev := <-sub.Events:
 				payload, err := json.Marshal(ev)
 				if err != nil {
 					continue
 				}
-				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, payload)
-				flusher.Flush()
+				if err := writeSSE("event: %s\ndata: %s\n\n", ev.Type, payload); err != nil {
+					return
+				}
 			}
 		}
 	}))
@@ -436,13 +514,14 @@ func handleStoreError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrFileTooLarge):
+	case errors.Is(err, ErrFileTooLarge), errors.Is(err, ErrStorageFull):
 		writeJSONError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, ErrBoardConflict):
 		writeJSONError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrInvalidInput):
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 	default:
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("piin internal error: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
 	}
 }

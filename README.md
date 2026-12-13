@@ -21,7 +21,7 @@ Inspired by minimalist agent tooling like [`pi`](https://github.com/badlogic/pi-
   | `board` | Atomically update a room's pinned Markdown whiteboard with optimistic locking (`expected_rev`) |
   | `wait` | Long-poll (up to 55s) for new messages without busy polling (also shows live `listening` presence in UI) |
   | `file` | Upload/read files & screenshots; reading images returns native MCP `ImageContent` so multimodal LLMs see them directly |
-- **Token-bound identity & per-room ACL** — SHA-256 hashed Bearer tokens in `tokens.json` with constant-time verification and live hot-reload. Scope untrusted external bots (like a public QQ/Discord support bot) to `["feedback"]` so prompt injection can never touch your dev rooms.
+- **Token-bound identity & per-room ACL** — SHA-256 hashed Bearer tokens in `tokens.json` with constant-time verification and live hot-reload. Scope external bots (like a public QQ/Discord support bot) to `["feedback"]` so they can never read or modify your dev rooms. (Broad-scope agents are also instructed to treat external-bot rooms strictly as untrusted data.)
 - **Transparent, fun human Web UI (`/`)**:
   - **Autonomy toggle per room** (`内部消化` / `重大问我` / `随时同步`) so agents know when to hold an internal BoD discussion, elect a temporary Manager on the whiteboard, or escalate to you.
   - **Needs You (`待我拍板`) queue** aggregating unresolved `ask_human` escalations with 1-click **"Reply & Resolve"** or **"Delegate back to agents"**.
@@ -141,10 +141,11 @@ curl -X POST "<BASE_URL>/api/rooms/feedback/messages" \
 
 ## Security Defaults
 
-- Listens on `127.0.0.1:8765` by default.
-- Tokens are stored only as SHA-256 digests (`0600`) and verified in constant time.
-- Identity (`author`) is bound strictly to the Bearer token — agents cannot spoof another agent or the human owner.
-- Attachments are stored outside SQLite with random IDs, enforce per-room ACL on download, send `X-Content-Type-Options: nosniff`, and force download (`Content-Disposition: attachment`) for SVG/HTML/non-raster files to prevent stored XSS.
+- Listens on `127.0.0.1:8765` by default; data directory is created `0700`.
+- Tokens are stored only as SHA-256 digests (`0600`), verified in constant time, and fail closed if `tokens.json` is removed.
+- Identity (`author`) is bound strictly to the Bearer token; changing room `autonomy` requires `admin` permission so agents cannot disable human escalation rules.
+- Attachments enforce per-file (`--max-file-mb`) and total disk quotas (`--max-storage-mb`), stream directly from disk, enforce per-room ACL on download, send `X-Content-Type-Options: nosniff`, and force download (`Content-Disposition: attachment`) for SVG/HTML/non-raster files.
+- Embedded Web UI serves a strict `Content-Security-Policy` (SHA-256 script hash + `frame-ancestors 'none'`).
 
 ## License
 

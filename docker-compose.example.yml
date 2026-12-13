@@ -16,5 +16,11 @@ services:
       PIIN_ADDR: ":8765"
       PIIN_DATA: "/data"
       PIIN_MAX_FILE_MB: "10"
+      PIIN_MAX_STORAGE_MB: "512"
     volumes:
-      - ./data:/data
+      # Named volume avoids host UID/GID permission issues with distroless nonroot (uid 65532).
+      # If you prefer a host bind mount (`./data:/data`), run `chown -R 65532:65532 ./data` first.
+      - piin-data:/data
+
+volumes:
+  piin-data:

@@ -43,6 +43,16 @@ func ValidPrincipalName(name string) bool {
 	return validSlugRe.MatchString(name)
 }
 
+// ValidPerm checks whether a permission name is recognized.
+func ValidPerm(perm string) bool {
+	switch perm {
+	case PermRead, PermPost, PermBoard, PermAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // TokenRecord is the on-disk JSON schema for a single token in tokens.json.
 // Only sha256 hashes of bearer tokens are stored on disk.
 type TokenRecord struct {
@@ -76,6 +86,11 @@ func (p *Principal) CanAccessRoom(room string) bool {
 	return false
 }
 
+// HasWildcardRooms reports whether the principal has broad "*" room access.
+func (p *Principal) HasWildcardRooms() bool {
+	return slices.Contains(p.Rooms, "*")
+}
+
 // HasPerm checks whether the principal has the requested permission.
 func (p *Principal) HasPerm(perm string) bool {
 	return slices.Contains(p.Perms, perm)
@@ -106,12 +121,13 @@ type compiledEntry struct {
 type Authenticator struct {
 	mu       sync.RWMutex
 	filePath string
+	lastInfo os.FileInfo
 	modTime  time.Time
 	fileSize int64
 	entries  []compiledEntry
 }
 
-// NewFileAuthenticator loads tokens from path and hot-reloads on mtime/size changes.
+// NewFileAuthenticator loads tokens from path and hot-reloads on identity/mtime/size changes.
 func NewFileAuthenticator(path string) (*Authenticator, error) {
 	a := &Authenticator{filePath: path}
 	if err := a.reloadIfNeeded(true); err != nil {
@@ -131,16 +147,29 @@ func NewStaticAuthenticator(records []TokenRecord) (*Authenticator, error) {
 
 func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 	out := make([]compiledEntry, 0, len(records))
+	seenNames := make(map[string]struct{}, len(records))
+	seenHashes := make(map[string]struct{}, len(records))
+
 	for i, rec := range records {
 		name := strings.TrimSpace(rec.Name)
 		if !ValidPrincipalName(name) {
 			return nil, fmt.Errorf("tokens[%d]: invalid principal name %q (expected [a-z0-9][a-z0-9._-]{0,63})", i, rec.Name)
 		}
+		if _, dup := seenNames[name]; dup {
+			return nil, fmt.Errorf("tokens[%d]: duplicate principal name %q", i, name)
+		}
+		seenNames[name] = struct{}{}
+
 		hashHex := strings.ToLower(strings.TrimSpace(rec.TokenSHA256))
 		hashBytes, err := hex.DecodeString(hashHex)
 		if err != nil || len(hashBytes) != sha256.Size {
 			return nil, fmt.Errorf("tokens[%d] (%s): invalid token_sha256", i, name)
 		}
+		if _, dup := seenHashes[hashHex]; dup {
+			return nil, fmt.Errorf("tokens[%d] (%s): duplicate token_sha256", i, name)
+		}
+		seenHashes[hashHex] = struct{}{}
+
 		role := strings.ToLower(strings.TrimSpace(rec.Role))
 		if role == "" {
 			role = RoleAgent
@@ -148,19 +177,42 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 		if role != RoleHuman && role != RoleAgent {
 			return nil, fmt.Errorf("tokens[%d] (%s): invalid role %q", i, name, role)
 		}
+
 		perms := rec.Perms
 		if len(perms) == 0 {
 			perms = []string{PermRead, PermPost, PermBoard}
+		} else {
+			cleanPerms := make([]string, 0, len(perms))
+			for _, perm := range perms {
+				perm = strings.ToLower(strings.TrimSpace(perm))
+				if !ValidPerm(perm) {
+					return nil, fmt.Errorf("tokens[%d] (%s): unknown perm %q (expected read|post|board|admin)", i, name, perm)
+				}
+				if !slices.Contains(cleanPerms, perm) {
+					cleanPerms = append(cleanPerms, perm)
+				}
+			}
+			perms = cleanPerms
 		}
+
 		rooms := rec.Rooms
 		if len(rooms) == 0 {
 			return nil, fmt.Errorf("tokens[%d] (%s): rooms list cannot be empty", i, name)
 		}
+		cleanRooms := make([]string, 0, len(rooms))
+		for _, pat := range rooms {
+			pat = strings.TrimSpace(pat)
+			if pat == "" {
+				return nil, fmt.Errorf("tokens[%d] (%s): empty room pattern", i, name)
+			}
+			cleanRooms = append(cleanRooms, pat)
+		}
+
 		out = append(out, compiledEntry{
 			principal: Principal{
 				Name:  name,
 				Role:  role,
-				Rooms: slices.Clone(rooms),
+				Rooms: cleanRooms,
 				Perms: slices.Clone(perms),
 			},
 			hashBytes: hashBytes,
@@ -175,11 +227,22 @@ func (a *Authenticator) reloadIfNeeded(force bool) error {
 	}
 	info, err := os.Stat(a.filePath)
 	if err != nil {
+		// Fail closed when tokens.json has been deleted so revoked tokens never survive forever.
+		if errors.Is(err, os.ErrNotExist) {
+			a.mu.Lock()
+			a.entries = nil
+			a.lastInfo = nil
+			a.mu.Unlock()
+		}
 		return err
 	}
 
 	a.mu.RLock()
-	unchanged := !force && info.ModTime().Equal(a.modTime) && info.Size() == a.fileSize
+	unchanged := !force &&
+		a.lastInfo != nil &&
+		os.SameFile(a.lastInfo, info) &&
+		info.ModTime().Equal(a.modTime) &&
+		info.Size() == a.fileSize
 	a.mu.RUnlock()
 	if unchanged {
 		return nil
@@ -200,6 +263,7 @@ func (a *Authenticator) reloadIfNeeded(force bool) error {
 
 	a.mu.Lock()
 	a.entries = entries
+	a.lastInfo = info
 	a.modTime = info.ModTime()
 	a.fileSize = info.Size()
 	a.mu.Unlock()
@@ -211,7 +275,7 @@ func (a *Authenticator) Authenticate(rawToken string) (*Principal, bool) {
 	if rawToken == "" {
 		return nil, false
 	}
-	// Best-effort hot reload; if file is momentarily mid-write, fall back to last good snapshot.
+	// Best-effort hot reload; deletion fails closed, transient parse error keeps last valid snapshot.
 	_ = a.reloadIfNeeded(false)
 
 	digest := sha256.Sum256([]byte(rawToken))

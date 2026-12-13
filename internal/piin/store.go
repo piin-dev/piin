@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 )
@@ -38,12 +39,13 @@ const (
 )
 
 const (
-	MaxMessageBytes = 32 * 1024
-	MaxBoardBytes   = 64 * 1024
-	DefaultMaxFile  = 10 * 1024 * 1024 // 10 MiB
-	MaxReadLimit    = 200
-	DefaultReadLim  = 50
-	PresenceTTL     = 10 * time.Minute
+	MaxMessageBytes   = 32 * 1024
+	MaxBoardBytes     = 64 * 1024
+	DefaultMaxFile    = 10 * 1024 * 1024  // 10 MiB per file
+	DefaultMaxStorage = 512 * 1024 * 1024 // 512 MiB total attachments quota
+	MaxReadLimit      = 200
+	DefaultReadLim    = 50
+	PresenceTTL       = 10 * time.Minute
 )
 
 var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})`)
@@ -53,10 +55,11 @@ var (
 	ErrNotFound      = errors.New("not found")
 	ErrInvalidInput  = errors.New("invalid input")
 	ErrFileTooLarge  = errors.New("file too large")
+	ErrStorageFull   = errors.New("attachment storage quota exceeded")
 	ErrBoardConflict = errors.New("board revision conflict")
 )
 
-// RoomSummary is returned by ListRooms and CreateRoom.
+// RoomSummary is returned by ListRooms.
 type RoomSummary struct {
 	Name           string          `json:"name"`
 	Topic          string          `json:"topic"`
@@ -112,11 +115,20 @@ type Message struct {
 
 // ReadResult is returned by ReadRoom.
 type ReadResult struct {
-	Room       RoomDetail `json:"room"`
-	Messages   []Message  `json:"messages"`
-	Cursor     int64      `json:"cursor"`
-	HasMore    bool       `json:"has_more"`
-	OpenAsks   int64      `json:"open_questions"`
+	Room     RoomDetail `json:"room"`
+	Messages []Message  `json:"messages"`
+	Cursor   int64      `json:"cursor"`
+	HasMore  bool       `json:"has_more"`
+	OpenAsks int64      `json:"open_questions"`
+}
+
+// ReadOptions selects incremental forward read (SinceID/cursor) or newest-first tail paging (Latest/BeforeID).
+type ReadOptions struct {
+	SinceID       *int64
+	BeforeID      *int64
+	Latest        bool
+	Limit         int
+	AdvanceCursor bool
 }
 
 // BoardUpdateResult reports either a committed board update or an optimistic concurrency conflict.
@@ -128,11 +140,11 @@ type BoardUpdateResult struct {
 
 // PresenceEntry captures live or recent activity of a principal.
 type PresenceEntry struct {
-	Name      string   `json:"name"`
-	Role      string   `json:"role"`
-	Status    string   `json:"status"` // "listening" | "active"
-	Rooms     []string `json:"rooms,omitempty"`
-	LastSeen  string   `json:"last_seen"`
+	Name     string   `json:"name"`
+	Role     string   `json:"role"`
+	Status   string   `json:"status"` // "listening" | "active"
+	Rooms    []string `json:"rooms,omitempty"`
+	LastSeen string   `json:"last_seen"`
 }
 
 // Event is pushed over live SSE streams and wakes up MCP wait calls.
@@ -144,6 +156,13 @@ type Event struct {
 	Presence []PresenceEntry `json:"presence,omitempty"`
 }
 
+// Subscription represents a live stream subscription whose Done channel closes if the client falls behind.
+type Subscription struct {
+	Events <-chan Event
+	Done   <-chan struct{}
+	Cancel func()
+}
+
 type presenceState struct {
 	name      string
 	role      string
@@ -152,17 +171,25 @@ type presenceState struct {
 }
 
 type subscriber struct {
-	id        int64
-	principal *Principal
-	rooms     map[string]struct{} // empty = all allowed rooms
-	ch        chan Event
+	id           int64
+	principal    *Principal
+	rooms        map[string]struct{} // empty = all allowed rooms
+	wantPresence bool
+	ch           chan Event
+	done         chan struct{}
+	doneOnce     sync.Once
+}
+
+func (sub *subscriber) signalOverflow() {
+	sub.doneOnce.Do(func() { close(sub.done) })
 }
 
 // Store owns persistent SQLite state, disk attachments, and the in-memory live hub.
 type Store struct {
-	db           *sql.DB
-	filesDir     string
-	maxFileBytes int64
+	db              *sql.DB
+	filesDir        string
+	maxFileBytes    int64
+	maxStorageBytes int64
 
 	hubMu       sync.Mutex
 	nextSubID   int64
@@ -172,9 +199,10 @@ type Store struct {
 
 // StoreOptions configures Store initialization.
 type StoreOptions struct {
-	DBPath       string
-	FilesDir     string
-	MaxFileBytes int64
+	DBPath          string
+	FilesDir        string
+	MaxFileBytes    int64
+	MaxStorageBytes int64
 }
 
 // OpenStore opens (and migrates) the SQLite database and attachment directory.
@@ -188,10 +216,13 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 	if opts.MaxFileBytes <= 0 {
 		opts.MaxFileBytes = DefaultMaxFile
 	}
-	if err := os.MkdirAll(filepath.Dir(opts.DBPath), 0o755); err != nil {
+	if opts.MaxStorageBytes <= 0 {
+		opts.MaxStorageBytes = DefaultMaxStorage
+	}
+	if err := os.MkdirAll(filepath.Dir(opts.DBPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
-	if err := os.MkdirAll(opts.FilesDir, 0o755); err != nil {
+	if err := os.MkdirAll(opts.FilesDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create files dir: %w", err)
 	}
 
@@ -200,7 +231,7 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	// Single connection keeps SQLite WAL completely immune to SQLITE_BUSY under concurrent goroutines.
+	// Single connection keeps SQLite WAL immune to SQLITE_BUSY under concurrent goroutines.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
@@ -210,11 +241,12 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 	}
 
 	return &Store{
-		db:           db,
-		filesDir:     opts.FilesDir,
-		maxFileBytes: opts.MaxFileBytes,
-		subscribers:  make(map[int64]*subscriber),
-		presence:     make(map[string]*presenceState),
+		db:              db,
+		filesDir:        opts.FilesDir,
+		maxFileBytes:    opts.MaxFileBytes,
+		maxStorageBytes: opts.MaxStorageBytes,
+		subscribers:     make(map[int64]*subscriber),
+		presence:        make(map[string]*presenceState),
 	}, nil
 }
 
@@ -249,7 +281,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
-CREATE INDEX IF NOT EXISTS idx_messages_kind_resolved ON messages(kind, resolved_at);
+CREATE INDEX IF NOT EXISTS idx_messages_open_asks ON messages(room, id) WHERE kind = 'ask_human' AND resolved_at = '';
 
 CREATE TABLE IF NOT EXISTS attachments (
 	id TEXT PRIMARY KEY,
@@ -277,6 +309,21 @@ CREATE TABLE IF NOT EXISTS cursors (
 
 func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// truncateUTF8 trims s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for len(s) > maxBytes {
+		_, size := utf8.DecodeLastRuneInString(s)
+		if size <= 0 {
+			break
+		}
+		s = s[:len(s)-size]
+	}
+	return s
 }
 
 // ValidAutonomy checks whether an autonomy mode string is accepted.
@@ -316,7 +363,6 @@ func extractMentions(body string) []string {
 
 func sanitizeFilename(name string) string {
 	name = strings.TrimSpace(name)
-	// Handle both Unix and Windows separators cleanly.
 	name = strings.ReplaceAll(name, "\\", "/")
 	name = filepath.Base(name)
 	var b strings.Builder
@@ -335,7 +381,7 @@ func sanitizeFilename(name string) string {
 		if len(ext) > 16 {
 			ext = ""
 		}
-		clean = clean[:160-len(ext)] + ext
+		clean = truncateUTF8(clean, 160-len(ext)) + ext
 	}
 	return clean
 }
@@ -369,20 +415,39 @@ func (s *Store) Presence(p *Principal) []PresenceEntry {
 
 func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceEntry {
 	cutoff := time.Now().UTC().Add(-PresenceTTL)
+	viewerBroad := viewer == nil || viewer.HasWildcardRooms()
 	out := make([]PresenceEntry, 0, len(s.presence))
+
 	for _, st := range s.presence {
 		listening := len(st.listeners) > 0
 		if !listening && st.lastSeen.Before(cutoff) {
 			continue
 		}
+
 		roomSet := make(map[string]struct{})
+		hasWildcardListener := false
 		for _, rooms := range st.listeners {
+			if len(rooms) == 0 {
+				hasWildcardListener = true
+			}
 			for _, r := range rooms {
 				if viewer == nil || viewer.CanAccessRoom(r) {
 					roomSet[r] = struct{}{}
 				}
 			}
 		}
+
+		// Scoped viewers (e.g. external feedback bot) only see themselves or principals actively listening
+		// to rooms the viewer can access — never internal-only principals.
+		if !viewerBroad && viewer.Name != st.name {
+			if !listening || (len(roomSet) == 0 && !hasWildcardListener) {
+				continue
+			}
+			if hasWildcardListener && len(roomSet) == 0 && filterRoom == "" {
+				continue
+			}
+		}
+
 		if filterRoom != "" {
 			if !listening {
 				continue
@@ -398,6 +463,7 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 				continue
 			}
 		}
+
 		rooms := make([]string, 0, len(roomSet))
 		for r := range roomSet {
 			rooms = append(rooms, r)
@@ -428,9 +494,10 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string) []PresenceE
 }
 
 // Subscribe listens for live events permitted for principal p.
-// If trackListening is true (used by MCP wait), the principal shows up as "listening" in presence.
-func (s *Store) Subscribe(p *Principal, rooms []string, trackListening bool) (<-chan Event, func()) {
-	ch := make(chan Event, 32)
+// trackListening=true marks the principal as "listening" (MCP wait); wantPresence=true delivers presence updates (SSE).
+func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPresence bool) Subscription {
+	ch := make(chan Event, 64)
+	done := make(chan struct{})
 	roomMap := make(map[string]struct{}, len(rooms))
 	cleanRooms := make([]string, 0, len(rooms))
 	for _, r := range rooms {
@@ -445,12 +512,15 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening bool) (<-
 	s.hubMu.Lock()
 	s.nextSubID++
 	id := s.nextSubID
-	s.subscribers[id] = &subscriber{
-		id:        id,
-		principal: p,
-		rooms:     roomMap,
-		ch:        ch,
+	sub := &subscriber{
+		id:           id,
+		principal:    p,
+		rooms:        roomMap,
+		wantPresence: wantPresence,
+		ch:           ch,
+		done:         done,
 	}
+	s.subscribers[id] = sub
 	if trackListening {
 		st, ok := s.presence[p.Name]
 		if !ok {
@@ -484,7 +554,7 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening bool) (<-
 			}
 		})
 	}
-	return ch, cancel
+	return Subscription{Events: ch, Done: done, Cancel: cancel}
 }
 
 func (s *Store) publish(ev Event) {
@@ -509,7 +579,8 @@ func (s *Store) publish(ev Event) {
 		select {
 		case sub.ch <- ev:
 		default:
-			// Drop if subscriber is stalled; client can re-sync via REST/read.
+			// Signal slow subscriber to disconnect cleanly so it reconnects & catches up instead of dropping events silently.
+			sub.signalOverflow()
 		}
 	}
 }
@@ -517,23 +588,27 @@ func (s *Store) publish(ev Event) {
 func (s *Store) broadcastPresence() {
 	s.hubMu.Lock()
 	type delivery struct {
-		ch chan Event
-		ev Event
+		sub *subscriber
+		ev  Event
 	}
 	deliveries := make([]delivery, 0, len(s.subscribers))
 	for _, sub := range s.subscribers {
+		if !sub.wantPresence {
+			continue
+		}
 		ev := Event{
 			Type:     "presence",
 			Presence: s.presenceLocked(sub.principal, ""),
 		}
-		deliveries = append(deliveries, delivery{ch: sub.ch, ev: ev})
+		deliveries = append(deliveries, delivery{sub: sub, ev: ev})
 	}
 	s.hubMu.Unlock()
 
 	for _, d := range deliveries {
 		select {
-		case d.ch <- d.ev:
+		case d.sub.ch <- d.ev:
 		default:
+			d.sub.signalOverflow()
 		}
 	}
 }
@@ -546,26 +621,62 @@ func (s *Store) ensureRoomTx(tx *sql.Tx, name string) error {
 	return err
 }
 
-// CreateOrUpdateRoom creates a room (or updates its topic/autonomy/initial board if new).
-func (s *Store) CreateOrUpdateRoom(p *Principal, name, topic, autonomy, initialBoard string) (RoomDetail, error) {
+// allowedRooms returns existing room names accessible by p (optionally intersected with filterRooms).
+func (s *Store) allowedRooms(p *Principal, filterRooms []string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM rooms`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]string, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		if !p.CanAccessRoom(name) {
+			continue
+		}
+		if len(filterRooms) > 0 && !slices.Contains(filterRooms, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+func sqlInPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
+
+// RoomUpsertInput holds optional fields for creating or updating a room.
+type RoomUpsertInput struct {
+	Name     string
+	Topic    *string
+	Autonomy *string
+	Board    *string
+}
+
+// CreateOrUpdateRoom creates a room or partially updates an existing one with strict permission checks.
+func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail, error) {
 	s.Touch(p)
+	name := strings.ToLower(strings.TrimSpace(in.Name))
 	if !ValidRoomName(name) {
-		return RoomDetail{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, name)
+		return RoomDetail{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, in.Name)
 	}
 	if !p.CanAccessRoom(name) || (!p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard) && !p.HasPerm(PermPost)) {
 		return RoomDetail{}, ErrForbidden
 	}
-	if autonomy == "" {
-		autonomy = AutonomyAskOnMajor
+
+	if in.Autonomy != nil && *in.Autonomy != "" && !ValidAutonomy(*in.Autonomy) {
+		return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *in.Autonomy)
 	}
-	if !ValidAutonomy(autonomy) {
-		return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, autonomy)
-	}
-	if len(initialBoard) > MaxBoardBytes {
+	if in.Board != nil && len(*in.Board) > MaxBoardBytes {
 		return RoomDetail{}, fmt.Errorf("%w: board exceeds %d bytes", ErrInvalidInput, MaxBoardBytes)
-	}
-	if len(topic) > 200 {
-		topic = topic[:200]
 	}
 
 	now := nowUTC()
@@ -579,7 +690,26 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, name, topic, autonomy, initialB
 	if err := tx.QueryRow(`SELECT COUNT(1) FROM rooms WHERE name = ?`, name).Scan(&exists); err != nil {
 		return RoomDetail{}, err
 	}
+
 	if exists == 0 {
+		initialBoard := ""
+		if in.Board != nil && *in.Board != "" {
+			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, fmt.Errorf("%w: board permission required to set initial board", ErrForbidden)
+			}
+			initialBoard = *in.Board
+		}
+		autonomy := AutonomyAskOnMajor
+		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != AutonomyAskOnMajor {
+			if !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set autonomy", ErrForbidden)
+			}
+			autonomy = *in.Autonomy
+		}
+		topic := ""
+		if in.Topic != nil {
+			topic = truncateUTF8(strings.TrimSpace(*in.Topic), 200)
+		}
 		rev := int64(0)
 		updatedBy, updatedAt := "", ""
 		if initialBoard != "" {
@@ -596,11 +726,25 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, name, topic, autonomy, initialB
 			return RoomDetail{}, err
 		}
 	} else {
-		if !p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard) {
-			return RoomDetail{}, ErrForbidden
-		}
-		_, err = tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, topic, autonomy, name)
+		detail, err := getRoomDetailTx(tx, name)
 		if err != nil {
+			return RoomDetail{}, err
+		}
+		newTopic := detail.Topic
+		if in.Topic != nil {
+			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, ErrForbidden
+			}
+			newTopic = truncateUTF8(strings.TrimSpace(*in.Topic), 200)
+		}
+		newAutonomy := detail.Autonomy
+		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != detail.Autonomy {
+			if !p.HasPerm(PermAdmin) {
+				return RoomDetail{}, fmt.Errorf("%w: admin permission required to change autonomy", ErrForbidden)
+			}
+			newAutonomy = *in.Autonomy
+		}
+		if _, err := tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, newTopic, newAutonomy, name); err != nil {
 			return RoomDetail{}, err
 		}
 	}
@@ -617,13 +761,24 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, name, topic, autonomy, initialB
 	return detail, nil
 }
 
-// UpdateRoomSettings updates topic and/or autonomy on an existing room.
+// UpdateRoomSettings updates topic (board/admin perm) and/or autonomy (admin perm only) on an existing room.
 func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, autonomy *string) (RoomDetail, error) {
 	s.Touch(p)
 	if !ValidRoomName(name) {
 		return RoomDetail{}, fmt.Errorf("%w: invalid room name", ErrInvalidInput)
 	}
-	if !p.CanAccessRoom(name) || (!p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard)) {
+	if !p.CanAccessRoom(name) {
+		return RoomDetail{}, ErrForbidden
+	}
+	if autonomy != nil && *autonomy != "" {
+		if !ValidAutonomy(*autonomy) {
+			return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *autonomy)
+		}
+		if !p.HasPerm(PermAdmin) {
+			return RoomDetail{}, fmt.Errorf("%w: admin permission required to change autonomy", ErrForbidden)
+		}
+	}
+	if topic != nil && !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
 		return RoomDetail{}, ErrForbidden
 	}
 
@@ -639,16 +794,10 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 	}
 	newTopic := detail.Topic
 	if topic != nil {
-		newTopic = strings.TrimSpace(*topic)
-		if len(newTopic) > 200 {
-			newTopic = newTopic[:200]
-		}
+		newTopic = truncateUTF8(strings.TrimSpace(*topic), 200)
 	}
 	newAutonomy := detail.Autonomy
 	if autonomy != nil && *autonomy != "" {
-		if !ValidAutonomy(*autonomy) {
-			return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *autonomy)
-		}
 		newAutonomy = *autonomy
 	}
 	if _, err := tx.Exec(`UPDATE rooms SET topic = ?, autonomy = ? WHERE name = ?`, newTopic, newAutonomy, name); err != nil {
@@ -663,9 +812,7 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 	return detail, nil
 }
 
-func getRoomDetailTx(q interface {
-	QueryRow(query string, args ...any) *sql.Row
-}, name string) (RoomDetail, error) {
+func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {
 	var d RoomDetail
 	err := q.QueryRow(
 		`SELECT name, topic, autonomy, board, board_rev, board_updated_by, board_updated_at, created_at FROM rooms WHERE name = ?`,
@@ -678,13 +825,28 @@ func getRoomDetailTx(q interface {
 }
 
 // ListRooms lists all rooms visible to p with unread counts, open questions, and active agents.
+// Filters allowed rooms in SQL and releases DB rows before acquiring hubMu.
 func (s *Store) ListRooms(p *Principal) ([]RoomSummary, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
 	}
 
-	rows, err := s.db.Query(`
+	allowed, err := s.allowedRooms(p, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return []RoomSummary{}, nil
+	}
+
+	args := make([]any, 0, len(allowed)+1)
+	args = append(args, p.Name)
+	for _, r := range allowed {
+		args = append(args, r)
+	}
+
+	query := fmt.Sprintf(`
 SELECT
 	r.name,
 	r.topic,
@@ -698,58 +860,77 @@ SELECT
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.kind = 'ask_human' AND m.resolved_at = ''), 0) AS open_q
 FROM rooms r
 LEFT JOIN cursors c ON c.room = r.name AND c.principal = ?
-ORDER BY COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) DESC, r.name ASC
-`, p.Name)
+WHERE r.name IN (%s)
+ORDER BY last_msg_id DESC, r.name ASC
+`, sqlInPlaceholders(len(allowed)))
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	s.hubMu.Lock()
-	out := make([]RoomSummary, 0)
+	out := make([]RoomSummary, 0, len(allowed))
 	for rows.Next() {
 		var r RoomSummary
 		if err := rows.Scan(
 			&r.Name, &r.Topic, &r.Autonomy, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt,
 			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.OpenQuestions,
 		); err != nil {
-			s.hubMu.Unlock()
+			_ = rows.Close()
 			return nil, err
 		}
-		if !p.CanAccessRoom(r.Name) {
-			continue
-		}
-		r.ActiveAgents = s.presenceLocked(p, r.Name)
 		out = append(out, r)
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+
+	// Lock hubMu briefly AFTER DB iteration completes.
+	s.hubMu.Lock()
+	for i := range out {
+		out[i].ActiveAgents = s.presenceLocked(p, out[i].Name)
+	}
 	s.hubMu.Unlock()
-	return out, rows.Err()
+	return out, nil
 }
 
-// ListOpenQuestions returns unresolved ask_human messages across all rooms visible to p.
+// ListOpenQuestions returns unresolved ask_human messages across rooms visible to p, filtered in SQL.
 func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
 	}
-	rows, err := s.db.Query(`
+	allowed, err := s.allowedRooms(p, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return []Message{}, nil
+	}
+
+	args := make([]any, 0, len(allowed))
+	for _, r := range allowed {
+		args = append(args, r)
+	}
+	query := fmt.Sprintf(`
 SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
 FROM messages
-WHERE kind = 'ask_human' AND resolved_at = ''
+WHERE room IN (%s) AND kind = 'ask_human' AND resolved_at = ''
 ORDER BY id DESC
 LIMIT 100
-`)
+`, sqlInPlaceholders(len(allowed)))
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	msgs, err := s.scanMessages(rows, p)
-	return msgs, err
+	return s.scanMessages(rows, p)
 }
 
-// ReadRoom reads messages from a room. If sinceID is nil, reads strictly after the principal's saved cursor.
-// When advanceCursor is true, monotonically advances the cursor to the highest returned message ID.
-func (s *Store) ReadRoom(p *Principal, room string, sinceID *int64, limit int, advanceCursor bool) (ReadResult, error) {
+// ReadRoom reads messages from a room in either forward (SinceID/saved cursor) or tail (Latest/BeforeID) mode.
+func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResult, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
 		return ReadResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
@@ -757,6 +938,7 @@ func (s *Store) ReadRoom(p *Principal, room string, sinceID *int64, limit int, a
 	if !p.CanAccessRoom(room) || !p.HasPerm(PermRead) {
 		return ReadResult{}, ErrForbidden
 	}
+	limit := opts.Limit
 	if limit <= 0 {
 		limit = DefaultReadLim
 	}
@@ -778,18 +960,36 @@ func (s *Store) ReadRoom(p *Principal, room string, sinceID *int64, limit int, a
 	var savedCursor int64
 	_ = tx.QueryRow(`SELECT last_read_id FROM cursors WHERE principal = ? AND room = ?`, p.Name, room).Scan(&savedCursor)
 
-	effectiveSince := savedCursor
-	if sinceID != nil {
-		effectiveSince = *sinceID
-	}
-
-	rows, err := tx.Query(`
+	var (
+		rows    *sql.Rows
+		reverse bool
+	)
+	if opts.Latest || opts.BeforeID != nil {
+		before := int64(0)
+		if opts.BeforeID != nil && *opts.BeforeID > 0 {
+			before = *opts.BeforeID
+		}
+		rows, err = tx.Query(`
+SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
+FROM messages
+WHERE room = ? AND (? = 0 OR id < ?)
+ORDER BY id DESC
+LIMIT ?
+`, room, before, before, limit+1)
+		reverse = true
+	} else {
+		effectiveSince := savedCursor
+		if opts.SinceID != nil {
+			effectiveSince = *opts.SinceID
+		}
+		rows, err = tx.Query(`
 SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, created_at
 FROM messages
 WHERE room = ? AND id > ?
 ORDER BY id ASC
 LIMIT ?
 `, room, effectiveSince, limit+1)
+	}
 	if err != nil {
 		return ReadResult{}, err
 	}
@@ -804,20 +1004,18 @@ LIMIT ?
 		hasMore = true
 		msgs = msgs[:limit]
 	}
+	if reverse {
+		slices.Reverse(msgs)
+	}
 
 	newCursor := savedCursor
-	if advanceCursor && len(msgs) > 0 {
+	// Never advance cursor when explicitly loading older history pages (BeforeID > 0).
+	shouldAdvance := opts.AdvanceCursor && (opts.BeforeID == nil || *opts.BeforeID == 0)
+	if shouldAdvance && len(msgs) > 0 {
 		lastID := msgs[len(msgs)-1].ID
 		if lastID > newCursor {
 			newCursor = lastID
-			_, err = tx.Exec(`
-INSERT INTO cursors (principal, room, last_read_id, updated_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(principal, room) DO UPDATE SET
-	last_read_id = MAX(cursors.last_read_id, excluded.last_read_id),
-	updated_at = excluded.updated_at
-`, p.Name, room, newCursor, nowUTC())
-			if err != nil {
+			if err := advanceCursorTx(tx, p.Name, room, newCursor, nowUTC()); err != nil {
 				return ReadResult{}, err
 			}
 		}
@@ -836,6 +1034,17 @@ ON CONFLICT(principal, room) DO UPDATE SET
 		HasMore:  hasMore,
 		OpenAsks: openAsks,
 	}, nil
+}
+
+func advanceCursorTx(tx *sql.Tx, principal, room string, msgID int64, now string) error {
+	_, err := tx.Exec(`
+INSERT INTO cursors (principal, room, last_read_id, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(principal, room) DO UPDATE SET
+	last_read_id = MAX(cursors.last_read_id, excluded.last_read_id),
+	updated_at = excluded.updated_at
+`, principal, room, msgID, now)
+	return err
 }
 
 // PostInput holds parameters for PostMessage.
@@ -871,7 +1080,6 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 		return Message{}, fmt.Errorf("%w: invalid kind %q (expected chat|decision|ask_human)", ErrInvalidInput, kind)
 	}
 
-	// Deduplicate file IDs preserving order.
 	fileIDs := make([]string, 0, len(in.FileIDs))
 	seenFiles := make(map[string]struct{}, len(in.FileIDs))
 	for _, fid := range in.FileIDs {
@@ -895,7 +1103,6 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 		return Message{}, err
 	}
 
-	// Verify every attached file exists and belongs to the same room (prevents cross-room leaks).
 	attachments := make([]AttachmentMeta, 0, len(fileIDs))
 	for _, fid := range fileIDs {
 		att, err := getAttachmentTx(tx, fid)
@@ -925,15 +1132,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 		return Message{}, err
 	}
 
-	// Advance author's own cursor so they don't immediately re-read their own message.
-	_, err = tx.Exec(`
-INSERT INTO cursors (principal, room, last_read_id, updated_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(principal, room) DO UPDATE SET
-	last_read_id = MAX(cursors.last_read_id, excluded.last_read_id),
-	updated_at = excluded.updated_at
-`, p.Name, in.Room, msgID, now)
-	if err != nil {
+	if err := advanceCursorTx(tx, p.Name, in.Room, msgID, now); err != nil {
 		return Message{}, err
 	}
 
@@ -978,8 +1177,8 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var room string
-	err = tx.QueryRow(`SELECT room FROM messages WHERE id = ?`, messageID).Scan(&room)
+	var room, kind string
+	err = tx.QueryRow(`SELECT room, kind FROM messages WHERE id = ?`, messageID).Scan(&room, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
@@ -989,11 +1188,14 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 	if !p.CanAccessRoom(room) || (!p.HasPerm(PermPost) && !p.HasPerm(PermAdmin)) {
 		return Message{}, ErrForbidden
 	}
+	if kind != KindAskHuman {
+		return Message{}, fmt.Errorf("%w: only ask_human messages can be resolved", ErrInvalidInput)
+	}
 
 	if reopen {
-		_, err = tx.Exec(`UPDATE messages SET resolved_by = '', resolved_at = '' WHERE id = ?`, messageID)
+		_, err = tx.Exec(`UPDATE messages SET resolved_by = '', resolved_at = '' WHERE id = ? AND kind = 'ask_human'`, messageID)
 	} else {
-		_, err = tx.Exec(`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ?`, p.Name, nowUTC(), messageID)
+		_, err = tx.Exec(`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND kind = 'ask_human'`, p.Name, nowUTC(), messageID)
 	}
 	if err != nil {
 		return Message{}, err
@@ -1012,7 +1214,7 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 
 func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
 	res, err := tx.Exec(
-		`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND room = ? AND resolved_at = ''`,
+		`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND room = ? AND kind = 'ask_human' AND resolved_at = ''`,
 		p.Name, now, messageID, room,
 	)
 	if err != nil {
@@ -1055,10 +1257,7 @@ func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int6
 	now := nowUTC()
 	var res sql.Result
 	if topic != nil {
-		cleanTopic := strings.TrimSpace(*topic)
-		if len(cleanTopic) > 200 {
-			cleanTopic = cleanTopic[:200]
-		}
+		cleanTopic := truncateUTF8(strings.TrimSpace(*topic), 200)
 		res, err = tx.Exec(`
 UPDATE rooms
 SET board = ?, board_rev = board_rev + 1, board_updated_by = ?, board_updated_at = ?, topic = ?
@@ -1092,7 +1291,7 @@ WHERE name = ? AND board_rev = ?
 	return BoardUpdateResult{OK: true, Room: detail}, nil
 }
 
-// SaveAttachment stores raw file bytes on disk and records metadata in SQLite.
+// SaveAttachment enforces per-file and total disk storage quotas, stores bytes on disk, and records metadata.
 func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, data []byte) (AttachmentMeta, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
@@ -1108,6 +1307,15 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 		return AttachmentMeta{}, fmt.Errorf("%w: empty file", ErrInvalidInput)
 	}
 
+	// Enforce total storage quota BEFORE writing bytes to disk (prevents disk-fill DoS).
+	var totalBytes int64
+	if err := s.db.QueryRow(`SELECT COALESCE(SUM(size_bytes), 0) FROM attachments`).Scan(&totalBytes); err != nil {
+		return AttachmentMeta{}, err
+	}
+	if totalBytes+int64(len(data)) > s.maxStorageBytes {
+		return AttachmentMeta{}, fmt.Errorf("%w: quota %d MiB reached", ErrStorageFull, s.maxStorageBytes/(1024*1024))
+	}
+
 	cleanName := sanitizeFilename(filename)
 	mimeType = strings.TrimSpace(mimeType)
 	if mimeType == "" {
@@ -1118,7 +1326,6 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 			mimeType = http.DetectContentType(data)
 		}
 	}
-	// Strip MIME parameters for cleaner display while keeping main type.
 	if mediaType, _, err := mime.ParseMediaType(mimeType); err == nil && mediaType != "" {
 		mimeType = mediaType
 	}
@@ -1175,8 +1382,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	}, nil
 }
 
-// GetAttachment enforces room ACL and returns metadata + raw bytes for a file ID.
-func (s *Store) GetAttachment(p *Principal, fileID string) (AttachmentMeta, []byte, error) {
+// OpenAttachment enforces room ACL and opens the backing disk file for zero-copy streaming downloads.
+func (s *Store) OpenAttachment(p *Principal, fileID string) (AttachmentMeta, *os.File, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return AttachmentMeta{}, nil, ErrForbidden
@@ -1191,11 +1398,25 @@ func (s *Store) GetAttachment(p *Principal, fileID string) (AttachmentMeta, []by
 	if !p.CanAccessRoom(meta.Room) {
 		return AttachmentMeta{}, nil, ErrForbidden
 	}
-	data, err := os.ReadFile(filepath.Join(s.filesDir, meta.ID))
+	f, err := os.Open(filepath.Join(s.filesDir, meta.ID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return AttachmentMeta{}, nil, ErrNotFound
 		}
+		return AttachmentMeta{}, nil, err
+	}
+	return meta, f, nil
+}
+
+// GetAttachment enforces room ACL and returns metadata + raw bytes for MCP tool reads.
+func (s *Store) GetAttachment(p *Principal, fileID string) (AttachmentMeta, []byte, error) {
+	meta, f, err := s.OpenAttachment(p, fileID)
+	if err != nil {
+		return AttachmentMeta{}, nil, err
+	}
+	defer f.Close()
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
 		return AttachmentMeta{}, nil, err
 	}
 	return meta, data, nil
@@ -1208,7 +1429,8 @@ type WaitResult struct {
 }
 
 // WaitForMessages blocks until at least one new unread message arrives in the watched rooms,
-// or until timeout/context cancellation. Subscribes before querying to eliminate missed-event races.
+// or until timeout/context cancellation. Advances the caller's cursor for delivered messages so
+// wait -> act -> wait loops never spin or double-deliver.
 func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []string, timeout time.Duration) (WaitResult, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
@@ -1230,11 +1452,12 @@ func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []strin
 	}
 
 	// Subscribe BEFORE checking DB so no concurrent post slips between check and wait.
-	ch, cancel := s.Subscribe(p, rooms, true)
-	defer cancel()
+	sub := s.Subscribe(p, rooms, true, false)
+	defer sub.Cancel()
 
-	// Immediate check for already-unread messages.
+	// Immediate index-backed check for already-unread messages.
 	if unread, err := s.fetchUnreadAcrossRooms(p, rooms); err == nil && len(unread) > 0 {
+		_ = s.advanceCursorsForMessages(p.Name, unread)
 		return WaitResult{TimedOut: false, Messages: unread}, nil
 	}
 
@@ -1245,44 +1468,80 @@ func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []strin
 		select {
 		case <-ctx.Done():
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
+		case <-sub.Done:
+			if unread, err := s.fetchUnreadAcrossRooms(p, rooms); err == nil && len(unread) > 0 {
+				_ = s.advanceCursorsForMessages(p.Name, unread)
+				return WaitResult{TimedOut: false, Messages: unread}, nil
+			}
+			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
 		case <-timer.C:
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
-		case ev := <-ch:
+		case ev := <-sub.Events:
 			if ev.Type == "message" && ev.Message != nil && ev.Message.Author != p.Name {
-				return WaitResult{TimedOut: false, Messages: []Message{*ev.Message}}, nil
+				delivered := []Message{*ev.Message}
+				_ = s.advanceCursorsForMessages(p.Name, delivered)
+				return WaitResult{TimedOut: false, Messages: delivered}, nil
 			}
 		}
 	}
 }
 
+func (s *Store) advanceCursorsForMessages(principal string, msgs []Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	maxByRoom := make(map[string]int64)
+	for _, m := range msgs {
+		if m.ID > maxByRoom[m.Room] {
+			maxByRoom[m.Room] = m.ID
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := nowUTC()
+	for room, maxID := range maxByRoom {
+		if err := advanceCursorTx(tx, principal, room, maxID, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// fetchUnreadAcrossRooms filters strictly in SQL via m.room IN (...) so idx_messages_room_id is used
+// and scoped bots never suffer LIMIT-before-ACL starvation or full-table scans.
 func (s *Store) fetchUnreadAcrossRooms(p *Principal, filterRooms []string) ([]Message, error) {
-	rows, err := s.db.Query(`
+	allowed, err := s.allowedRooms(p, filterRooms)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return []Message{}, nil
+	}
+
+	args := make([]any, 0, len(allowed)+1)
+	args = append(args, p.Name)
+	for _, r := range allowed {
+		args = append(args, r)
+	}
+
+	query := fmt.Sprintf(`
 SELECT m.id, m.room, m.author, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.created_at
 FROM messages m
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
-WHERE m.id > COALESCE(c.last_read_id, 0)
+WHERE m.room IN (%s) AND m.id > COALESCE(c.last_read_id, 0)
 ORDER BY m.id ASC
 LIMIT 50
-`, p.Name)
+`, sqlInPlaceholders(len(allowed)))
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	all, err := s.scanMessages(rows, p)
-	if err != nil {
-		return nil, err
-	}
-	if len(filterRooms) == 0 {
-		return all, nil
-	}
-	filtered := make([]Message, 0, len(all))
-	for _, m := range all {
-		if slices.Contains(filterRooms, m.Room) {
-			filtered = append(filtered, m)
-		}
-	}
-	return filtered, nil
+	return s.scanMessages(rows, p)
 }
 
 type queryRower interface {
@@ -1357,7 +1616,6 @@ func scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Resolve attachment metadata after rows iteration finishes (required for single-conn SQLite).
 	for i, fids := range rawFileIDs {
 		for _, fid := range fids {
 			if att, err := getAttachmentTx(q, fid); err == nil {
