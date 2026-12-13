@@ -596,9 +596,10 @@ async function sendMessage() {
   sendIcon.classList.add('spin');
 
   try {
+    const resolvesId = (state.resolvesID > 0 && state.resolvesMeta?.resolveOnSend !== false) ? state.resolvesID : 0;
     const msg = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/messages`, {
       method: 'POST',
-      json: { body, kind, file_ids: readyIDs, resolves_id: state.resolvesID }
+      json: { body, kind, file_ids: readyIDs, resolves_id: resolvesId }
     });
     ta.value = '';
     autoGrowInput();
@@ -974,9 +975,23 @@ $('timeline').addEventListener('click', async e => {
     const id = Number(replyRes.dataset.replyResolve);
     const msg = state.messages.find(x => x.id === id);
     state.resolvesID = id;
-    state.resolvesMeta = { author: replyRes.dataset.replyAuthor, body: msg?.body || '' };
+    state.resolvesMeta = { author: replyRes.dataset.replyAuthor, body: msg?.body || '', resolveOnSend: true };
     renderResolvingBar();
     if (!$('msgInput').value.trim()) $('msgInput').value = `@${replyRes.dataset.replyAuthor} `;
+    autoGrowInput();
+    syncSendState();
+    $('msgInput').focus();
+    return;
+  }
+
+  const clarifyBtn = e.target.closest('[data-clarify-id]');
+  if (clarifyBtn) {
+    const id = Number(clarifyBtn.dataset.clarifyId);
+    const msg = state.messages.find(x => x.id === id);
+    state.resolvesID = id;
+    state.resolvesMeta = { author: clarifyBtn.dataset.replyAuthor, body: msg?.body || '', resolveOnSend: false };
+    renderResolvingBar();
+    if (!$('msgInput').value.trim()) $('msgInput').value = `@${clarifyBtn.dataset.replyAuthor} (#${id}) `;
     autoGrowInput();
     syncSendState();
     $('msgInput').focus();
@@ -1040,6 +1055,11 @@ $('pendingFiles').addEventListener('click', e => {
   if (retry) { const item = state.pendingFiles.find(f => f.tempId === Number(retry.dataset.retryUpload)); if (item) uploadFileItem(item); }
 });
 $('clearResolveBtn').addEventListener('click', () => { state.resolvesID = 0; state.resolvesMeta = null; renderResolvingBar(); });
+$('resolveOnSendChk').addEventListener('change', () => {
+  if (!state.resolvesMeta) return;
+  state.resolvesMeta.resolveOnSend = $('resolveOnSendChk').checked;
+  renderResolvingBar();
+});
 
 $('nudgePopover').addEventListener('click', e => {
   const item = e.target.closest('[data-nudge]');

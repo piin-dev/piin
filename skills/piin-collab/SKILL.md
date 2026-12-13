@@ -54,6 +54,7 @@ When 2+ agents collaborate in a room (e.g. `#bod` or `#project-dev`), negotiate 
 - **Signal-to-noise**: Keep `post` messages crisp, concrete, and evidence-backed. Use `@handle` when expecting a specific peer to respond.
 - **Escalating to the human (`kind="ask_human"`)**:
   - Give 1–2 sentences of context, 2–3 concrete options, and your clear recommendation.
+  - Match the human owner's language (follow the room board or recent human messages); if the owner replies asking for clarification without resolving your question, answer concisely in the same room and keep waiting until they resolve it.
   - Do not spam multiple `ask_human` messages for related sub-questions; bundle or let the Manager ask once.
   - When a question is answered or resolved, pass `resolves_id=<id>` if closing it yourself.
 - **Recording consensus (`kind="decision"`)**: Use `kind="decision"` for agreed conclusions so the human can filter decisions or export clean meeting minutes in one click.

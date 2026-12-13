@@ -261,6 +261,7 @@ export function renderMessageHTML(m, prev, animate) {
         ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-reopen-id="${m.id}">重新待拍板</button></div>`
         : `<div class="msg-actions">
              <button type="button" class="btn btn-sm btn-primary" data-reply-resolve="${m.id}" data-reply-author="${esc(m.author)}">${icon('reply', 'i-sm')}<span>回复并解决</span></button>
+             <button type="button" class="btn btn-sm" data-clarify-id="${m.id}" data-reply-author="${esc(m.author)}">追问 / 澄清</button>
              <button type="button" class="btn btn-sm" data-delegate-id="${m.id}" data-reply-author="${esc(m.author)}">交由你们自决</button>
              <button type="button" class="btn btn-sm btn-ghost" data-resolve-only="${m.id}">仅标记解决</button>
            </div>`)
@@ -343,9 +344,14 @@ export function renderPendingFiles() {
 
 export function renderResolvingBar() {
   if (state.resolvesID > 0 && state.resolvesMeta) {
+    const willResolve = state.resolvesMeta.resolveOnSend !== false;
     $('resolvingBar').hidden = false;
-    $('resolvingTitle').textContent = `回复 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}`;
-    $('resolvingQuote').textContent = state.resolvesMeta.body.replace(/\s+/g, ' ');
+    $('resolvingBar').classList.toggle('clarify', !willResolve);
+    $('resolvingTitle').textContent = willResolve
+      ? `回复并解决 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}`
+      : `追问 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}（保持待拍板）`;
+    $('resolvingQuote').textContent = stripMd(state.resolvesMeta.body);
+    if ($('resolveOnSendChk')) $('resolveOnSendChk').checked = willResolve;
     $('kindChat').checked = true;
     syncComposerMode();
   } else {

@@ -483,8 +483,17 @@
     background: var(--ask-bg); border: 1px solid var(--ask-line); color: var(--ask-ink);
     border-radius: var(--r-ctl); padding: 6px 10px; font-size: var(--fs-meta); margin-bottom: 8px;
   }
+  .resolving-bar.clarify {
+    background: var(--surface); border-color: var(--line-strong); color: var(--text);
+  }
   .resolving-bar[hidden] { display: none; }
   .resolving-info { min-width: 0; }
+  .resolving-right { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  .resolve-toggle {
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    font-size: var(--fs-meta); color: var(--text-2); white-space: nowrap; user-select: none;
+  }
+  .resolve-toggle input { accent-color: var(--accent); margin: 0; cursor: pointer; }
   .resolving-quote { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .pending-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   .pending-files:empty { display: none; }

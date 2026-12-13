@@ -222,9 +222,15 @@
             <strong id="resolvingTitle"></strong>
             <div id="resolvingQuote" class="resolving-quote"></div>
           </div>
-          <button id="clearResolveBtn" type="button" class="icon-btn" style="min-width:28px;min-height:28px" aria-label="取消回复并解决">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
-          </button>
+          <div class="resolving-right">
+            <label class="resolve-toggle">
+              <input id="resolveOnSendChk" type="checkbox" checked />
+              <span>发送后标为已解决</span>
+            </label>
+            <button id="clearResolveBtn" type="button" class="icon-btn" style="min-width:28px;min-height:28px" aria-label="取消回复">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
+            </button>
+          </div>
         </div>
 
         <div id="pendingFiles" class="pending-files"></div>
