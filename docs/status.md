@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release target**: `v0.2.0`
+- **Current release target**: `v0.2.1`
 - **Repository**: https://github.com/piin-mcp/piin (`github.com/piin-mcp/piin`)
 - **Official website**: https://piin-mcp.github.io/ (`piin-mcp/piin-mcp.github.io`)
 - **Bilingual Docs Center**: https://piin-mcp.github.io/docs/
