@@ -74,6 +74,7 @@ type RoomSummary struct {
 	LastMessageAt  string          `json:"last_message_at,omitempty"`
 	UnreadCount    int64           `json:"unread_count"`
 	OpenQuestions  int64           `json:"open_questions"`
+	ReadOnly       bool            `json:"read_only,omitempty"`
 	ActiveAgents   []PresenceEntry `json:"active_agents,omitempty"`
 }
 
@@ -546,9 +547,9 @@ func principalsShareScopedRooms(viewer, target *Principal) bool {
 	if viewer == nil || target == nil || target.HasWildcardRooms() {
 		return false
 	}
-	for _, pat := range target.Rooms {
-		pat = strings.TrimSpace(pat)
-		if pat == "" || pat == "*" {
+	for _, entry := range target.Rooms {
+		pat, _, ok := ParseRoomGrant(entry)
+		if !ok || pat == "*" {
 			continue
 		}
 		if strings.HasSuffix(pat, "*") {
@@ -562,9 +563,9 @@ func principalsShareScopedRooms(viewer, target *Principal) bool {
 			return true
 		}
 	}
-	for _, pat := range viewer.Rooms {
-		pat = strings.TrimSpace(pat)
-		if pat == "" || pat == "*" || strings.HasSuffix(pat, "*") {
+	for _, entry := range viewer.Rooms {
+		pat, _, ok := ParseRoomGrant(entry)
+		if !ok || pat == "*" || strings.HasSuffix(pat, "*") {
 			continue
 		}
 		if target.CanAccessRoom(pat) {
@@ -908,7 +909,7 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 	if !ValidRoomName(name) {
 		return RoomDetail{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, in.Name)
 	}
-	if !p.CanAccessRoom(name) || (!p.HasPerm(PermAdmin) && !p.HasPerm(PermBoard) && !p.HasPerm(PermPost)) {
+	if !p.HasRoomPerm(name, PermAdmin) && !p.HasRoomPerm(name, PermBoard) && !p.HasRoomPerm(name, PermPost) {
 		return RoomDetail{}, ErrForbidden
 	}
 
@@ -943,21 +944,21 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 		defProject, defAutonomy, defLead := inferSubroomDefaultsTx(tx, name)
 		initialBoard := ""
 		if in.Board != nil && *in.Board != "" {
-			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermBoard) && !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: board permission required to set initial board", ErrForbidden)
 			}
 			initialBoard = *in.Board
 		}
 		autonomy := defAutonomy
 		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != defAutonomy {
-			if !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set autonomy", ErrForbidden)
 			}
 			autonomy = *in.Autonomy
 		}
 		leadAgent := defLead
 		if parsedLead != nil && *parsedLead != defLead {
-			if !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to set lead_agent", ErrForbidden)
 			}
 			leadAgent = *parsedLead
@@ -992,28 +993,28 @@ func (s *Store) CreateOrUpdateRoom(p *Principal, in RoomUpsertInput) (RoomDetail
 		}
 		newProject := detail.Project
 		if in.Project != nil {
-			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermBoard) && !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, ErrForbidden
 			}
 			newProject = normalizeProjectName(*in.Project)
 		}
 		newTopic := detail.Topic
 		if in.Topic != nil {
-			if !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermBoard) && !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, ErrForbidden
 			}
 			newTopic = truncateUTF8(strings.TrimSpace(*in.Topic), 200)
 		}
 		newAutonomy := detail.Autonomy
 		if in.Autonomy != nil && *in.Autonomy != "" && *in.Autonomy != detail.Autonomy {
-			if !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to change autonomy", ErrForbidden)
 			}
 			newAutonomy = *in.Autonomy
 		}
 		newLead := detail.LeadAgent
 		if parsedLead != nil && *parsedLead != detail.LeadAgent {
-			if !p.HasPerm(PermAdmin) {
+			if !p.HasRoomPerm(name, PermAdmin) {
 				return RoomDetail{}, fmt.Errorf("%w: admin permission required to change lead_agent", ErrForbidden)
 			}
 			newLead = *parsedLead
@@ -1048,7 +1049,7 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 		if !ValidAutonomy(*autonomy) {
 			return RoomDetail{}, fmt.Errorf("%w: invalid autonomy %q", ErrInvalidInput, *autonomy)
 		}
-		if !p.HasPerm(PermAdmin) {
+		if !p.HasRoomPerm(name, PermAdmin) {
 			return RoomDetail{}, fmt.Errorf("%w: admin permission required to change autonomy", ErrForbidden)
 		}
 	}
@@ -1058,12 +1059,12 @@ func (s *Store) UpdateRoomSettings(p *Principal, name string, topic *string, aut
 		if err != nil {
 			return RoomDetail{}, err
 		}
-		if !p.HasPerm(PermAdmin) {
+		if !p.HasRoomPerm(name, PermAdmin) {
 			return RoomDetail{}, fmt.Errorf("%w: admin permission required to change lead_agent", ErrForbidden)
 		}
 		parsedLead = &norm
 	}
-	if (topic != nil || project != nil) && !p.HasPerm(PermBoard) && !p.HasPerm(PermAdmin) {
+	if (topic != nil || project != nil) && !p.HasRoomPerm(name, PermBoard) && !p.HasRoomPerm(name, PermAdmin) {
 		return RoomDetail{}, ErrForbidden
 	}
 
@@ -1175,6 +1176,7 @@ ORDER BY last_msg_id DESC, r.name ASC
 			_ = rows.Close()
 			return nil, err
 		}
+		r.ReadOnly = !p.HasRoomPerm(r.Name, PermPost) && !p.HasRoomPerm(r.Name, PermBoard)
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -1532,7 +1534,7 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 	if !ValidRoomName(in.Room) {
 		return Message{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, in.Room)
 	}
-	if !p.CanAccessRoom(in.Room) || !p.HasPerm(PermPost) {
+	if !p.HasRoomPerm(in.Room, PermPost) {
 		return Message{}, ErrForbidden
 	}
 	body := strings.TrimSpace(in.Body)
@@ -1655,7 +1657,7 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 	if err != nil {
 		return Message{}, err
 	}
-	if !p.CanAccessRoom(room) || (!p.HasPerm(PermPost) && !p.HasPerm(PermAdmin)) {
+	if !p.HasRoomPerm(room, PermPost) && !p.HasRoomPerm(room, PermAdmin) {
 		return Message{}, ErrForbidden
 	}
 	if kind != KindAskHuman {
@@ -1702,8 +1704,8 @@ func (s *Store) EditMessage(p *Principal, messageID int64, body string, kind *st
 	if !p.CanAccessRoom(existing.Room) {
 		return Message{}, ErrForbidden
 	}
-	isAdmin := p.HasPerm(PermAdmin)
-	if !isAdmin && (existing.Author != p.Name || !p.HasPerm(PermPost)) {
+	isAdmin := p.HasRoomPerm(existing.Room, PermAdmin)
+	if !isAdmin && (existing.Author != p.Name || !p.HasRoomPerm(existing.Room, PermPost)) {
 		return Message{}, ErrForbidden
 	}
 
@@ -1781,7 +1783,7 @@ func (s *Store) DeleteMessage(p *Principal, messageID int64) (string, error) {
 	if !p.CanAccessRoom(room) {
 		return "", ErrForbidden
 	}
-	if !p.HasPerm(PermAdmin) && (author != p.Name || !p.HasPerm(PermPost)) {
+	if !p.HasRoomPerm(room, PermAdmin) && (author != p.Name || !p.HasRoomPerm(room, PermPost)) {
 		return "", ErrForbidden
 	}
 
@@ -1802,7 +1804,7 @@ func (s *Store) ClearRoomMessages(p *Principal, room string, keepDecisions bool)
 	if !ValidRoomName(room) {
 		return 0, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
 	}
-	if !p.HasPerm(PermAdmin) || !p.CanAccessRoom(room) {
+	if !p.HasRoomPerm(room, PermAdmin) {
 		return 0, ErrForbidden
 	}
 
@@ -1840,7 +1842,7 @@ func (s *Store) DeleteRoom(p *Principal, room string) error {
 	if !ValidRoomName(room) {
 		return fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
 	}
-	if !p.HasPerm(PermAdmin) || !p.CanAccessRoom(room) {
+	if !p.HasRoomPerm(room, PermAdmin) {
 		return ErrForbidden
 	}
 
@@ -1903,7 +1905,7 @@ func (s *Store) UpdateBoard(p *Principal, room, content string, expectedRev int6
 	if !ValidRoomName(room) {
 		return BoardUpdateResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
 	}
-	if !p.CanAccessRoom(room) || !p.HasPerm(PermBoard) {
+	if !p.HasRoomPerm(room, PermBoard) {
 		return BoardUpdateResult{}, ErrForbidden
 	}
 	if len(content) > MaxBoardBytes {
@@ -1964,7 +1966,7 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 	if !ValidRoomName(room) {
 		return AttachmentMeta{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
 	}
-	if !p.CanAccessRoom(room) || !p.HasPerm(PermPost) {
+	if !p.HasRoomPerm(room, PermPost) {
 		return AttachmentMeta{}, ErrForbidden
 	}
 	if int64(len(data)) > s.maxFileBytes {

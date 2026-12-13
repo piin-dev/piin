@@ -435,6 +435,132 @@ func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
 	}
 }
 
+func TestPerRoomReadOnlyACLAndBulkGrantRoomAPI(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_owner_ro_acl_123456"
+	piikTok := "piin_piik_ro_acl_123456"
+	botTok := "piin_bot_ro_acl_123456"
+	tokensPath := filepath.Join(dir, "tokens.json")
+	if err := WriteTokensAtomic(tokensPath, TokensFile{
+		Tokens: []TokenRecord{
+			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+			{Name: "piik-claude", Role: RoleAgent, TokenSHA256: HashToken(piikTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+			{Name: "feedback-bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"feedback"}, Perms: []string{PermRead, PermPost}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	reqJSON := func(method, path, tok string, body any) (int, []byte) {
+		t.Helper()
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rdr)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		return resp.StatusCode, buf.Bytes()
+	}
+
+	// Owner creates #notices and posts an @all announcement.
+	code, _ := reqJSON(http.MethodPost, "/api/rooms/notices/messages", ownerTok, map[string]any{
+		"body": "@all Server upgraded to v0.3.1 — run piin update && piin skill",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("owner post to #notices failed: %d", code)
+	}
+
+	// Before bulk grant, piik-claude and feedback-bot cannot read #notices.
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
+		t.Fatalf("expected 403 before grant for piik-claude, got %d", code)
+	}
+
+	// Owner bulk-grants `notices:read` ONLY to piik-claude (not feedback-bot); non-admin is rejected.
+	if code, _ := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", piikTok, map[string]any{
+		"room": "notices", "mode": "read", "principals": []string{"piik-claude"},
+	}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin bulk grant, got %d", code)
+	}
+	code, grantRaw := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", ownerTok, map[string]any{
+		"room": "notices", "mode": "read", "principals": []string{"piik-claude", "owner"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("bulk grant failed: %d %s", code, grantRaw)
+	}
+
+	// piik-claude can now READ #notices (and gets can_post=false, can_board=false) and sees read_only=true in /api/rooms.
+	code, msgRaw := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 reading #notices after :read grant, got %d %s", code, msgRaw)
+	}
+	var readResp struct {
+		CanPost  bool      `json:"can_post"`
+		CanBoard bool      `json:"can_board"`
+		Messages []Message `json:"messages"`
+	}
+	_ = json.Unmarshal(msgRaw, &readResp)
+	if readResp.CanPost || readResp.CanBoard || len(readResp.Messages) != 1 {
+		t.Fatalf("expected can_post=false can_board=false and 1 message, got %+v", readResp)
+	}
+
+	// piik-claude CANNOT post, edit board, or upload to #notices (403!), while still able to post in #piik!
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms/notices/messages", piikTok, map[string]any{"body": "hijack"}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 posting to read-only #notices, got %d", code)
+	}
+	if code, _ := reqJSON(http.MethodPut, "/api/rooms/notices/board", piikTok, map[string]any{"content": "hijack", "expected_rev": 0}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 editing board on read-only #notices, got %d", code)
+	}
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms/piik/messages", piikTok, map[string]any{"body": "piik normal post"}); code != http.StatusCreated {
+		t.Fatalf("expected 201 posting to writable #piik, got %d", code)
+	}
+	// feedback-bot remains completely isolated from #notices.
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", botTok, nil); code != http.StatusForbidden {
+		t.Fatalf("expected feedback-bot to remain 403 on #notices, got %d", code)
+	}
+
+	// Invalid grant suffix like `notices:ro` must fail validation loudly.
+	if code, _ := reqJSON(http.MethodPatch, "/api/admin/tokens/piik-claude", ownerTok, map[string]any{
+		"rooms": []string{"piik", "notices:ro"},
+	}); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid :ro room suffix, got %d", code)
+	}
+
+	// Revoking #notices removes access cleanly without affecting #piik.
+	if code, raw := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", ownerTok, map[string]any{
+		"room": "notices", "mode": "revoke", "principals": []string{"piik-claude"},
+	}); code != http.StatusOK {
+		t.Fatalf("bulk revoke failed: %d %s", code, raw)
+	}
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
+		t.Fatalf("expected 403 after revoking #notices, got %d", code)
+	}
+}
+
 func itoa64(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)

@@ -97,6 +97,10 @@ export function renderNav() {
       : `<span class="room-slug">${esc(r.name)}</span>`;
     const badges = [];
     const srBits = [];
+    if (r.read_only) {
+      badges.push(`<span class="pill" style="font-size:10.5px;padding:0 5px">只读</span>`);
+      srBits.push('只读');
+    }
     if (r.open_questions > 0) {
       badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
       srBits.push(`${r.open_questions} 个待拍板`);
@@ -150,7 +154,7 @@ export function renderNav() {
         });
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
-            <button type="button" class="icon-btn" data-project-bod="${esc(k)}" aria-label="召开或进入 ${esc(k)} 项目 BoD" title="召开或进入「${esc(k)}」项目 BoD">
+            <button type="button" class="icon-btn" data-project-bod="${esc(k)}" aria-label="召开或进入 ${esc(k)} 项目议事会" title="召开或进入「${esc(k)}」项目议事会 (Council)">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
             </button>
             <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" aria-label="在 ${esc(k)} 下新建子房间" title="在「${esc(k)}」下新建子房间 / Subagent 对拍室">
@@ -257,8 +261,8 @@ export function renderRoomPanel() {
   $('topicForm').hidden = true;
 
   const canAdmin = Boolean(state.me?.perms?.includes('admin'));
-  const canBoard = canAdmin || Boolean(state.me?.perms?.includes('board'));
-  const canCreate = canBoard || Boolean(state.me?.perms?.includes('post'));
+  const canBoard = Boolean(state.roomCanBoard) && (canAdmin || Boolean(state.me?.perms?.includes('board')));
+  const canCreate = canBoard || (Boolean(state.roomCanPost) && Boolean(state.me?.perms?.includes('post')));
   if ($('projectBtn')) $('projectBtn').disabled = !canBoard;
   $('topicBtn').disabled = !canBoard;
   $('editBoardBtn').disabled = !canBoard;
@@ -372,7 +376,10 @@ export function renderMessageHTML(m, prev, animate) {
   const resolved = Boolean(m.resolved_at);
   const isEditing = state.editingMsgId === m.id;
   const grouped = !isEditing && shouldGroup(m, prev);
-  const mentionsMe = state.me && Array.isArray(m.mentions) && m.mentions.includes(state.me.name);
+  const mentionsMe = state.me && Array.isArray(m.mentions) && (
+    m.mentions.includes(state.me.name) ||
+    (m.mentions.includes('all') && m.author !== state.me.name)
+  );
   const cls = [
     'msg-row',
     `kind-${m.kind}`,
@@ -384,7 +391,7 @@ export function renderMessageHTML(m, prev, animate) {
 
   const isOwner = state.me && m.author === state.me.name && state.me.role === 'human';
   const isAdmin = Boolean(state.me?.perms?.includes('admin'));
-  const hasPost = Boolean(state.me?.perms?.includes('post'));
+  const hasPost = Boolean(state.roomCanPost) && Boolean(state.me?.perms?.includes('post'));
   const canModerate = isAdmin || (state.me && m.author === state.me.name && hasPost);
 
   let badge = '';
@@ -519,7 +526,27 @@ export function hydrateImages(root) {
   });
 }
 
+export function syncComposerAccess() {
+  const canPost = Boolean(state.roomCanPost);
+  const box = $('composerBox');
+  const ta = $('msgInput');
+  if (!box || !ta) return;
+  box.classList.toggle('is-readonly', !canPost);
+  ta.readOnly = !canPost;
+  ta.placeholder = canPost
+    ? '发消息 · @ 提及成员或 @all · 可粘贴或拖入文件'
+    : '你在该房间仅有只读权限（可阅读消息与接收 @all）';
+  if ($('attachBtn')) $('attachBtn').disabled = !canPost;
+  if ($('nudgeBtn')) $('nudgeBtn').disabled = !canPost;
+  if ($('kindFieldset')) $('kindFieldset').disabled = !canPost;
+  syncSendState();
+}
+
 export function syncSendState() {
+  if (!state.roomCanPost) {
+    $('sendBtn').disabled = true;
+    return;
+  }
   const hasText = $('msgInput').value.trim().length > 0;
   const uploading = state.pendingFiles.some(f => f.status === 'uploading');
   const hasReady = state.pendingFiles.some(f => f.status === 'ready');
@@ -782,19 +809,24 @@ export function renderMentionMenu() {
   }
   el.hidden = false;
   el.innerHTML = state.mentionItems.map((item, idx) => {
+    const isAll = item.name === 'all';
     const live = item.status === 'listening' || item.status === 'active';
-    const statusText = item.status === 'listening'
-      ? '蹲守中'
-      : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent'));
+    const statusText = isAll
+      ? '本房全员'
+      : (item.status === 'listening'
+          ? '蹲守中'
+          : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent')));
+    const avBg = isAll ? 'var(--accent)' : colorFor(item.name);
+    const avText = isAll ? 'ALL' : item.name.slice(0, 2);
     return `
       <button type="button" class="mention-item" role="option"
               data-mention-name="${esc(item.name)}"
               aria-selected="${idx === state.mentionIdx ? 'true' : 'false'}">
         <span class="mention-left">
-          <span class="avatar avatar-sm" style="background:${colorFor(item.name)}" aria-hidden="true">${esc(item.name.slice(0, 2))}</span>
+          <span class="avatar avatar-sm" style="background:${avBg}" aria-hidden="true">${esc(avText)}</span>
           <span class="mention-name">@${esc(item.name)}</span>
         </span>
-        <span class="mention-meta ${live ? 'is-live' : ''}">
+        <span class="mention-meta ${live || isAll ? 'is-live' : ''}">
           ${live ? '<span class="dot live" aria-hidden="true"></span>' : ''}
           <span>${esc(statusText)}</span>
         </span>
@@ -815,7 +847,13 @@ export function renderTokensList() {
   el.innerHTML = list.map(t => {
     const isSelf = t.name === myName;
     const roleLabel = t.role === 'human' ? '人类' : 'Agent';
-    const roomsHTML = (t.rooms || []).map(r => `<span class="token-tag">#${esc(r)}</span>`).join('');
+    const roomsHTML = (t.rooms || []).map(r => {
+      if (r.endsWith(':read')) {
+        const base = r.slice(0, -5);
+        return `<span class="token-tag token-tag-ro">#${esc(base)}<em>只读</em></span>`;
+      }
+      return `<span class="token-tag">#${esc(r)}</span>`;
+    }).join('');
     const permsHTML = (t.perms || []).join(' · ');
     return `
       <div class="token-row">
@@ -859,4 +897,40 @@ export function renderIssuedTokenBox() {
   box.hidden = false;
   $('issuedTokenTitle').textContent = `已为 ${state.issuedToken.principal.name} 签发一次性 Bearer Token`;
   $('issuedTokenValue').textContent = state.issuedToken.token;
+}
+
+export function renderGrantMembersList() {
+  const wrap = $('grantMembersChecks');
+  const dl = $('grantRoomDatalist');
+  if (dl) {
+    dl.innerHTML = (state.rooms || []).map(r => `<option value="${esc(r.name)}"></option>`).join('');
+  }
+  if (!wrap) return;
+  const targetRoom = ($('grantRoomInput')?.value || '').trim().toLowerCase();
+  const prevChecked = new Set(Array.from(wrap.querySelectorAll('input[name="grantPrincipal"]:checked')).map(c => c.value));
+  const list = (state.adminTokens || []).filter(t => !(t.rooms || []).includes('*'));
+  if (list.length === 0) {
+    wrap.innerHTML = `<div style="grid-column:1/-1;padding:6px;font-size:var(--fs-meta);color:var(--muted)">当前所有成员均拥有全局 <code>*</code> 权限，无需按房批量授权。</div>`;
+    return;
+  }
+  const describeCur = (rooms) => {
+    if (!targetRoom) return '';
+    if (rooms.includes(`${targetRoom}:read`)) return '只读';
+    if (rooms.includes(targetRoom)) return '读写';
+    return '';
+  };
+  wrap.innerHTML = list.map(t => {
+    const cur = describeCur(t.rooms || []);
+    const isExtBot = (t.rooms || []).length === 1 && (t.rooms[0] === 'feedback' || t.rooms[0] === 'feedback:read');
+    const checked = prevChecked.has(t.name) ? 'checked' : '';
+    return `
+      <label class="grant-member-chip" data-ext-bot="${isExtBot ? '1' : '0'}">
+        <span class="grant-member-left">
+          <input type="checkbox" name="grantPrincipal" value="${esc(t.name)}" ${checked} />
+          <span class="grant-member-name" title="${esc(t.name)}">${esc(t.name)}</span>
+        </span>
+        ${cur ? `<span class="grant-member-cur">${esc(cur)}</span>` : (isExtBot ? `<span class="grant-member-cur">外部Bot</span>` : '')}
+      </label>
+    `;
+  }).join('');
 }

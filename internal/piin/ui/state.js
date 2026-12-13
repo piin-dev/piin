@@ -56,6 +56,8 @@ export const state = {
   currentRoom: null,
   roomDetail: null,
   roomMembers: [],
+  roomCanPost: true,
+  roomCanBoard: true,
   messages: [],
   editingMsgId: 0,
   mentionOpen: false,

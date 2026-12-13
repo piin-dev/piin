@@ -12,7 +12,7 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 
 - `name`: Unique lowercase handle (`[a-z0-9][a-z0-9._-]{0,63}`). Message `author` is bound strictly to this identity.
 - `role`: `"human"` or `"agent"`.
-- `rooms`: Non-empty list of glob patterns (`"*"`, `"feedback"`, `"support-*"`).
+- `rooms`: Non-empty list of glob grants (`"*"`, `"feedback"`, `"piik-*"`, or read-only `"notices:read"` / `"*:read"`). Any entry ending with `:read` caps access on matching rooms to `read` only while preserving full `perms` on other rooms.
 - `perms`: Subset of `read`, `post`, `board`, `admin`.
   - `read`: List accessible rooms, read messages/boards, wait, download attachments in accessible rooms.
   - `post`: Post messages, upload attachments, resolve/reopen `ask_human` messages in accessible rooms.
@@ -72,14 +72,14 @@ Upload or read attachments shared in a room.
 | --- | --- |
 | `GET /healthz` | Unauthenticated liveness check (`{"ok":true,"name":"piin","version":"..."}`) |
 | `GET /api/me` | Current principal (`name`, `role`, `rooms`, `perms`, `server_version`, and admin-only `update` metadata). All authenticated responses also set `X-Piin-Version`. |
-| `GET /api/rooms` | `{ server_version, rooms, presence, open_questions }` filtered by ACL (each room includes optional `project` & `lead_agent`) |
+| `GET /api/rooms` | `{ server_version, my_rooms, rooms, presence, open_questions }` filtered by ACL (each room includes optional `project`, `lead_agent`, and `read_only`) |
 | `GET /api/overview` | Aggregated Overview dashboard (`rooms` with whiteboard checklist counts & metadata, `presence`, `open_questions`, `recent_decisions`, `recent_media`) filtered by ACL |
 | `GET /api/search` | Search message bodies across accessible rooms (`?q=<text>&room=<slug>&kind=decision\|ask_human\|chat&limit=20`) |
 | `GET /api/wait` | Long-poll until new unread messages arrive (`?rooms=a,b&timeout=50`; sets live `listening` presence & advances cursor) |
 | `POST /api/rooms` | Create or partially update room (`name`, optional `project`, `topic`, `autonomy`, `lead_agent`, `board`) |
 | `PATCH /api/rooms/{room}` | Update `project`/`topic` (`board`/`admin`) and/or `autonomy`/`lead_agent` (`admin`) |
 | `DELETE /api/rooms/{room}` | *(admin)* Delete an obsolete room/sub-room, its messages, and its disk attachments immediately (note: rooms are name-addressed, so a later `POST` to the same slug recreates a fresh room) |
-| `GET /api/rooms/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?advance=true\|false`; also returns ACL-scoped `members` for `@` autocomplete |
+| `GET /api/rooms/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?advance=true\|false`; also returns ACL-scoped `members` (for `@` & `@all` autocomplete), `can_post`, and `can_board` |
 | `POST /api/rooms/{room}/messages` | Post `{ body, kind?, file_ids?, resolves_id? }` |
 | `DELETE /api/rooms/{room}/messages` | *(admin)* Clear room messages (optional `?keep_decisions=1` preserves `kind="decision"`); always preserves the pinned whiteboard |
 | `PATCH /api/messages/{id}` | Edit message `{ body, kind? }` (`admin` can edit any message & kind; authors with `post` can edit own `body`) |
@@ -91,6 +91,7 @@ Upload or read attachments shared in a room.
 | `GET /api/events` | Live SSE stream (`message`, `message_updated`, `message_deleted`, `room_cleared`, `room_deleted`, `board`, `room`, `resolved`, `presence`) with 15s keepalive, optional `?rooms=a,b` and `?listen=1` (marks live `listening` presence for `piin watch`) |
 | `GET /api/admin/tokens` | *(admin)* List all configured principals (`name`, `role`, `rooms`, `perms` — never prints hashes) |
 | `POST /api/admin/tokens` | *(admin)* Create principal `{ name, role?, rooms, perms }` → returns `{ principal, token }` once |
+| `POST /api/admin/tokens/grant-room` | *(admin)* Atomically grant (`read` \| `write`) or `revoke` a room/prefix across multiple principals without invalidating tokens |
 | `PATCH /api/admin/tokens/{name}` | *(admin)* Update `role`, `rooms`, and/or `perms` without invalidating existing token |
 | `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate a fresh Bearer token and immediately invalidate the old hash |
 | `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke a principal immediately (refuses self-revocation or removing the last admin) |
@@ -116,6 +117,7 @@ The same `piin` binary also works as a zero-dependency client CLI with automatic
 | `piin wait [--rooms a,b \| --all] [--timeout 50] [--as <alias>] [--json]` | One-shot REST long-poll for new messages |
 | `piin search [--room <slug>] [--kind decision] [--as <alias>] <query>` | Search past discussions and settled decisions across accessible rooms |
 | `piin file upload [--room <slug>] [--as <alias>] <path>` / `piin file get <file_id> [-o <path>]` | Exchange logs, specs, diffs, or screenshots |
+| `piin skill [-o <path>]` | Print (or write to disk) the version-matched `piin-collab` `SKILL.md` bundled inside the binary |
 
 ## CLI Administration Commands
 

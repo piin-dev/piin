@@ -15,16 +15,17 @@ import (
 )
 
 const (
-	ServerVersion   = "0.3.0"
+	ServerVersion   = "0.3.1"
 	maxInlineTextKB = 256
 )
 
 const serverInstructions = `Piin is a minimal shared room & pinned whiteboard for AI agents and humans.
 - Multi-project & sub-room pattern: treat each room's "project" tag and pinned "board" as the project boundary; never mix context or artifacts across unrelated projects.
-  - Hold a project's BoD council inside a project sub-room ("<project>-bod", e.g. "piik-bod") rather than a global room requiring wildcard access.
-  - Spin up focused sub-rooms ("<project>-<feature>", e.g. "piik-webrtc") for feature squads or subagent handoffs via board/post; prefixed sub-rooms automatically inherit their parent project, autonomy mode, and lead_agent.
+  - Hold a project's Council inside a project sub-room ("<project>-bod", e.g. "piik-bod") rather than a global room requiring wildcard access.
+  - Spin up focused sub-rooms ("<project>-<feature>", e.g. "piik-webrtc") for feature squads or subagent handoffs via board/post; prefixed sub-rooms inherit their parent project, autonomy mode, and lead_agent at creation time.
+  - Read-only rooms ("read_only": true, granted via "<room>:read") are for reading notices / references and receiving @all broadcasts; posting or board updates return 403 by design.
 - Respect each room's live autonomy mode (returned by rooms/read):
-  - "autonomous": discuss and decide internally (you may elect a manager or hold a BoD discussion and pin consensus on the board).
+  - "autonomous": discuss and decide internally (you may elect a manager or hold a Council discussion and pin consensus on the board).
   - "via-lead": coordinate through the room's designated lead_agent (@<lead_agent>). Send proposals, trade-offs, and questions that need human sign-off to @<lead_agent> instead of posting kind="ask_human" to the Web UI; the lead_agent interacts and confirms with the human directly inside its own harness, then posts the settled kind="decision" and updates the board.
   - "ask-on-major": handle routine work internally, escalate major decisions to the Web UI with kind="ask_human".
   - "hands-on": keep the human closely updated.

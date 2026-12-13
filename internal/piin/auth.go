@@ -77,19 +77,67 @@ type Principal struct {
 	Perms []string `json:"perms"`
 }
 
-// CanAccessRoom checks whether the principal's room glob list permits the room.
+// ParseRoomGrant splits a TokenRecord room entry into its glob pattern and optional read-only cap.
+// Supported forms: "*", "piik", "piik-*", "notices:read", "piik-*:read", "*:read".
+// Unknown suffixes after ':' fail validation loudly so typos never silently broaden access.
+func ParseRoomGrant(raw string) (pattern string, readOnly bool, ok bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return "", false, false
+	}
+	if idx := strings.IndexByte(s, ':'); idx >= 0 {
+		if s[idx+1:] != PermRead {
+			return "", false, false
+		}
+		pattern = s[:idx]
+		readOnly = true
+	} else {
+		pattern = s
+	}
+	if pattern == "" || strings.Contains(pattern, ":") {
+		return "", false, false
+	}
+	return pattern, readOnly, true
+}
+
+// CanAccessRoom checks whether the principal's room grant list permits accessing room.
 func (p *Principal) CanAccessRoom(room string) bool {
-	for _, pat := range p.Rooms {
-		if matchGlob(pat, room) {
+	for _, entry := range p.Rooms {
+		pat, _, ok := ParseRoomGrant(entry)
+		if ok && matchGlob(pat, room) {
 			return true
 		}
 	}
 	return false
 }
 
-// HasWildcardRooms reports whether the principal has broad "*" room access.
+// HasRoomPerm checks whether the principal has perm on room, honoring per-room ":read" caps.
+// When multiple entries match room, the union of granted permissions applies.
+func (p *Principal) HasRoomPerm(room, perm string) bool {
+	if !p.HasPerm(perm) {
+		return false
+	}
+	for _, entry := range p.Rooms {
+		pat, readOnly, ok := ParseRoomGrant(entry)
+		if !ok || !matchGlob(pat, room) {
+			continue
+		}
+		if perm == PermRead || !readOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// HasWildcardRooms reports whether the principal has broad "*" (or "*:read") room access.
 func (p *Principal) HasWildcardRooms() bool {
-	return slices.Contains(p.Rooms, "*")
+	for _, entry := range p.Rooms {
+		pat, _, ok := ParseRoomGrant(entry)
+		if ok && pat == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 // HasPerm checks whether the principal has the requested permission.
@@ -253,12 +301,18 @@ func compileRecords(records []TokenRecord) ([]compiledEntry, error) {
 			return nil, fmt.Errorf("tokens[%d] (%s): rooms list cannot be empty", i, name)
 		}
 		cleanRooms := make([]string, 0, len(rooms))
-		for _, pat := range rooms {
-			pat = strings.TrimSpace(pat)
-			if pat == "" {
-				return nil, fmt.Errorf("tokens[%d] (%s): empty room pattern", i, name)
+		for _, entry := range rooms {
+			pat, readOnly, ok := ParseRoomGrant(entry)
+			if !ok {
+				return nil, fmt.Errorf("tokens[%d] (%s): invalid room grant %q (use room/glob or <room>:read)", i, name, entry)
 			}
-			cleanRooms = append(cleanRooms, pat)
+			norm := pat
+			if readOnly {
+				norm = pat + ":" + PermRead
+			}
+			if !slices.Contains(cleanRooms, norm) {
+				cleanRooms = append(cleanRooms, norm)
+			}
 		}
 
 		out = append(out, compiledEntry{
@@ -455,8 +509,14 @@ func (a *Authenticator) commitRecordsLocked(recs []TokenRecord) error {
 func countAdmins(entries []compiledEntry) int {
 	n := 0
 	for _, e := range entries {
-		if e.principal.HasPerm(PermAdmin) {
-			n++
+		if !e.principal.HasPerm(PermAdmin) {
+			continue
+		}
+		for _, r := range e.principal.Rooms {
+			if _, ro, ok := ParseRoomGrant(r); ok && !ro {
+				n++
+				break
+			}
 		}
 	}
 	return n
@@ -668,6 +728,98 @@ func (a *Authenticator) RevokeToken(name, actorSelf string) error {
 		return errors.New("refusing to revoke the last remaining admin principal")
 	}
 	return a.commitRecordsLocked(kept)
+}
+
+// GrantRoomAccess atomically applies a room grant (read | write | revoke) across the selected
+// principals without invalidating any existing Bearer tokens.
+func (a *Authenticator) GrantRoomAccess(room, mode string, principals []string) ([]Principal, int, error) {
+	targetRoom := strings.ToLower(strings.TrimSpace(room))
+	if !ValidRoomPattern(targetRoom) {
+		return nil, 0, fmt.Errorf("invalid room pattern %q", room)
+	}
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m != "read" && m != "write" && m != "revoke" {
+		return nil, 0, fmt.Errorf("invalid mode %q (expected read | write | revoke)", mode)
+	}
+	if len(principals) == 0 {
+		return nil, 0, errors.New("select at least one principal")
+	}
+	wantSet := make(map[string]struct{}, len(principals))
+	for _, pName := range principals {
+		if h := strings.ToLower(strings.TrimSpace(pName)); h != "" {
+			wantSet[h] = struct{}{}
+		}
+	}
+	if len(wantSet) == 0 {
+		return nil, 0, errors.New("select at least one principal")
+	}
+
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+
+	recs, err := a.loadRecordsForWriteLocked()
+	if err != nil {
+		return nil, 0, err
+	}
+
+	readEntry := targetRoom + ":" + PermRead
+	updated := 0
+	for i := range recs {
+		handle := strings.ToLower(strings.TrimSpace(recs[i].Name))
+		if _, ok := wantSet[handle]; !ok {
+			continue
+		}
+		// Leave full-wildcard "*" principals untouched when granting a narrower room.
+		hasFullWildcard := false
+		for _, r := range recs[i].Rooms {
+			if pat, ro, ok := ParseRoomGrant(r); ok && pat == "*" && !ro {
+				hasFullWildcard = true
+				break
+			}
+		}
+		if hasFullWildcard && (m == "read" || m == "write") {
+			continue
+		}
+
+		next := make([]string, 0, len(recs[i].Rooms)+1)
+		for _, r := range recs[i].Rooms {
+			pat, _, ok := ParseRoomGrant(r)
+			if ok && pat == targetRoom {
+				continue
+			}
+			next = append(next, r)
+		}
+		switch m {
+		case "read":
+			next = append(next, readEntry)
+		case "write":
+			next = append(next, targetRoom)
+		case "revoke":
+			if len(next) == 0 {
+				return nil, 0, fmt.Errorf("cannot revoke %q from %q: principal would have no remaining rooms", targetRoom, recs[i].Name)
+			}
+		}
+		if !slices.Equal(recs[i].Rooms, next) {
+			recs[i].Rooms = next
+			updated++
+		}
+	}
+
+	entries, err := compileRecords(recs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := a.commitRecordsLocked(recs); err != nil {
+		return nil, 0, err
+	}
+	out := make([]Principal, 0, len(entries))
+	for _, e := range entries {
+		p := e.principal
+		p.Rooms = slices.Clone(p.Rooms)
+		p.Perms = slices.Clone(p.Perms)
+		out = append(out, p)
+	}
+	return out, updated, nil
 }
 
 // matchGlob matches simple '*' wildcards iteratively in O(n*m) without backtracking explosions.

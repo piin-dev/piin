@@ -103,6 +103,10 @@ func main() {
 		if err := runFileCmd(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "skill":
+		if err := runSkillCmd(os.Args[2:]); err != nil {
+			fatal(err)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("piin %s\n", piin.ServerVersion)
 	case "help", "-h", "--help":
@@ -172,6 +176,9 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
 
   piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>]
       Upload or download room attachments and screenshots.
+
+  piin skill [-o <path>]
+      Print (or write to disk) the version-matched piin-collab SKILL.md bundled inside this binary.
 
   piin version
       Print version.
@@ -734,6 +741,8 @@ func runUpdate(args []string) error {
 	}
 	if inContainer && avail && !*checkOnly {
 		fmt.Printf("Running inside a container — update the image instead:\n  docker compose pull && docker compose up -d\n  Release notes: %s\n", info.URL)
+	} else if !inContainer && avail && !*checkOnly {
+		fmt.Println("Tip: run `piin skill` (or `piin skill -o <path>`) to refresh the bundled collaboration skill.")
 	}
 	return nil
 }

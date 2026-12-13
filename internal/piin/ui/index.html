@@ -569,6 +569,10 @@
     <div class="dlg-head">
       <h2 id="tokensTitle">成员与 Token 管理</h2>
       <div style="display:flex; gap:6px; align-items:center">
+        <button id="grantRoomToggleBtn" type="button" class="btn btn-sm">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
+          <span>按房批量授权</span>
+        </button>
         <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
           <span>新建 Token</span>
@@ -604,6 +608,42 @@
       <div class="issued-note">服务端只保存 SHA-256 哈希，关闭后无法再次查看明文；如遗忘可随时点该成员的「重置」生成新 Token。</div>
     </div>
 
+    <form id="grantRoomForm" class="token-form" hidden>
+      <div class="token-form-head">
+        <strong>按房间批量授权（不改变已有 Token 密钥）</strong>
+        <button id="cancelGrantFormBtn" type="button" class="btn btn-sm btn-ghost">收起</button>
+      </div>
+      <div class="token-form-grid">
+        <div>
+          <label class="field-label" style="margin-top:0" for="grantRoomInput">目标房间（或前缀通配）</label>
+          <input id="grantRoomInput" class="input" required list="grantRoomDatalist"
+                 pattern="[a-z0-9][a-z0-9._\-]{0,63}(-\*)?"
+                 placeholder="例如 notices、lobby" />
+          <datalist id="grantRoomDatalist"></datalist>
+        </div>
+        <div>
+          <label class="field-label" style="margin-top:0" for="grantModeSelect">权限级别</label>
+          <select id="grantModeSelect" class="input">
+            <option value="read">只读 (:read · 可看与接收 @all，禁止发言)</option>
+            <option value="write">读写 (沿用 Token 的 read/post/board 权限)</option>
+            <option value="revoke">移除该房间授权</option>
+          </select>
+        </div>
+      </div>
+      <div class="grant-bar">
+        <span class="field-label" style="margin:0">选择受限成员（全局 <code>*</code> 成员默认已包含）</span>
+        <div style="display:flex; gap:4px">
+          <button id="grantSelectInternalBtn" type="button" class="btn btn-sm btn-ghost">全选内部 Agent</button>
+          <button id="grantClearBtn" type="button" class="btn btn-sm btn-ghost">清空</button>
+        </div>
+      </div>
+      <div id="grantMembersChecks" class="grant-checks"></div>
+      <p id="grantFormErr" class="field-error" role="alert" hidden></p>
+      <div class="dlg-foot" style="margin-top:10px">
+        <button id="saveGrantBtn" type="submit" class="btn btn-primary">应用批量授权</button>
+      </div>
+    </form>
+
     <form id="tokenForm" class="token-form" hidden>
       <div class="token-form-head">
         <strong id="tokenFormHeading">新建成员 Token</strong>
@@ -624,8 +664,8 @@
         </div>
       </div>
 
-      <label class="field-label" for="tokRoomsInput">可见房间（支持通配符，逗号分隔）</label>
-      <input id="tokRoomsInput" class="input" required value="*" placeholder="*, feedback, coop-*" />
+      <label class="field-label" for="tokRoomsInput">可见房间（逗号分隔，支持通配符与 <code>:read</code> 只读后缀）</label>
+      <input id="tokRoomsInput" class="input" required value="*" placeholder="*, piik, piik-*, notices:read" />
       <div id="tokenRoomPresets" class="preset-chips">
         <button type="button" class="btn btn-sm btn-ghost" data-room-preset="*">全部房间 (*)</button>
         <button type="button" class="btn btn-sm btn-ghost" data-room-preset="feedback">外部机器人 (feedback)</button>

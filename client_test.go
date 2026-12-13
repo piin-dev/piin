@@ -22,12 +22,17 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
+	var buf bytes.Buffer
+	copyDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&buf, r)
+		close(copyDone)
+	}()
 	os.Stdout = w
 	runErr := fn()
 	_ = w.Close()
 	os.Stdout = orig
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
+	<-copyDone
 	_ = r.Close()
 	return buf.String(), runErr
 }
@@ -535,4 +540,95 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.T) {
+	// 1. `piin skill` prints and writes the bundled SKILL.md cleanly.
+	skillOut, err := captureStdout(t, func() error { return runSkillCmd(nil) })
+	if err != nil || !strings.Contains(skillOut, "name: piin-collab") || !strings.Contains(skillOut, "piin watch") {
+		t.Fatalf("piin skill output unexpected: err=%v len=%d", err, len(skillOut))
+	}
+	skillFile := filepath.Join(t.TempDir(), "nested", "SKILL.md")
+	if _, err := captureStdout(t, func() error { return runSkillCmd([]string{"-o", skillFile}) }); err != nil {
+		t.Fatalf("piin skill -o failed: %v", err)
+	}
+	written, err := os.ReadFile(skillFile)
+	if err != nil || !strings.Contains(string(written), "name: piin-collab") {
+		t.Fatalf("written skill file invalid: err=%v", err)
+	}
+
+	// 2. A project-scoped agent granted `notices:read` automatically wakes on @all in #notices while watching its project!
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "server-data")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_owner_notice_watch_123456"
+	piikTok := "piin_piik_notice_watch_123456"
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
+		Tokens: []piin.TokenRecord{
+			{Name: "owner", Role: piin.RoleHuman, TokenSHA256: piin.HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}},
+			{Name: "piik-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(piikTok), Rooms: []string{"piik", "piik-*", "notices:read"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := piin.NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	t.Setenv("PIIN_PROFILES_PATH", filepath.Join(root, "profiles.json"))
+	piikDir := filepath.Join(root, "repos", "Piik")
+	_ = os.MkdirAll(piikDir, 0o755)
+	origWD, _ := os.Getwd()
+	defer func() { _ = os.Chdir(origWD) }()
+	_ = os.Chdir(piikDir)
+
+	if _, err := captureStdout(t, func() error {
+		return runJoin([]string{ts.URL, "--token", piikTok, "--room", "piik"})
+	}); err != nil {
+		t.Fatalf("join piik: %v", err)
+	}
+
+	watchDone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, wErr := captureStdout(t, func() error {
+			return runWatchCmd([]string{"--mention-only", "--timeout", "5"})
+		})
+		watchDone <- struct {
+			out string
+			err error
+		}{out: out, err: wErr}
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+
+	// Owner broadcasts @all in #notices — piik-agent watching default #piik project MUST wake immediately!
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/notices/messages", strings.NewReader(`{"body":"@all Upgrade CLI via piin update"}`))
+	req.Header.Set("Authorization", "Bearer "+ownerTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := ts.Client().Do(req)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("owner broadcast failed: err=%v resp=%v", err, resp)
+	}
+	_ = resp.Body.Close()
+
+	select {
+	case res := <-watchDone:
+		if res.err != nil || !strings.Contains(res.out, "[#notices]") || !strings.Contains(res.out, "@all Upgrade CLI") {
+			t.Fatalf("expected watch --mention-only to wake on @all in notices:read, got err=%v out=%q", res.err, res.out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for watch to wake on @all in notices:read")
+	}
 }

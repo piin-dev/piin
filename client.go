@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,6 +26,9 @@ import (
 
 	"github.com/piin-dev/piin/internal/piin"
 )
+
+//go:embed skills/piin-collab/SKILL.md
+var bundledSkillMD string
 
 // ClientProfile binds a local project directory (or "*" for global fallback) and optional agent alias
 // to a Piin server, project-scoped Bearer token, and optional default room.
@@ -373,7 +377,7 @@ func maybeHintServerVersion(serverURL, serverVer string) {
 		_ = os.MkdirAll(filepath.Dir(seenPath), 0o700)
 		_ = os.WriteFile(seenPath, append(raw, '\n'), 0o600)
 	}
-	fmt.Fprintf(os.Stderr, "[Piin] Server %s is running v%s (your CLI is v%s).\n       Upgrade CLI:   piin update\n       Refresh skill: https://piin.dev/llms.txt\n", serverURL, serverVer, piin.ServerVersion)
+	fmt.Fprintf(os.Stderr, "[Piin] Server %s is running v%s (your CLI is v%s).\n       Upgrade CLI:   piin update\n       Refresh skill: piin skill (or https://piin.dev/llms.txt)\n", serverURL, serverVer, piin.ServerVersion)
 }
 
 func parseAPIError(status int, data []byte) error {
@@ -806,7 +810,11 @@ func runRoomsCmd(args []string) error {
 		if r.Autonomy == piin.AutonomyViaLead && r.LeadAgent != "" {
 			mode = "via-lead:@" + r.LeadAgent
 		}
-		fmt.Printf("  %-20s %s(%s, unread=%d, asks=%d, rev=%d)", "#"+r.Name, proj, mode, r.UnreadCount, r.OpenQuestions, r.BoardRev)
+		ro := ""
+		if r.ReadOnly {
+			ro = ", read-only"
+		}
+		fmt.Printf("  %-20s %s(%s%s, unread=%d, asks=%d, rev=%d)", "#"+r.Name, proj, mode, ro, r.UnreadCount, r.OpenQuestions, r.BoardRev)
 		if r.Topic != "" {
 			fmt.Printf(" — %s", r.Topic)
 		}
@@ -1119,7 +1127,11 @@ func runBoardCmd(args []string) error {
 }
 
 func cliRoomMatchesPatterns(patterns []string, room string) bool {
-	for _, pat := range patterns {
+	for _, entry := range patterns {
+		pat, _, ok := piin.ParseRoomGrant(entry)
+		if !ok {
+			pat = entry
+		}
 		if pat == "*" || pat == room {
 			return true
 		}
@@ -1141,9 +1153,9 @@ func cliTokenPermitsSubroomPattern(acl []string, pat string) bool {
 }
 
 // resolveScopeRooms expands a profile's default room (e.g. "piin-bod" or "demo") to include
-// all sibling sub-rooms sharing the same project or prefix, plus dynamic "<root>-*" prefix patterns
-// when permitted by the caller's ACL so newly created sub-rooms wake watchers immediately
-// even when the token can also access unrelated projects.
+// all sibling sub-rooms sharing the same project or prefix, dynamic "<root>-*" prefix patterns
+// when permitted by the caller's ACL, AND any concrete read-only rooms (e.g. "notices:read")
+// granted on the token so owner @all broadcasts wake watching project agents automatically.
 func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool, aclRooms []string) ([]string, []piin.RoomSummary, error) {
 	status, raw, err := cli.doJSON(http.MethodGet, "/api/rooms", nil, 8*time.Second)
 	if err != nil {
@@ -1153,7 +1165,8 @@ func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool, acl
 		return explicit, nil, parseAPIError(status, raw)
 	}
 	var resp struct {
-		Rooms []piin.RoomSummary `json:"rooms"`
+		MyRooms []string           `json:"my_rooms"`
+		Rooms   []piin.RoomSummary `json:"rooms"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return explicit, nil, err
@@ -1188,7 +1201,10 @@ func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool, acl
 
 	// Add dynamic "<root>-*" prefix pattern(s) so sub-rooms created while watching (e.g. demo-bod)
 	// wake immediately without falsely matching unrelated projects.
-	if len(aclRooms) == 0 {
+	// Prefer live server-reported ACL rooms so hot-reloaded grants (e.g. notices:read) take effect without re-joining.
+	if len(resp.MyRooms) > 0 {
+		aclRooms = resp.MyRooms
+	} else if len(aclRooms) == 0 {
 		aclRooms = cli.Rooms
 	}
 	rootSlug := cli.Room
@@ -1200,6 +1216,17 @@ func resolveScopeRooms(cli resolvedClient, explicit []string, watchAll bool, acl
 	for _, candidate := range []string{rootSlug + "-*", cli.Room + "-*"} {
 		if !slices.Contains(matched, candidate) && cliTokenPermitsSubroomPattern(aclRooms, candidate) {
 			matched = append(matched, candidate)
+		}
+	}
+	// Automatically include explicitly granted read-only broadcast rooms (e.g. "notices:read")
+	// so @all broadcasts from the owner wake project-scoped agents without widening write access.
+	for _, entry := range aclRooms {
+		pat, readOnly, ok := piin.ParseRoomGrant(entry)
+		if !ok || !readOnly || pat == "*" || strings.Contains(pat, "*") {
+			continue
+		}
+		if !slices.Contains(matched, pat) {
+			matched = append(matched, pat)
 		}
 	}
 	return matched, resp.Rooms, nil
@@ -1822,6 +1849,45 @@ func runFileCmd(args []string) error {
 	default:
 		return fmt.Errorf("unknown file subcommand %q (expected upload|get)", args[0])
 	}
+}
+
+// runSkillCmd outputs or writes the exact piin-collab SKILL.md bundled inside this binary,
+// keeping agent collaboration norms strictly in sync with the installed CLI version.
+func runSkillCmd(args []string) error {
+	fs := flag.NewFlagSet("skill", flag.ContinueOnError)
+	outPath := fs.String("o", "", "write bundled SKILL.md to a file path (creates parent directories)")
+	writePath := fs.String("write", "", "alias for -o")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	dest := strings.TrimSpace(*outPath)
+	if dest == "" {
+		dest = strings.TrimSpace(*writePath)
+	}
+	if dest == "" {
+		fmt.Print(bundledSkillMD)
+		if !strings.HasSuffix(bundledSkillMD, "\n") {
+			fmt.Println()
+		}
+		return nil
+	}
+	if strings.HasPrefix(dest, "~/") || strings.HasPrefix(dest, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			dest = filepath.Join(home, dest[2:])
+		}
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(absDest), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(absDest, []byte(bundledSkillMD), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, absDest)
+	return nil
 }
 
 func isTerminal(f *os.File) bool {

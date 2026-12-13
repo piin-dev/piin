@@ -183,6 +183,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"server_version": ServerVersion,
+			"my_rooms":       p.Rooms,
 			"rooms":          rooms,
 			"presence":       store.Presence(p),
 			"open_questions": openQuestions,
@@ -348,10 +349,14 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		}
 		writeJSON(w, http.StatusOK, struct {
 			ReadResult
-			Members []RoomMember `json:"members"`
+			Members  []RoomMember `json:"members"`
+			CanPost  bool         `json:"can_post"`
+			CanBoard bool         `json:"can_board"`
 		}{
 			ReadResult: res,
 			Members:    auth.ListRoomMembers(room),
+			CanPost:    p.HasRoomPerm(room, PermPost),
+			CanBoard:   p.HasRoomPerm(room, PermBoard),
 		})
 	}))
 
@@ -360,6 +365,28 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("GET /api/admin/tokens", requireAdmin(func(w http.ResponseWriter, _ *http.Request, _ *Principal) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"tokens": auth.ListPrincipals(),
+		})
+	}))
+
+	mux.HandleFunc("POST /api/admin/tokens/grant-room", requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *Principal) {
+		var req struct {
+			Room       string   `json:"room"`
+			Mode       string   `json:"mode"`
+			Principals []string `json:"principals"`
+		}
+		if err := decodeJSONBody(r, &req, 32*1024); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		tokens, updated, err := auth.GrantRoomAccess(req.Room, req.Mode, req.Principals)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"updated": updated,
+			"tokens":  tokens,
 		})
 	}))
 

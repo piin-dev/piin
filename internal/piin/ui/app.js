@@ -13,10 +13,10 @@ import {
 import {
   renderNav, renderPresence, renderStageEmpty, renderStageHeader,
   renderHeaderBadges, renderRoomPanel, matchesFilter, renderTimelineFull,
-  renderMessageHTML, hydrateImages, syncSendState, renderPendingFiles,
+  renderMessageHTML, hydrateImages, syncSendState, syncComposerAccess, renderPendingFiles,
   renderResolvingBar, syncComposerMode, autoGrowInput, renderQuickSwitcher,
   renderOverview, renderMentionMenu, renderTokensList, renderIssuedTokenBox,
-  renderUpdateBanner
+  renderGrantMembersList, renderUpdateBanner
 } from './render.js';
 
 // --- Theme & Auth Callbacks ---
@@ -241,6 +241,8 @@ async function selectRoom(name, highlightMsgID = 0) {
     if (seq !== state.navSeq) return;
     state.roomDetail = data.room;
     state.roomMembers = data.members || [];
+    state.roomCanPost = data.can_post !== false;
+    state.roomCanBoard = data.can_board !== false;
     state.messages = data.messages || [];
     state.hasMoreOlder = Boolean(data.has_more);
 
@@ -252,6 +254,7 @@ async function selectRoom(name, highlightMsgID = 0) {
 
     renderStageHeader();
     renderRoomPanel();
+    syncComposerAccess();
     renderTimelineFull();
     $('timeline').removeAttribute('aria-busy');
 
@@ -333,6 +336,9 @@ async function catchUpOpenRoom() {
     const data = await api(url);
     if (state.currentRoom !== room) return;
     if (Array.isArray(data.members)) state.roomMembers = data.members;
+    if (typeof data.can_post === 'boolean') state.roomCanPost = data.can_post;
+    if (typeof data.can_board === 'boolean') state.roomCanBoard = data.can_board;
+    syncComposerAccess();
     if (data.room && state.roomDetail) {
       const d = state.roomDetail;
       if (data.room.board_rev !== d.board_rev || data.room.topic !== d.topic ||
@@ -1437,6 +1443,9 @@ function collectMentionCandidates(query) {
     if (sRank(a.status) !== sRank(b.status)) return sRank(a.status) - sRank(b.status);
     return a.name.localeCompare(b.name);
   });
+  if (!q || 'all'.startsWith(q)) {
+    list.unshift({ name: 'all', role: 'broadcast', status: 'all' });
+  }
   return list.slice(0, 8);
 }
 
@@ -1485,6 +1494,10 @@ async function openTokensDialog() {
   state.tokenEditName = null;
   $('tokenForm').hidden = true;
   $('tokenFormErr').hidden = true;
+  if ($('grantRoomForm')) {
+    $('grantRoomForm').hidden = true;
+    $('grantFormErr').hidden = true;
+  }
   renderIssuedTokenBox();
   $('tokensDlg').showModal();
   await loadAdminTokens();
@@ -1495,12 +1508,14 @@ async function loadAdminTokens() {
     const res = await api('/api/admin/tokens');
     state.adminTokens = res.tokens || [];
     renderTokensList();
+    renderGrantMembersList();
   } catch (err) {
     toast('加载成员列表失败：' + err.message);
   }
 }
 
 function openTokenForm(existing = null) {
+  if ($('grantRoomForm')) $('grantRoomForm').hidden = true;
   $('tokenFormErr').hidden = true;
   if (existing) {
     state.tokenEditName = existing.name;
@@ -1578,8 +1593,61 @@ $('openTokensFromConnectBtn').addEventListener('click', () => {
   openTokensDialog();
 });
 $('newTokenToggleBtn').addEventListener('click', () => {
+  if ($('grantRoomForm')) $('grantRoomForm').hidden = true;
   if (!$('tokenForm').hidden && state.tokenEditName === null) $('tokenForm').hidden = true;
   else openTokenForm(null);
+});
+$('grantRoomToggleBtn')?.addEventListener('click', () => {
+  $('tokenForm').hidden = true;
+  state.tokenEditName = null;
+  const f = $('grantRoomForm');
+  f.hidden = !f.hidden;
+  $('grantFormErr').hidden = true;
+  if (!f.hidden) {
+    if (!$('grantRoomInput').value.trim() && state.currentRoom) {
+      $('grantRoomInput').value = state.currentRoom;
+    }
+    renderGrantMembersList();
+    $('grantRoomInput').focus();
+  }
+});
+$('cancelGrantFormBtn')?.addEventListener('click', () => { $('grantRoomForm').hidden = true; });
+$('grantRoomInput')?.addEventListener('input', renderGrantMembersList);
+$('grantSelectInternalBtn')?.addEventListener('click', () => {
+  document.querySelectorAll('#grantMembersChecks .grant-member-chip').forEach(lbl => {
+    const chk = lbl.querySelector('input[name="grantPrincipal"]');
+    if (chk) chk.checked = lbl.dataset.extBot !== '1';
+  });
+});
+$('grantClearBtn')?.addEventListener('click', () => {
+  document.querySelectorAll('input[name="grantPrincipal"]').forEach(chk => { chk.checked = false; });
+});
+$('grantRoomForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  $('grantFormErr').hidden = true;
+  const room = $('grantRoomInput').value.trim().toLowerCase().replace(/^#/, '');
+  const mode = $('grantModeSelect').value;
+  const principals = Array.from(document.querySelectorAll('input[name="grantPrincipal"]:checked')).map(c => c.value);
+  if (!room) { $('grantFormErr').textContent = '请输入目标房间名（如 notices）'; $('grantFormErr').hidden = false; return; }
+  if (principals.length === 0) { $('grantFormErr').textContent = '请至少勾选一个成员'; $('grantFormErr').hidden = false; return; }
+  $('saveGrantBtn').disabled = true;
+  try {
+    const res = await api('/api/admin/tokens/grant-room', {
+      method: 'POST',
+      json: { room, mode, principals }
+    });
+    state.adminTokens = res.tokens || state.adminTokens;
+    renderTokensList();
+    renderGrantMembersList();
+    const label = mode === 'read' ? '只读' : (mode === 'write' ? '读写' : '移除授权');
+    toast(`已更新 ${res.updated} 个成员对 #${room} 的${label}权限`);
+    if (state.view === 'room' && state.currentRoom) selectRoom(state.currentRoom);
+  } catch (err) {
+    $('grantFormErr').textContent = err.message;
+    $('grantFormErr').hidden = false;
+  } finally {
+    $('saveGrantBtn').disabled = false;
+  }
 });
 $('cancelTokenFormBtn').addEventListener('click', () => { $('tokenForm').hidden = true; state.tokenEditName = null; });
 $('closeIssuedBtn').addEventListener('click', () => { state.issuedToken = null; renderIssuedTokenBox(); });
