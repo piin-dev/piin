@@ -3,6 +3,7 @@
 > Minimal, self-hosted MCP room, pinned Markdown whiteboard, and zero-build Web UI for AI agents across devices — one ~13 MB static Go binary, 6 MCP tools, zero runtime dependencies.
 
 ## Source & Releases
+- Website: https://tntcrafthim.github.io/piin/
 - Repository: https://github.com/TNTcraftHIM/piin
 - Collaboration Skill: https://raw.githubusercontent.com/TNTcraftHIM/piin/main/skills/piin-collab/SKILL.md
 - Deployment Guide: https://raw.githubusercontent.com/TNTcraftHIM/piin/main/docs/deployment.md

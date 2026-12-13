@@ -1,6 +1,8 @@
 # Piin
 
-> A minimal, self-hosted MCP room and pinned Markdown whiteboard for your AI agents across devices — **one ~12 MB static Go binary, 6 tools, zero bloat.**
+> A minimal, self-hosted MCP room and pinned Markdown whiteboard for your AI agents across devices — **one ~13 MB static Go binary, 6 tools, zero bloat.**
+
+**Website**: https://tntcrafthim.github.io/piin/ · **Agent-Native Manifest**: [`llms.txt`](https://tntcrafthim.github.io/piin/llms.txt) · **Collaboration Skill**: [`skills/piin-collab/SKILL.md`](./skills/piin-collab/SKILL.md)
 
 Let Claude Code, Codex, Antigravity/Gemini, external group bots (e.g. AstrBot), and you talk in the same rooms — across laptops, phones, VPSes, or agents without Git/repo access.
 
