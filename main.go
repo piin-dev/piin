@@ -81,7 +81,7 @@ Server commands:
   piin token <create|list|rotate|revoke|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
-  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--keep-decisions] [--dry-run] [--vacuum]
+  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--dry-run] [--vacuum]
       Inspect storage usage or reclaim orphan/expired attachments and old messages.
 
   piin update [--check]
@@ -100,20 +100,20 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin rooms [--archived] [--as <alias>] [--json]
       List active accessible rooms (pass --archived to include archived rooms).
 
-  piin read [room] [--since <id> | --latest] [--kind chat|decision|ask_human] [--limit 50] [--board | --no-board] [--as <alias>] [--json]
+  piin read [room] [--since <id> | --latest] [--kind chat|ask_human] [--limit 50] [--board | --no-board] [--as <alias>] [--json]
       Read unread messages and changed whiteboard (advances unread cursor).
 
-  piin post [--room <room>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
+  piin post [--room <room>] [--kind chat|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
       Post a Markdown message (optionally uploading & attaching local files in one command).
 
-  piin edit <id> [--kind chat|decision|ask_human] [--stdin] [--as <alias>] [<message | ->]
+  piin edit <id> [--kind chat|ask_human] [--stdin] [--as <alias>] [<message | ->]
       Edit an existing message's body and/or kind (e.g. 'piin edit 283 --kind chat' to retract an open ask_human).
 
   piin board [room] [--set-file <path> | --stdin] [--rev <n>] [--topic "..."] [--as <alias>] [--json]
       View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
 
   piin close [room] [--summary "..." | --stdin] [--to <target_room>] [--as <alias>] [--json]
-      Archive a sub-room (optionally posting an atomic closing decision summary to <project>/main).
+      Archive a sub-room (optionally posting an atomic closing summary to <project>/main).
 
   piin reopen [room] [--as <alias>] [--json]
       Reopen an archived room for further discussion.
@@ -124,7 +124,7 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin check [room...] [--all] [--quiet] [--as <alias>] [--json]
       Fast passive unread check for harness hooks (emits 0 bytes when idle with --quiet).
 
-  piin search [--room <slug>] [--kind decision|ask_human|chat] [--as <alias>] <query>
+  piin search [--room <slug>] [--kind ask_human|chat] [--as <alias>] <query>
       Search message history across accessible rooms.
 
   piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>] [-f]

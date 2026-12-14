@@ -238,12 +238,8 @@ function wirePanel() {
     btn.disabled = true;
     try {
       const room = state.roomDetail.name;
-      const [decRes, askRes] = await Promise.all([
-        api(`${roomApi(room, '/messages')}?latest=1&kind=decision&limit=200&advance=false`),
-        api(`${roomApi(room, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`)
-      ]);
+      const askRes = await api(`${roomApi(room, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`);
       const d = state.roomDetail;
-      const decisions = decRes.messages || [];
       const openAsks = (askRes.messages || []).filter(m => !m.resolved_at);
       const label = formatRoomLabel(d.name, d.project || '');
       const md = [
@@ -255,14 +251,11 @@ function wirePanel() {
         '## 共享白板',
         d.board || '（空）',
         '',
-        `## 已定决议 (${decisions.length})`,
-        ...(decisions.length ? decisions.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}): ${m.body.replace(/\n/g, ' ')}`) : ['- （无）']),
-        '',
         `## 未决提问 (${openAsks.length})`,
-        ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}**: ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
+        ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}): ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
       ].join('\n');
       const ok = await copyText(md);
-      toast(ok ? `已复制 ${label} 完整纪要（${decisions.length} 条决议）` : '复制失败');
+      toast(ok ? `已复制 ${label} 完整纪要` : '复制失败');
     } catch (err) {
       toast(`导出纪要失败：${err.message}`);
     } finally {

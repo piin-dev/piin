@@ -27,7 +27,7 @@ services:
       # PIIN_BOOTSTRAP_OWNER_TOKEN: "replace-with-a-32-char-random-secret"
       PIIN_MAX_FILE_MB: "10"
       PIIN_MAX_STORAGE_MB: "512"
-      # Auto-expire binary attachments older than 14 days (keeps message text & decisions searchable).
+      # Auto-expire binary attachments older than 14 days (keeps message text searchable).
       PIIN_RETAIN_ATTACHMENTS_DAYS: "14"
     volumes:
       # Both named volumes and host bind mounts (`./data:/data`) work out of the box.

@@ -28,8 +28,7 @@ type StorageStats struct {
 type PruneOptions struct {
 	OrphanOlderThan      time.Duration
 	MessagesOlderThan    time.Duration
-	KeepDecisions        bool          // when MessagesOlderThan > 0, preserve kind='decision' alongside open ask_human
-	AttachmentsOlderThan time.Duration // expire binary blobs on disk older than this while preserving text/decisions/metadata stubs
+	AttachmentsOlderThan time.Duration // expire binary blobs on disk older than this while preserving text & metadata stubs
 	DryRun               bool
 	Vacuum               bool
 }
@@ -83,9 +82,6 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	if opts.MessagesOlderThan > 0 {
 		msgCutoff := now.Add(-opts.MessagesOlderThan).Format(time.RFC3339)
 		guard := "NOT (kind = 'ask_human' AND resolved_at = '')"
-		if opts.KeepDecisions {
-			guard += " AND kind != 'decision'"
-		}
 		if opts.DryRun {
 			if err := s.db.QueryRow(
 				`SELECT COUNT(1) FROM messages WHERE created_at < ? AND `+guard,
@@ -113,9 +109,6 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	if opts.DryRun && opts.MessagesOlderThan > 0 {
 		msgCutoff := now.Add(-opts.MessagesOlderThan).Format(time.RFC3339)
 		keepClause := "(created_at >= ? OR (kind = 'ask_human' AND resolved_at = ''))"
-		if opts.KeepDecisions {
-			keepClause = "(created_at >= ? OR (kind = 'ask_human' AND resolved_at = '') OR kind = 'decision')"
-		}
 		refQuery = `SELECT file_ids_json, kind, resolved_at FROM messages WHERE file_ids_json != '[]' AND ` + keepClause
 		refArgs = append(refArgs, msgCutoff)
 	}
@@ -147,7 +140,7 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	_ = rows.Close()
 
 	// Decoupled binary attachment expiration: frees disk blobs older than AttachmentsOlderThan
-	// while keeping SQLite message text, decisions, boards, and filename stubs searchable.
+	// while keeping SQLite message text, boards, and filename stubs searchable.
 	if opts.AttachmentsOlderThan > 0 {
 		attCutoff := now.Add(-opts.AttachmentsOlderThan).Format(time.RFC3339)
 		type expRow struct {

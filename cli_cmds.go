@@ -127,7 +127,7 @@ func runReadCmd(args []string) error {
 	roomFlag := fs.String("room", "", "room slug (defaults to bound project room)")
 	sinceID := fs.Int64("since", -1, "read messages strictly after ID (0 = from beginning)")
 	latest := fs.Bool("latest", false, "read latest N messages instead of unread cursor")
-	kind := fs.String("kind", "", "optional filter: chat | decision | ask_human")
+	kind := fs.String("kind", "", "optional filter: chat | ask_human")
 	limit := fs.Int("limit", 50, "max messages (1-200)")
 	forceBoard := fs.Bool("board", false, "always print full pinned whiteboard even if unchanged")
 	noBoard := fs.Bool("no-board", false, "omit pinned whiteboard from text output")
@@ -232,7 +232,7 @@ func runPostCmd(args []string) error {
 	var cf clientFlags
 	cf.bind(fs)
 	roomFlag := fs.String("room", "", "target room slug (defaults to bound project room)")
-	kind := fs.String("kind", piin.KindChat, "message kind: chat | decision | ask_human")
+	kind := fs.String("kind", piin.KindChat, "message kind: chat | ask_human")
 	resolvesID := fs.Int64("resolves", 0, "optional ask_human message ID resolved by this message")
 	useStdin := fs.Bool("stdin", false, "read message body from stdin")
 	var files multiStringFlag
@@ -305,13 +305,13 @@ func runEditCmd(args []string) error {
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	kind := fs.String("kind", "", "optional new message kind: chat | decision | ask_human")
+	kind := fs.String("kind", "", "optional new message kind: chat | ask_human")
 	useStdin := fs.Bool("stdin", false, "read updated message body from stdin")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
-		return errors.New("usage: piin edit <message_id> [--kind chat|decision|ask_human] [--stdin | <text>]")
+		return errors.New("usage: piin edit <message_id> [--kind chat|ask_human] [--stdin | <text>]")
 	}
 	idStr := strings.TrimPrefix(strings.TrimSpace(fs.Arg(0)), "#")
 	msgID, err := strconv.ParseInt(idStr, 10, 64)
@@ -487,7 +487,7 @@ func runSearchCmd(args []string) error {
 	var cf clientFlags
 	cf.bind(fs)
 	roomFlag := fs.String("room", "", "limit search to one room slug")
-	kind := fs.String("kind", "", "filter by kind: chat | decision | ask_human")
+	kind := fs.String("kind", "", "filter by kind: chat | ask_human")
 	limit := fs.Int("limit", 20, "max matches (1-100)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
@@ -495,7 +495,7 @@ func runSearchCmd(args []string) error {
 
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if query == "" {
-		return errors.New("usage: piin search [--room <slug>] [--kind decision] <query>")
+		return errors.New("usage: piin search [--room <slug>] [--kind ask_human] <query>")
 	}
 	cli, err := cf.resolve("")
 	if err != nil {
@@ -637,13 +637,13 @@ func runFileCmd(args []string) error {
 	}
 }
 
-// runCloseCmd atomically posts an optional closing decision summary to the parent/target room and archives a sub-room.
+// runCloseCmd atomically posts an optional closing summary to the parent/target room and archives a sub-room.
 func runCloseCmd(args []string) error {
 	fs := flag.NewFlagSet("close", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
 	roomFlag := fs.String("room", "", "sub-room slug to close (defaults to bound room)")
-	summary := fs.String("summary", "", "optional closing decision summary posted to parent/target room")
+	summary := fs.String("summary", "", "optional closing summary posted to parent/target room")
 	toRoom := fs.String("to", "", "target room for the closing summary (defaults to inferred parent room)")
 	useStdin := fs.Bool("stdin", false, "read closing summary from stdin")
 	if err := parseFlagsFlexible(fs, args); err != nil {
@@ -688,7 +688,7 @@ func runCloseCmd(args []string) error {
 	if res.AlreadyArchived {
 		fmt.Printf("Already closed & archived #%s\n", res.Room.Name)
 	} else if res.SummaryMessage != nil {
-		fmt.Printf("Closed & archived #%s -> posted decision #%d to #%s\n", res.Room.Name, res.SummaryMessage.ID, res.SummaryMessage.Room)
+		fmt.Printf("Closed & archived #%s -> posted summary #%d to #%s\n", res.Room.Name, res.SummaryMessage.ID, res.SummaryMessage.Room)
 	} else {
 		fmt.Printf("Closed & archived #%s\n", res.Room.Name)
 	}

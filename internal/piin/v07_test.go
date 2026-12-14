@@ -274,13 +274,13 @@ func TestV07HumanSmartWaitLeadAgentReadOnlyAndMisspelledMention(t *testing.T) {
 	}
 }
 
-// TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions covers:
+// TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPrune covers:
 //   - Two-segment routes (/api/rooms/{project}/{room}/...) + sub-room inheritance from <project>/main.
 //   - Forbidding close/archive on <project>/main.
-//   - Idempotent retry of close (already_archived: true, zero duplicate decision).
+//   - Idempotent retry of close (already_archived: true, zero duplicate summary).
 //   - Unified /close {"reopen": true}.
-//   - Prune --keep-decisions preserving decision + open ask_human while pruning old chat.
-func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *testing.T) {
+//   - Prune preserving open ask_human while pruning old chat, plus startup migration of legacy kind='decision' rows to 'chat'.
+func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPrune(t *testing.T) {
 	dir := t.TempDir()
 	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
 	if err != nil {
@@ -344,18 +344,18 @@ func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *t
 		t.Fatalf("expected 400 closing piik/main, got %d", code)
 	}
 
-	// 3. Close piik/ui with summary -> atomically posts decision to piik/main + archives piik/ui.
+	// 3. Close piik/ui with summary -> atomically posts closing summary (chat) to piik/main + archives piik/ui.
 	code, rawClose1 := reqJSON(http.MethodPost, "/api/rooms/piik/ui/close", agentTok, map[string]any{"summary": "Shipped fluid 3-pane layout"})
 	if code != http.StatusOK {
 		t.Fatalf("close piik/ui: %d %s", code, rawClose1)
 	}
 	var c1 CloseRoomResult
 	_ = json.Unmarshal(rawClose1, &c1)
-	if c1.AlreadyArchived || c1.SummaryMessage == nil || c1.SummaryMessage.Room != "piik/main" || c1.SummaryMessage.Kind != KindDecision {
+	if c1.AlreadyArchived || c1.SummaryMessage == nil || c1.SummaryMessage.Room != "piik/main" || c1.SummaryMessage.Kind != KindChat {
 		t.Fatalf("unexpected close #1 result: %+v", c1)
 	}
 
-	// 4. Retrying close on already-archived piik/ui is IDEMPOTENT (already_archived=true, NO duplicate decision!).
+	// 4. Retrying close on already-archived piik/ui is IDEMPOTENT (already_archived=true, NO duplicate summary!).
 	code, rawClose2 := reqJSON(http.MethodPost, "/api/rooms/piik/ui/close", agentTok, map[string]any{"summary": "Shipped fluid 3-pane layout"})
 	if code != http.StatusOK {
 		t.Fatalf("close retry: %d %s", code, rawClose2)
@@ -365,11 +365,11 @@ func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *t
 	if !c2.AlreadyArchived || c2.SummaryMessage != nil {
 		t.Fatalf("expected idempotent retry with already_archived=true and nil summary_message, got %+v", c2)
 	}
-	_, rawMainMsgs := reqJSON(http.MethodGet, "/api/rooms/piik/main/messages?kind=decision", ownerTok, nil)
+	_, rawMainMsgs := reqJSON(http.MethodGet, "/api/rooms/piik/main/messages?latest=1&limit=20", ownerTok, nil)
 	var mainRR ReadResult
 	_ = json.Unmarshal(rawMainMsgs, &mainRR)
 	if len(mainRR.Messages) != 1 {
-		t.Fatalf("expected exactly 1 decision in piik/main after idempotent retry, got %d", len(mainRR.Messages))
+		t.Fatalf("expected exactly 1 closing summary in piik/main after idempotent retry, got %d", len(mainRR.Messages))
 	}
 
 	// 5. Reopen via unified POST /api/rooms/piik/ui/close {"reopen": true}.
@@ -383,19 +383,53 @@ func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *t
 		t.Fatalf("expected piik/ui to be reopened, got %+v", ro.Room)
 	}
 
-	// 6. Prune with KeepDecisions preserves decision + open ask_human while pruning old chat.
+	// 6. Prune preserves open ask_human while pruning old chat messages.
 	reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", agentTok, map[string]any{"body": "old chatter", "kind": KindChat})
 	reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", agentTok, map[string]any{"body": "open question", "kind": KindAskHuman})
 	oldTS := time.Now().UTC().Add(-72 * time.Hour).Format(time.RFC3339)
 	if _, err := store.db.Exec(`UPDATE messages SET created_at = ?`, oldTS); err != nil {
 		t.Fatalf("backdate messages: %v", err)
 	}
-	rep, err := store.Prune(PruneOptions{MessagesOlderThan: 24 * time.Hour, KeepDecisions: true})
+	rep, err := store.Prune(PruneOptions{MessagesOlderThan: 24 * time.Hour})
 	if err != nil {
-		t.Fatalf("Prune KeepDecisions: %v", err)
+		t.Fatalf("Prune: %v", err)
 	}
-	if rep.PrunedMessages != 1 {
-		t.Fatalf("expected exactly 1 old chat pruned (keeping decision + open ask_human), got %+v", rep)
+	if rep.PrunedMessages != 2 {
+		t.Fatalf("expected 2 old chat messages pruned (keeping open ask_human), got %+v", rep)
+	}
+
+	// 7. Startup schema migration seamlessly normalizes legacy kind='decision' rows to 'chat' with zero data loss.
+	if _, err := store.db.Exec(
+		`INSERT INTO messages (room, author, author_role, kind, body, created_at) VALUES ('piik/main', 'owner', 'human', 'decision', 'legacy decision text', ?)`,
+		time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("seed legacy decision row: %v", err)
+	}
+	dbPath := store.dbPath
+	if err := store.Close(); err != nil {
+		t.Fatalf("close before migration check: %v", err)
+	}
+	migrated, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("reopen for migration check: %v", err)
+	}
+	defer migrated.Close()
+	ownerP := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	afterMig, err := migrated.ReadRoom(ownerP, "piik/main", ReadOptions{Latest: true, Limit: 20})
+	if err != nil {
+		t.Fatalf("read after migration: %v", err)
+	}
+	foundLegacy := false
+	for _, m := range afterMig.Messages {
+		if m.Body == "legacy decision text" {
+			foundLegacy = true
+			if m.Kind != KindChat {
+				t.Fatalf("expected legacy decision row migrated to chat, got %+v", m)
+			}
+		}
+	}
+	if !foundLegacy {
+		t.Fatalf("expected legacy decision text preserved after migration, got %+v", afterMig.Messages)
 	}
 }
 

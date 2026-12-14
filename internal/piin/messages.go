@@ -10,7 +10,7 @@ import (
 )
 
 // ReadRoom reads messages from a room in either forward (SinceID/saved cursor) or tail (Latest/BeforeID) mode,
-// optionally filtered by Kind (chat|decision|ask_human).
+// optionally filtered by Kind (chat|ask_human).
 func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResult, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
@@ -21,7 +21,7 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 	}
 	kind := NormalizeKind(opts.Kind)
 	if kind != "" && !ValidKind(kind) {
-		return ReadResult{}, fmt.Errorf("%w: invalid kind %q (expected chat|decision|ask_human)", ErrInvalidInput, opts.Kind)
+		return ReadResult{}, fmt.Errorf("%w: invalid kind %q (expected chat|ask_human)", ErrInvalidInput, opts.Kind)
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -237,7 +237,7 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 		kind = KindChat
 	}
 	if !ValidKind(kind) {
-		return Message{}, fmt.Errorf("%w: invalid kind %q (expected chat|decision|ask_human)", ErrInvalidInput, in.Kind)
+		return Message{}, fmt.Errorf("%w: invalid kind %q (expected chat|ask_human)", ErrInvalidInput, in.Kind)
 	}
 
 	fileIDs := make([]string, 0, len(in.FileIDs))
@@ -401,7 +401,7 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 }
 
 // EditMessage updates an existing message's body and/or kind.
-// Authors with post permission may edit their own message's body or kind (chat | decision | ask_human),
+// Authors with post permission may edit their own message's body or kind (chat | ask_human),
 // except changing the kind of an already-resolved ask_human (which requires admin permission to preserve audit history).
 // Admins may edit any accessible message's body and kind. Passing body == nil preserves the existing body.
 func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *string) (Message, error) {

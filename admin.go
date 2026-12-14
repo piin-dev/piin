@@ -205,8 +205,7 @@ func runPrune(args []string) error {
 	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 	olderThan := fs.String("older-than", "", "optional age threshold for pruning old messages (e.g. 30d, 720h); preserves open ask_human")
-	keepDecisions := fs.Bool("keep-decisions", false, "preserve decision messages when pruning with --older-than")
-	attOlderThan := fs.String("attachments-older-than", "", "expire binary attachments on disk older than this while keeping message text & decisions searchable (e.g. 14d)")
+	attOlderThan := fs.String("attachments-older-than", "", "expire binary attachments on disk older than this while keeping message text searchable (e.g. 14d)")
 	orphanAge := fs.String("orphan-age", "24h", "minimum age of unreferenced orphan attachments to remove (0 = all unreferenced)")
 	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting")
 	vacuum := fs.Bool("vacuum", false, "run WAL checkpoint + VACUUM after pruning to shrink piin.db on disk")
@@ -247,7 +246,6 @@ func runPrune(args []string) error {
 	rep, err := store.Prune(piin.PruneOptions{
 		OrphanOlderThan:      orphDur,
 		MessagesOlderThan:    msgDur,
-		KeepDecisions:        *keepDecisions,
 		AttachmentsOlderThan: attDur,
 		DryRun:               *dryRun,
 		Vacuum:               *vacuum,

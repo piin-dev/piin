@@ -17,15 +17,14 @@ const (
 	AutonomyHandsOn    = "hands-on"
 )
 
-// Message kinds keep the timeline scannable without inventing heavy workflow states.
+// Message kinds separate regular discussion from stateful human escalations.
 const (
 	KindChat     = "chat"
-	KindDecision = "decision"
 	KindAskHuman = "ask_human"
 )
 
 const (
-	ServerVersion           = "0.8.2"
+	ServerVersion           = "0.9.0"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -90,16 +89,15 @@ type StorageUsage struct {
 	ActiveAttachments int64 `json:"active_attachments"`
 }
 
-// OverviewResult aggregates cross-room workflows, presence, open questions, decisions, visual artifacts, and storage usage.
+// OverviewResult aggregates cross-room workflows, presence, members, open questions, visual artifacts, and storage usage.
 type OverviewResult struct {
-	Rooms           []OverviewRoom   `json:"rooms"`
-	ArchivedCount   int              `json:"archived_count,omitempty"`
-	Presence        []PresenceEntry  `json:"presence"`
-	Members         []RoomMember     `json:"members,omitempty"`
-	OpenQuestions   []Message        `json:"open_questions"`
-	RecentDecisions []Message        `json:"recent_decisions"`
-	RecentMedia     []AttachmentMeta `json:"recent_media"`
-	Storage         StorageUsage     `json:"storage"`
+	Rooms         []OverviewRoom   `json:"rooms"`
+	ArchivedCount int              `json:"archived_count,omitempty"`
+	Presence      []PresenceEntry  `json:"presence"`
+	Members       []RoomMember     `json:"members,omitempty"`
+	OpenQuestions []Message        `json:"open_questions"`
+	RecentMedia   []AttachmentMeta `json:"recent_media"`
+	Storage       StorageUsage     `json:"storage"`
 }
 
 // RoomDetail holds full room metadata including the pinned Markdown board.
@@ -117,7 +115,7 @@ type RoomDetail struct {
 	CreatedAt      string `json:"created_at"`
 }
 
-// CloseRoomResult reports the archived (or reopened) room and optional decision summary posted to its parent/target room.
+// CloseRoomResult reports the archived (or reopened) room and optional closing summary posted to its parent/target room.
 type CloseRoomResult struct {
 	Room            RoomDetail `json:"room"`
 	SummaryMessage  *Message   `json:"summary_message,omitempty"`
@@ -283,18 +281,22 @@ func ValidAutonomy(v string) bool {
 	return n == AutonomyAutonomous || n == AutonomyAskOnMajor || n == AutonomyHandsOn
 }
 
-// NormalizeKind canonicalizes message kinds (accepting "ask-human" as an alias for "ask_human").
+// NormalizeKind canonicalizes message kinds ("ask-human" -> "ask_human"; legacy "decision" -> "chat").
 func NormalizeKind(raw string) string {
 	k := strings.ToLower(strings.TrimSpace(raw))
-	if k == "ask-human" {
+	switch k {
+	case "ask-human":
 		return KindAskHuman
+	case "decision":
+		return KindChat
+	default:
+		return k
 	}
-	return k
 }
 
-// ValidKind checks whether a message kind string is accepted.
+// ValidKind checks whether a message kind string is accepted (chat | ask_human).
 func ValidKind(v string) bool {
-	return v == KindChat || v == KindDecision || v == KindAskHuman
+	return v == KindChat || v == KindAskHuman
 }
 
 func normalizeLeadAgent(raw string) (string, error) {

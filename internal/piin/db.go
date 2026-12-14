@@ -140,7 +140,6 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
 CREATE INDEX IF NOT EXISTS idx_messages_open_asks ON messages(room, id) WHERE kind = 'ask_human' AND resolved_at = '';
-CREATE INDEX IF NOT EXISTS idx_messages_decisions ON messages(room, id) WHERE kind = 'decision';
 
 CREATE TABLE IF NOT EXISTS attachments (
 	id TEXT PRIMARY KEY,
@@ -201,6 +200,11 @@ CREATE TABLE IF NOT EXISTS principal_seen (
 	if _, err := db.Exec(`UPDATE rooms SET autonomy = 'ask-on-major' WHERE autonomy = 'via-lead'`); err != nil {
 		return err
 	}
+	// Migrate legacy kind='decision' rows to plain 'chat' (zero data loss; consensus lives on the room whiteboard).
+	if _, err := db.Exec(`UPDATE messages SET kind = 'chat' WHERE kind = 'decision'`); err != nil {
+		return err
+	}
+	_, _ = db.Exec(`DROP INDEX IF EXISTS idx_messages_decisions`)
 	return nil
 }
 

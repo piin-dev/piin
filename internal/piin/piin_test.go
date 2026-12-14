@@ -358,7 +358,7 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	}()
 
 	time.Sleep(80 * time.Millisecond)
-	postReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/boa/main/messages", strings.NewReader(`{"body":"hello-sse","kind":"decision"}`))
+	postReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/boa/main/messages", strings.NewReader(`{"body":"hello-sse","kind":"chat"}`))
 	postReq.Header.Set("Content-Type", "application/json")
 	pResp, err := ownerClient.Do(postReq)
 	if err != nil || pResp.StatusCode != http.StatusCreated {
@@ -375,7 +375,7 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 		t.Fatal("did not receive message on live SSE stream")
 	}
 
-	// 5. GET /api/overview returns boards, recent decisions, safe raster media only (never SVG), and respects ACL.
+	// 5. GET /api/overview returns boards, members, safe raster media only (never SVG), and respects ACL.
 	ovResp, err := ownerClient.Get(srv.URL + "/api/overview")
 	if err != nil || ovResp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/overview failed: %v %v", err, ovResp)
@@ -385,17 +385,8 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 		t.Fatalf("decode overview: %v", err)
 	}
 	_ = ovResp.Body.Close()
-	if len(ov.Rooms) < 1 {
-		t.Fatalf("expected rooms in overview, got %+v", ov)
-	}
-	foundDecision := false
-	for _, d := range ov.RecentDecisions {
-		if d.Body == "hello-sse" {
-			foundDecision = true
-		}
-	}
-	if !foundDecision {
-		t.Fatalf("expected hello-sse decision in overview, got %+v", ov.RecentDecisions)
+	if len(ov.Rooms) < 1 || len(ov.Members) < 1 {
+		t.Fatalf("expected rooms and members in overview, got %+v", ov)
 	}
 	for _, m := range ov.RecentMedia {
 		if strings.Contains(strings.ToLower(m.MIMEType), "svg") {

@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release**: `v0.8.2` (persisted `principal_seen` offline `last_seen` + room/Overview member rosters, universal `PATCH /api/messages/{id}` & `piin edit` for body/kind changes including open `ask_human` retraction, full-width fluid chat timeline)
+- **Current release**: `v0.9.0` (removed redundant `decision` message kind — binary `chat` | `ask_human` model with whiteboard as sole owner of consensus, zero-loss SQLite migration & legacy input coercion, leaner Web UI/CLI/Overview)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

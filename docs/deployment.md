@@ -350,7 +350,7 @@ docker run --rm -p 127.0.0.1:8765:8765 -e PIIN_AUTO_INIT=1 -v piin-data:/data pi
 | `--no-update-check` | `PIIN_NO_UPDATE_CHECK` | `false` | Disable passive 24h release check (also honors `DO_NOT_TRACK=1`) |
 | `--max-file-mb` | `PIIN_MAX_FILE_MB` | `10` | Max size per uploaded attachment (MiB) |
 | `--max-storage-mb` | `PIIN_MAX_STORAGE_MB` | `512` | Total attachment disk quota across all rooms (MiB) |
-| `--retain-attachments-days` | `PIIN_RETAIN_ATTACHMENTS_DAYS` | `0` (`14` on fresh setups) | Auto-expire binary attachments on disk older than N days while preserving text & decisions (`0` = keep forever for existing upgrades) |
+| `--retain-attachments-days` | `PIIN_RETAIN_ATTACHMENTS_DAYS` | `0` (`14` on fresh setups) | Auto-expire binary attachments on disk older than N days while preserving Markdown text (`0` = keep forever for existing upgrades) |
 
 ---
 
@@ -382,11 +382,11 @@ Inspect or reclaim space anytime:
 # Check room/message counts, attachment usage, DB & WAL size
 piin stats --data ./data
 
-# Preview pruning messages older than 90 days (preserves decisions & open ask_human!)
-piin prune --data ./data --older-than 90d --keep-decisions --dry-run
+# Preview pruning messages older than 90 days (preserves open ask_human & whiteboards!)
+piin prune --data ./data --older-than 90d --dry-run
 
 # Apply prune and shrink piin.db on disk
-piin prune --data ./data --older-than 90d --keep-decisions --vacuum
+piin prune --data ./data --older-than 90d --vacuum
 ```
 
 ### Updating Piin

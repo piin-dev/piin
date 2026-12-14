@@ -1,4 +1,4 @@
-// Composer with per-room draft isolation, room-pinned uploads, quiet decision toggle,
+// Composer with per-room draft isolation, room-pinned uploads,
 // ask reply/clarify bar, delivery_hint toast feedback, and @mention/@all autocomplete.
 
 import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
@@ -100,7 +100,6 @@ export function syncComposerAccess() {
     ? '发消息 · @ 提及成员或 @all · 可粘贴或拖入文件'
     : '你在该房间仅有只读权限（可阅读消息与接收 @all）';
   if ($('attachBtn')) $('attachBtn').disabled = !canPost;
-  if ($('decisionToggleBtn')) $('decisionToggleBtn').disabled = !canPost;
   if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
 }
@@ -118,13 +117,8 @@ export function syncSendState() {
 
 export function syncComposerMode() {
   const kind = state.composerKind || 'chat';
-  $('composerBox').classList.toggle('mode-decision', kind === 'decision');
-  if ($('decisionToggleBtn')) $('decisionToggleBtn').setAttribute('aria-pressed', String(kind === 'decision'));
   if ($('askToggleBtn')) $('askToggleBtn').setAttribute('aria-pressed', String(kind === 'ask_human'));
-  if (kind === 'decision') {
-    $('sendLabel').className = '';
-    $('sendLabel').textContent = '记为决议';
-  } else if (kind === 'ask_human') {
+  if (kind === 'ask_human') {
     $('sendLabel').className = '';
     $('sendLabel').textContent = '提交提问';
   } else {
@@ -481,12 +475,6 @@ function wireComposer() {
     renderResolvingBar();
   });
 
-  $('decisionToggleBtn')?.addEventListener('click', () => {
-    state.composerKind = state.composerKind === 'decision' ? 'chat' : 'decision';
-    syncComposerMode();
-    saveRoomDraft(state.currentRoom);
-    $('msgInput').focus();
-  });
   $('askToggleBtn')?.addEventListener('click', () => {
     state.composerKind = state.composerKind === 'ask_human' ? 'chat' : 'ask_human';
     syncComposerMode();

@@ -269,7 +269,7 @@ function wireDialogs() {
       });
       applyRoomDetail(res.room);
       $('closeRoomDlg').close();
-      toast(res.summary_message ? `已归档 ${formatRoomLabel(room)}，并将决议回写至 ${formatRoomLabel(res.summary_message.room)}` : `已归档 ${formatRoomLabel(room)}`);
+      toast(res.summary_message ? `已归档 ${formatRoomLabel(room)}，并将结项摘要回写至 ${formatRoomLabel(res.summary_message.room)}` : `已归档 ${formatRoomLabel(room)}`);
       if (res.summary_message?.room) {
         await hooks.selectRoom?.(res.summary_message.room);
       } else if (parent && state.rooms.some(r => r.name === parent && !r.archived_at)) {
@@ -285,30 +285,25 @@ function wireDialogs() {
     }
   });
 
-  async function runClearRoom(keepDecisions) {
+  $('clearAllMsgsBtn').addEventListener('click', async () => {
     if (!state.currentRoom) return;
     const room = state.currentRoom;
-    const label = keepDecisions ? '保留决议并清理闲聊' : '清空全部消息';
     const ok = await confirmDialog({
-      title: `${label} (${formatRoomLabel(room)})`,
-      body: keepDecisions
-        ? '普通聊天和已过时讨论将被删除，白板与所有「决议」会完整保留。'
-        : '本房间的所有消息记录将被永久清空，共享白板会保留。',
-      confirmText: label,
-      danger: !keepDecisions
+      title: `清空全部消息 (${formatRoomLabel(room)})`,
+      body: '本房间的所有消息记录将被永久清空，共享白板会完整保留。',
+      confirmText: '清空全部消息',
+      danger: true
     });
     if (!ok) return;
     try {
-      const res = await api(`${roomApi(room, '/messages')}${keepDecisions ? '?keep_decisions=1' : ''}`, { method: 'DELETE' });
+      const res = await api(roomApi(room, '/messages'), { method: 'DELETE' });
       $('clearMsgsDlg').close();
       await hooks.catchUpOpenRoom?.(true);
       toast(`已清理 ${formatRoomLabel(room)} 中的 ${res.deleted || 0} 条消息`);
     } catch (err) {
       toast(`清理失败：${err.message}`);
     }
-  }
-  $('clearKeepDecisionsBtn').addEventListener('click', () => runClearRoom(true));
-  $('clearAllMsgsBtn').addEventListener('click', () => runClearRoom(false));
+  });
   $('deleteRoomBtn').addEventListener('click', async () => {
     if (!state.currentRoom) return;
     const room = state.currentRoom;

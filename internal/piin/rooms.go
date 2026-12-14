@@ -446,13 +446,12 @@ func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
 	_ = s.db.QueryRow(`SELECT COUNT(1), COALESCE(SUM(size_bytes), 0) FROM attachments WHERE expired_at = ''`).Scan(&usage.ActiveAttachments, &usage.AttachmentBytes)
 
 	res := OverviewResult{
-		Rooms:           make([]OverviewRoom, 0, len(summaries)),
-		ArchivedCount:   archivedCount,
-		Presence:        s.Presence(p),
-		OpenQuestions:   openQuestions,
-		RecentDecisions: []Message{},
-		RecentMedia:     []AttachmentMeta{},
-		Storage:         usage,
+		Rooms:         make([]OverviewRoom, 0, len(summaries)),
+		ArchivedCount: archivedCount,
+		Presence:      s.Presence(p),
+		OpenQuestions: openQuestions,
+		RecentMedia:   []AttachmentMeta{},
+		Storage:       usage,
 	}
 	if len(summaries) == 0 {
 		return res, nil
@@ -488,25 +487,6 @@ func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
 			RoomSummary: r,
 			Board:       boards[r.Name],
 		})
-	}
-
-	dRows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
-WHERE room IN (%s) AND kind = 'decision'
-ORDER BY id DESC
-LIMIT 8
-`, ph), args...)
-	if err != nil {
-		return OverviewResult{}, err
-	}
-	decisions, err := s.scanMessages(dRows, p)
-	_ = dRows.Close()
-	if err != nil {
-		return OverviewResult{}, err
-	}
-	if decisions != nil {
-		res.RecentDecisions = decisions
 	}
 
 	aRows, err := s.db.Query(fmt.Sprintf(`
@@ -576,9 +556,9 @@ func (s *Store) ReopenRoom(p *Principal, room string) (RoomDetail, error) {
 	return detail, nil
 }
 
-// CloseRoom atomically posts an optional closing decision summary to the room's parent (or targetRoom)
+// CloseRoom atomically posts an optional closing summary to the room's parent (or targetRoom)
 // and archives the room. Retrying CloseRoom on an already-archived room is idempotent and never reposts
-// a duplicate closing decision. Closing a project's canonical "<project>/main" root room is forbidden.
+// a duplicate closing summary. Closing a project's canonical "<project>/main" root room is forbidden.
 func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (CloseRoomResult, error) {
 	s.Touch(p)
 	room = strings.ToLower(strings.TrimSpace(room))
@@ -610,7 +590,7 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 	if err != nil {
 		return CloseRoomResult{}, err
 	}
-	// Idempotent retry: already archived -> succeed without posting duplicate summary decision.
+	// Idempotent retry: already archived -> succeed without posting duplicate summary.
 	if detail.ArchivedAt != "" {
 		return CloseRoomResult{Room: detail, AlreadyArchived: true}, nil
 	}
@@ -651,7 +631,7 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 		res, err := tx.Exec(`
 INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at)
 VALUES (?, ?, ?, ?, ?, ?, '[]', ?)
-`, dest, p.Name, p.Role, KindDecision, cleanSummary, string(mentionsJSON), now)
+`, dest, p.Name, p.Role, KindChat, cleanSummary, string(mentionsJSON), now)
 		if err != nil {
 			return CloseRoomResult{}, err
 		}
@@ -664,7 +644,7 @@ VALUES (?, ?, ?, ?, ?, ?, '[]', ?)
 			Room:       dest,
 			Author:     p.Name,
 			AuthorRole: p.Role,
-			Kind:       KindDecision,
+			Kind:       KindChat,
 			Body:       cleanSummary,
 			Mentions:   mentions,
 			CreatedAt:  now,
@@ -686,8 +666,8 @@ VALUES (?, ?, ?, ?, ?, ?, '[]', ?)
 	return CloseRoomResult{Room: detail, SummaryMessage: summaryMsg}, nil
 }
 
-// ClearRoomMessages removes messages from a room (admin-only), preserving the room and its pinned whiteboard.
-func (s *Store) ClearRoomMessages(p *Principal, room string, keepDecisions bool) (int64, error) {
+// ClearRoomMessages removes all messages from a room (admin-only), preserving the room and its pinned whiteboard.
+func (s *Store) ClearRoomMessages(p *Principal, room string) (int64, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
 		return 0, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
@@ -706,12 +686,7 @@ func (s *Store) ClearRoomMessages(p *Principal, room string, keepDecisions bool)
 		return 0, err
 	}
 
-	var res sql.Result
-	if keepDecisions {
-		res, err = tx.Exec(`DELETE FROM messages WHERE room = ? AND kind != 'decision'`, room)
-	} else {
-		res, err = tx.Exec(`DELETE FROM messages WHERE room = ?`, room)
-	}
+	res, err := tx.Exec(`DELETE FROM messages WHERE room = ?`, room)
 	if err != nil {
 		return 0, err
 	}

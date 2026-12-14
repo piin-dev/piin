@@ -118,13 +118,13 @@ func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 	attFile := filepath.Join(root, "note.txt")
 	_ = os.WriteFile(attFile, []byte("hello attachment"), 0o600)
 	if _, err := captureStdout(t, func() error {
-		return runPostCmd([]string{"--kind", "decision", "--file", attFile, "Adopted directory-scoped CLI profiles"})
+		return runPostCmd([]string{"--file", attFile, "Adopted directory-scoped CLI profiles"})
 	}); err != nil {
 		t.Fatalf("post with file: %v", err)
 	}
 
 	searchOut, err := captureStdout(t, func() error {
-		return runSearchCmd([]string{"--kind", "decision", "directory-scoped"})
+		return runSearchCmd([]string{"directory-scoped"})
 	})
 	if err != nil || !strings.Contains(searchOut, "Adopted directory-scoped CLI profiles") {
 		t.Fatalf("search failed: err=%v out=%s", err, searchOut)
@@ -919,17 +919,17 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	if err != nil || !strings.Contains(retractOut, "Updated #"+idToken) || !strings.Contains(retractOut, "(chat)") {
 		t.Fatalf("piin edit retract failed: err=%v out=%q", err, retractOut)
 	}
-	// Verify original text was preserved and can also be edited together with kind=decision.
+	// Verify original text was preserved and can also be edited together with kind=ask_human.
 	editBodyOut, err := captureStdout(t, func() error {
-		return runEditCmd([]string{"--as", "alpha", idToken, "--kind", "decision", "Final agreed decision"})
+		return runEditCmd([]string{"--as", "alpha", idToken, "--kind", "ask_human", "Updated question for owner"})
 	})
-	if err != nil || !strings.Contains(editBodyOut, "(decision)") {
+	if err != nil || !strings.Contains(editBodyOut, "(ask_human)") {
 		t.Fatalf("piin edit body+kind failed: err=%v out=%q", err, editBodyOut)
 	}
 	readAfterEdit, err := captureStdout(t, func() error {
 		return runReadCmd([]string{"--as", "alpha", "--latest", "--limit", "5"})
 	})
-	if err != nil || !strings.Contains(readAfterEdit, "Final agreed decision") {
+	if err != nil || !strings.Contains(readAfterEdit, "Updated question for owner") {
 		t.Fatalf("expected updated text in read output, got err=%v out=%q", err, readAfterEdit)
 	}
 	// Non-author beta cannot edit alpha's message.

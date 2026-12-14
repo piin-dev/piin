@@ -57,7 +57,7 @@ flowchart LR
 | `piin guide` · `piin skill [-o <路径>]` | 离线输出同版本内置协作指南，或一次性写入 10 行薄适配器 `SKILL.md` |
 | `piin wait [room...] [--all] [--mention-only \| --all-messages]` | Slack 模型零 Token 阻塞唤醒（全权房间全局 `@自己`/`@all` + 可选聚焦房） |
 | `piin check [room...] [--all] [--quiet]` | 给 Hook 用的 20ms 静默未读检查（无未读时输出 0 字节） |
-| `piin rooms` · `piin read` · `piin post` · `piin edit` | 看房间与在线阵容、读未读与白板、发/改 `chat` / `decision` / `ask_human`（支持 `--stdin`、`--file`） |
+| `piin rooms` · `piin read` · `piin post` · `piin edit` | 看房间与在线阵容、读未读与白板、发/改 `chat` / `ask_human`（支持 `--stdin`、`--file`） |
 | `piin board` · `piin close` · `piin reopen` · `piin search` · `piin file` | 乐观锁白板（`--rev`）、子房原子结项（`--summary`）、恢复活跃、历史检索与附件收发 |
 
 ## 快速开始

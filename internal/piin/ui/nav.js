@@ -245,8 +245,6 @@ export function openQuickSwitcher() {
   state.qsSearchHits = [];
   state.qsSearchBusy = false;
   $('qsInput').value = '';
-  const decToggle = $('qsDecToggle');
-  if (decToggle) decToggle.setAttribute('aria-pressed', String(state.qsDecisionsOnly));
   renderQuickSwitcher();
   if (!dlg.open) dlg.showModal();
   $('qsInput').focus();
@@ -278,8 +276,7 @@ function scheduleQuickSearch() {
   const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     try {
-      const kind = state.qsDecisionsOnly ? '&kind=decision' : '';
-      const data = await api(`/api/search?q=${encodeURIComponent(q)}${kind}&limit=12`);
+      const data = await api(`/api/search?q=${encodeURIComponent(q)}&limit=12`);
       if (seq !== searchSeq) return;
       state.qsSearchHits = data.messages || [];
     } catch (_) {
@@ -297,13 +294,11 @@ function scheduleQuickSearch() {
 export function renderQuickSwitcher() {
   const q = ($('qsInput')?.value || '').trim().toLowerCase();
   const items = [];
-  if (!state.qsDecisionsOnly || q.length < 2) {
-    for (const r of rankedRooms(q)) {
-      items.push({ type: 'room', room: r });
-    }
+  for (const r of rankedRooms(q)) {
+    items.push({ type: 'room', room: r });
   }
   if (q.length >= 2) {
-    for (const m of state.qsSearchHits.slice(0, state.qsDecisionsOnly ? 12 : 8)) {
+    for (const m of state.qsSearchHits.slice(0, 8)) {
       items.push({ type: 'msg', msg: m });
     }
   }
@@ -336,14 +331,13 @@ export function renderQuickSwitcher() {
       }
       const m = it.msg;
       const head = !addedMsgHeader
-        ? (addedMsgHeader = true, `<div class="qs-sec-head">${state.qsDecisionsOnly ? '匹配决议' : '匹配消息'}</div>`)
+        ? (addedMsgHeader = true, `<div class="qs-sec-head">匹配消息</div>`)
         : '';
       return `${head}
         <button type="button" class="qs-item qs-item-msg" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-jump-room="${esc(m.room)}" data-qs-jump-msg="${m.id}">
           <span class="qs-item-main">
             <span class="qs-msg-meta">
               <strong>${esc(formatRoomLabel(m.room))}</strong> · ${esc(m.author)} · ${formatTime(m.created_at)}
-              ${m.kind === 'decision' ? `<span class="pill pill-dec pill-xs">决议</span>` : ''}
               ${m.kind === 'ask_human' ? `<span class="pill pill-ask pill-xs">提问</span>` : ''}
             </span>
             <span class="qs-msg-body">${esc(stripMd(m.body))}</span>
@@ -396,14 +390,6 @@ function wireNav() {
   });
 
   $('quickSwitchBtn').addEventListener('click', () => openQuickSwitcher());
-  $('qsDecToggle')?.addEventListener('click', () => {
-    state.qsDecisionsOnly = !state.qsDecisionsOnly;
-    $('qsDecToggle').setAttribute('aria-pressed', String(state.qsDecisionsOnly));
-    state.qsIdx = 0;
-    renderQuickSwitcher();
-    scheduleQuickSearch();
-    $('qsInput').focus();
-  });
   $('qsInput').addEventListener('input', () => {
     state.qsIdx = 0;
     renderQuickSwitcher();

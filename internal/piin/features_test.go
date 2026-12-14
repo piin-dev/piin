@@ -177,13 +177,16 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatalf("expected 403 for non-admin lead_agent change, got %d", code)
 	}
 
-	// 3. Post 3 messages: codex chat, claude decision, codex ask_human.
+	// 3. Post 3 messages: codex chat, claude legacy "decision" (gracefully normalized to chat), codex ask_human.
 	_, raw1 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", codexTok, map[string]any{"body": "draft @claude"})
 	var m1 Message
 	_ = json.Unmarshal(raw1, &m1)
 	_, raw2 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", claudeTok, map[string]any{"body": "agreed architecture", "kind": "decision"})
 	var m2 Message
 	_ = json.Unmarshal(raw2, &m2)
+	if m2.Kind != KindChat {
+		t.Fatalf("expected legacy kind=decision to gracefully coerce to chat, got %+v", m2)
+	}
 	_, raw3 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", codexTok, map[string]any{"body": "need check", "kind": "ask_human"})
 	var m3 Message
 	_ = json.Unmarshal(raw3, &m3)
@@ -198,15 +201,16 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatalf("expected 403 deleting peer message, got %d", code)
 	}
 
-	// 5. Universal self-edit: author can edit own body and/or kind (including retracting own open ask_human
-	// with body omitted), while changing kind on an already-resolved ask_human remains admin-only.
-	code, rawPromoted := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "updated @owner", "kind": "decision"})
+	// 5. Universal self-edit: author can edit own body and/or kind (including promoting chat -> ask_human
+	// and retracting own open ask_human -> chat with body omitted), while changing kind on an already-resolved
+	// ask_human remains admin-only.
+	code, rawPromoted := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "updated @owner", "kind": "ask_human"})
 	if code != http.StatusOK {
 		t.Fatalf("author self-edit body+kind failed: %d %s", code, rawPromoted)
 	}
 	var m1Edited Message
 	_ = json.Unmarshal(rawPromoted, &m1Edited)
-	if m1Edited.Body != "updated @owner" || m1Edited.Kind != KindDecision || m1Edited.EditedAt == "" || len(m1Edited.Mentions) != 1 || m1Edited.Mentions[0] != "owner" {
+	if m1Edited.Body != "updated @owner" || m1Edited.Kind != KindAskHuman || m1Edited.EditedAt == "" || len(m1Edited.Mentions) != 1 || m1Edited.Mentions[0] != "owner" {
 		t.Fatalf("unexpected edited message: %+v", m1Edited)
 	}
 	// Restore m1 back to chat using kind-only PATCH (body omitted must preserve existing body).
@@ -251,28 +255,17 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatalf("owner delete failed: %d", code)
 	}
 
-	// 7. Non-admin cannot clear room; owner clear with keep_decisions=1 keeps only m2 and preserves board.
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages?keep_decisions=1", codexTok, nil)
+	// 7. Non-admin cannot clear room; owner clear removes all messages while preserving board.
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages", codexTok, nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin clear room, got %d", code)
 	}
-	code, rawClear := reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages?keep_decisions=1", ownerTok, nil)
+	code, rawClear := reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages", ownerTok, nil)
 	if code != http.StatusOK {
-		t.Fatalf("clear keep_decisions failed: %d %s", code, rawClear)
+		t.Fatalf("full clear failed: %d %s", code, rawClear)
 	}
 	_, rawMsgs := reqJSON(http.MethodGet, "/api/rooms/piik/dev/messages?latest=1&limit=20", ownerTok, nil)
 	var readResp ReadResult
-	_ = json.Unmarshal(rawMsgs, &readResp)
-	if len(readResp.Messages) != 1 || readResp.Messages[0].ID != m2.ID || readResp.Room.Board != "# Piik Board" {
-		t.Fatalf("expected only decision m2 + intact board after keep_decisions clear, got %+v", readResp)
-	}
-
-	// 8. Full room clear removes remaining decision too, still preserving board.
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages", ownerTok, nil)
-	if code != http.StatusOK {
-		t.Fatalf("full clear failed: %d", code)
-	}
-	_, rawMsgs = reqJSON(http.MethodGet, "/api/rooms/piik/dev/messages?latest=1&limit=20", ownerTok, nil)
 	_ = json.Unmarshal(rawMsgs, &readResp)
 	if len(readResp.Messages) != 0 || readResp.Room.Board != "# Piik Board" {
 		t.Fatalf("expected 0 messages + intact board after full clear, got %+v", readResp)
@@ -336,10 +329,10 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 
 	// 11. Search API (case-insensitive, kind filter, strict ACL) and REST /api/wait.
 	reqJSON(http.MethodPost, "/api/rooms/uav/main/messages", codexTok, map[string]any{
-		"body": "Decision: adopt SQLite WAL with 64MiB cap",
-		"kind": "decision",
+		"body": "Adopt SQLite WAL with 64MiB cap?",
+		"kind": "ask_human",
 	})
-	code, rawSearch := reqJSON(http.MethodGet, "/api/search?q=sqlite&kind=decision", codexTok, nil)
+	code, rawSearch := reqJSON(http.MethodGet, "/api/search?q=sqlite&kind=ask_human", codexTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("search failed: %d %s", code, rawSearch)
 	}
@@ -690,21 +683,21 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 		t.Fatal("piik/bod missing from /api/rooms")
 	}
 
-	// Post 1 decision + 3 chats, verify ?kind=decision returns ONLY the decision.
-	_, rawDec := reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", ownerTok, map[string]any{"body": "Decided SQLite WAL", "kind": "decision"})
-	var decMsg Message
-	_ = json.Unmarshal(rawDec, &decMsg)
+	// Post 1 ask_human + 3 chats, verify ?kind=ask_human returns ONLY the ask_human message.
+	_, rawAsk := reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", ownerTok, map[string]any{"body": "Approve SQLite WAL?", "kind": "ask_human"})
+	var askMsg Message
+	_ = json.Unmarshal(rawAsk, &askMsg)
 	for range 3 {
 		reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", ownerTok, map[string]any{"body": "chat noise"})
 	}
-	code, rawDecRead := reqJSON(http.MethodGet, "/api/rooms/piik/main/messages?latest=1&kind=decision&limit=50", ownerTok, nil)
+	code, rawAskRead := reqJSON(http.MethodGet, "/api/rooms/piik/main/messages?latest=1&kind=ask_human&limit=50", ownerTok, nil)
 	if code != http.StatusOK {
-		t.Fatalf("kind=decision read: %d %s", code, rawDecRead)
+		t.Fatalf("kind=ask_human read: %d %s", code, rawAskRead)
 	}
-	var decRead ReadResult
-	_ = json.Unmarshal(rawDecRead, &decRead)
-	if len(decRead.Messages) != 1 || decRead.Messages[0].ID != decMsg.ID {
-		t.Fatalf("expected exactly 1 decision from ?kind=decision, got %+v", decRead.Messages)
+	var askRead ReadResult
+	_ = json.Unmarshal(rawAskRead, &askRead)
+	if len(askRead.Messages) != 1 || askRead.Messages[0].ID != askMsg.ID {
+		t.Fatalf("expected exactly 1 ask_human from ?kind=ask_human, got %+v", askRead.Messages)
 	}
 
 	// Verify POST /api/rooms/{project}/{room}/read advances cursor monotonically AND clamps bogus huge IDs to room max.
@@ -716,10 +709,10 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 		LastReadID int64 `json:"last_read_id"`
 	}
 	_ = json.Unmarshal(rawMark, &clampResp)
-	if clampResp.LastReadID >= 999999 || clampResp.LastReadID < decMsg.ID+3 {
-		t.Fatalf("expected POST /read to clamp 999999 to room max (%d), got %d", decMsg.ID+3, clampResp.LastReadID)
+	if clampResp.LastReadID >= 999999 || clampResp.LastReadID < askMsg.ID+3 {
+		t.Fatalf("expected POST /read to clamp 999999 to room max (%d), got %d", askMsg.ID+3, clampResp.LastReadID)
 	}
-	code, rawMark2 := reqJSON(http.MethodPost, "/api/rooms/piik/main/read", ownerTok, map[string]any{"last_read_id": decMsg.ID})
+	code, rawMark2 := reqJSON(http.MethodPost, "/api/rooms/piik/main/read", ownerTok, map[string]any{"last_read_id": askMsg.ID})
 	if code != http.StatusOK {
 		t.Fatalf("second POST /read: %d %s", code, rawMark2)
 	}
@@ -817,7 +810,7 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 		t.Fatalf("expected 409 when closing room with open ask_human, got %d", code)
 	}
 
-	// 3. Resolve ask, then close #piik/webrtc atomically -> posts decision to parent #piik/main and archives #piik/webrtc.
+	// 3. Resolve ask, then close #piik/webrtc atomically -> posts closing summary to parent #piik/main and archives #piik/webrtc.
 	code, _ = reqJSON(http.MethodPost, "/api/messages/"+itoa64(askMsg.ID)+"/resolve", ownerTok, map[string]any{})
 	if code != http.StatusOK {
 		t.Fatalf("resolve ask: %d", code)
@@ -830,7 +823,7 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	}
 	var closeRes CloseRoomResult
 	_ = json.Unmarshal(closeRaw, &closeRes)
-	if closeRes.Room.ArchivedAt == "" || closeRes.SummaryMessage == nil || closeRes.SummaryMessage.Room != "piik/main" || closeRes.SummaryMessage.Kind != KindDecision {
+	if closeRes.Room.ArchivedAt == "" || closeRes.SummaryMessage == nil || closeRes.SummaryMessage.Room != "piik/main" || closeRes.SummaryMessage.Kind != KindChat {
 		t.Fatalf("unexpected CloseRoomResult: %+v", closeRes)
 	}
 

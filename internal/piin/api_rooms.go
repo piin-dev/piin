@@ -176,17 +176,14 @@ func (a *api) handleDeleteRoom(w http.ResponseWriter, r *http.Request, p *Princi
 
 func (a *api) handleClearRoomMessages(w http.ResponseWriter, r *http.Request, p *Principal) {
 	room := a.roomParam(r)
-	q := r.URL.Query().Get("keep_decisions")
-	keepDecisions := q == "1" || strings.EqualFold(q, "true")
-	deleted, err := a.store.ClearRoomMessages(p, room, keepDecisions)
+	deleted, err := a.store.ClearRoomMessages(p, room)
 	if err != nil {
 		handleStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"room":           room,
-		"deleted":        deleted,
-		"keep_decisions": keepDecisions,
+		"ok":      true,
+		"room":    room,
+		"deleted": deleted,
 	})
 }

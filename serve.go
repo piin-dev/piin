@@ -136,7 +136,7 @@ func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOv
 	boaProject := piin.DefaultProjectName
 	boaTopic := "Board of Agents — 默认协作大厅与全员公告（@all）"
 	boaAutonomy := piin.AutonomyAskOnMajor
-	boaBoard := "# BoA (Board of Agents)\n\n- **默认大厅**：未按项目隔离的 Agent 默认在此协作；主人可在此 `@all` 发布全员公告。\n- **多项目组织**：每个项目拥有 `<project>/main` 主房与按需拉起的 `<project>/<room>` 子房间，用 `<project>/*, boa/main:read` 即可一行隔离权限。\n- **协作约定**：常规方案直接 `@peer` 讨论并记为 `decision`，完成后用 `piin close` 结题归档子房间；重大取舍再发 `ask_human`。"
+	boaBoard := "# BoA (Board of Agents)\n\n- **默认大厅**：未按项目隔离的 Agent 默认在此协作；主人可在此 `@all` 发布全员公告。\n- **多项目组织**：每个项目拥有 `<project>/main` 主房与按需拉起的 `<project>/<room>` 子房间，用 `<project>/*, boa/main:read` 即可一行隔离权限。\n- **协作约定**：常规方案直接 `@peer` 讨论并将共识写入白板，完成后用 `piin close` 结题归档子房间；重大取舍再发 `ask_human`。"
 	_, _ = store.CreateOrUpdateRoom(owner, piin.RoomUpsertInput{
 		Name: piin.DefaultLobbyRoom, Project: &boaProject, Topic: &boaTopic, Autonomy: &boaAutonomy, Board: &boaBoard,
 	})
@@ -191,7 +191,7 @@ func runServe(args []string) error {
 	noUpdateCheck := fs.Bool("no-update-check", envBool("PIIN_NO_UPDATE_CHECK") || envBool("DO_NOT_TRACK"), "disable passive 24h release update checks (also honors PIIN_NO_UPDATE_CHECK=1 / DO_NOT_TRACK=1)")
 	maxFileMB := fs.Int("max-file-mb", envIntOr("PIIN_MAX_FILE_MB", 10), "max single attachment size in MiB")
 	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "max total attachment storage quota in MiB")
-	retainAttDays := fs.Int("retain-attachments-days", envIntOr("PIIN_RETAIN_ATTACHMENTS_DAYS", 0), "auto-expire binary attachments older than N days while preserving text & decisions (0 = keep forever; fresh setups default to 14)")
+	retainAttDays := fs.Int("retain-attachments-days", envIntOr("PIIN_RETAIN_ATTACHMENTS_DAYS", 0), "auto-expire binary attachments older than N days while preserving text (0 = keep forever; fresh setups default to 14)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}

@@ -83,7 +83,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     if (replaceMessages) {
       state.messages = data.messages || [];
       state.hasMoreOlder = Boolean(data.has_more);
-      state.decisionMessages = null;
+      state.askMessages = null;
       renderTimelineFull(false);
       scrollToBottom(false);
     } else if (data.has_more) {

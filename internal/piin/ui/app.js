@@ -97,7 +97,7 @@ async function selectRoom(name, opts = {}) {
     state.editingMsgId = 0;
     state.editingDraftText = '';
     state.filterKind = 'all';
-    state.decisionMessages = null;
+    state.askMessages = null;
     document.querySelectorAll('#filterPopover [data-filter]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.filter === 'all')));
     $('filterBtn').setAttribute('aria-pressed', 'false');
     // Reset settings <details> closed when switching rooms so whiteboard leads immediately!

@@ -1,5 +1,5 @@
 // Timeline rendering with keyed DOM patching (D3), scroll anchor preservation,
-// server-backed honest decision filter (D5), 2-action ask cards + overflow menu, and data-action dispatch.
+// server-backed ask filter, 2-action ask cards + overflow menu, and data-action dispatch.
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
@@ -74,14 +74,14 @@ export function hydrateImages(root) {
 }
 
 export function matchesFilter(m) {
-  if (state.filterKind === 'decision') return m.kind === 'decision';
+  if (state.filterKind === 'ask_human') return m.kind === 'ask_human';
   if (state.filterKind === 'files') return (m.attachments?.length || 0) > 0;
   return true;
 }
 
 function activeMessagesList() {
-  if (state.filterKind === 'decision' && Array.isArray(state.decisionMessages)) {
-    return state.decisionMessages;
+  if (state.filterKind === 'ask_human' && Array.isArray(state.askMessages)) {
+    return state.askMessages;
   }
   return state.messages.filter(matchesFilter);
 }
@@ -150,8 +150,8 @@ export function renderTimelineFull(preserveScroll = false) {
 
   if (filtered.length === 0) {
     const label = esc(formatRoomLabel(state.currentRoom, state.roomDetail?.project || ''));
-    const emptyTitle = state.filterKind === 'decision'
-      ? `${label} 暂无已定决议`
+    const emptyTitle = state.filterKind === 'ask_human'
+      ? `${label} 暂无提问记录`
       : (state.filterKind === 'files' ? `${label} 当前已加载消息中无附件` : `${label} 暂无消息`);
     parts.push(`
       <div class="empty-state">
@@ -282,14 +282,12 @@ export function renderMessageHTML(m, prev, animate) {
   const c = caps();
   const canModerate = c.admin || (state.me && m.author === state.me.name && c.post);
 
-  // Pill diet: only semantic badges (ask amber, decision neutral/sage); no repetitive "主人" pill!
+  // Pill diet: only stateful ask_human badge; no repetitive role or decision pills!
   let badge = '';
   if (m.kind === 'ask_human') {
     badge = resolved
       ? `<span class="pill">${icon('check-circle', 'i-sm')}<span>已解决 · ${esc(m.resolved_by)}</span></span>`
       : `<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>待你拍板</span></span>`;
-  } else if (m.kind === 'decision') {
-    badge = `<span class="pill pill-dec">${icon('flag', 'i-sm')}<span>决议</span></span>`;
   }
 
   const attHTML = (m.attachments && m.attachments.length > 0)
@@ -330,8 +328,7 @@ export function renderMessageHTML(m, prev, animate) {
     const canEditKind = c.admin || (isMine && c.post && !(m.kind === 'ask_human' && resolved));
     const kindSel = canEditKind ? `
       <select id="inlineEditKind" class="input" aria-label="消息类型">
-        <option value="chat" ${draftKind === 'chat' ? 'selected' : ''}>消息</option>
-        <option value="decision" ${draftKind === 'decision' ? 'selected' : ''}>决议</option>
+        <option value="chat" ${draftKind === 'chat' ? 'selected' : ''}>普通消息</option>
         <option value="ask_human" ${draftKind === 'ask_human' ? 'selected' : ''}>问主人</option>
       </select>
     ` : '<span></span>';
@@ -458,19 +455,19 @@ async function applyFilter(kind) {
     b.setAttribute('aria-checked', String(b.dataset.filter === kind));
   });
   $('filterBtn').setAttribute('aria-pressed', String(kind !== 'all'));
-  if (kind === 'decision' && state.currentRoom) {
+  if (kind === 'ask_human' && state.currentRoom) {
     $('timeline').setAttribute('aria-busy', 'true');
     try {
-      const data = await api(`${roomApi(state.currentRoom, '/messages')}?latest=1&kind=decision&limit=200&advance=false`);
-      state.decisionMessages = data.messages || [];
+      const data = await api(`${roomApi(state.currentRoom, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`);
+      state.askMessages = data.messages || [];
     } catch (err) {
-      toast(`加载决议失败：${err.message}`);
-      state.decisionMessages = null;
+      toast(`加载提问记录失败：${err.message}`);
+      state.askMessages = null;
     } finally {
       $('timeline').setAttribute('aria-busy', 'false');
     }
   } else {
-    state.decisionMessages = null;
+    state.askMessages = null;
   }
   renderTimelineFull(false);
   scrollToBottom(false);
@@ -549,7 +546,7 @@ function wireTimeline() {
         const msg = await api(roomApi(state.currentRoom, '/messages'), {
           method: 'POST',
           json: {
-            body: `@${author} 这件事由你们自行权衡决定即可，达成一致后记为 decision 并同步白板。`,
+            body: `@${author} 这件事由你们自行权衡决定即可，达成一致后同步更新白板。`,
             kind: 'chat',
             resolves_id: id
           }

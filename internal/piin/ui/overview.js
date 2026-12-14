@@ -1,5 +1,5 @@
-// Inbox-first Overview dashboard: BoA-first project grouping, asks triage, live presence patched in place,
-// active workflow cards, recent decisions, and collapsible screenshots.
+// Inbox-first Overview dashboard: BoA-first project grouping, asks triage, live/offline member status patched in place,
+// active workflow cards, and collapsible screenshots.
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
@@ -281,18 +281,6 @@ export function renderOverview() {
         `;
       }).join('')}</div>`;
 
-  const decisions = (data.recent_decisions || []).filter(d => matchRoom(d.room)).slice(0, 8);
-  const decHTML = decisions.length === 0
-    ? `<div class="ov-empty">暂无已记为 decision 的决议。</div>`
-    : `<ol class="ov-decisions">${decisions.map(d => `
-        <li>
-          <button type="button" class="ov-dec-btn" data-jump-room="${esc(d.room)}" data-jump-msg="${d.id}">
-            <div class="ov-dec-meta">${esc(formatRoomLabel(d.room, byName.get(d.room)?.project || ''))} · ${esc(d.author)} · <time class="msg-time" datetime="${esc(d.created_at)}">${formatTime(d.created_at)}</time></div>
-            <div class="ov-dec-body">${esc(stripMd(d.body))}</div>
-          </button>
-        </li>
-      `).join('')}</ol>`;
-
   const wasShotsOpen = Boolean(host.querySelector('.ov-shots-details')?.open);
   const shots = (data.recent_media || []).filter(a => matchRoom(a.room)).slice(0, 9);
   const shotsHTML = shots.length === 0 ? '' : `
@@ -333,10 +321,6 @@ export function renderOverview() {
       <section aria-label="活跃房间">
         <h2 class="ov-h">房间 · ${rooms.length}</h2>
         ${cardsHTML}
-      </section>
-      <section aria-label="最近决议">
-        <h2 class="ov-h">最近决议</h2>
-        ${decHTML}
       </section>
       ${shotsHTML}
     </div>

@@ -179,10 +179,6 @@ export function applyIncomingMessageDelta(m) {
     if (m.kind === 'ask_human' && !m.resolved_at && !state.overview.open_questions.some(q => q.id === m.id)) {
       state.overview.open_questions.unshift(m);
     }
-    if (m.kind === 'decision' && !state.overview.recent_decisions.some(d => d.id === m.id)) {
-      state.overview.recent_decisions.unshift(m);
-      if (state.overview.recent_decisions.length > 8) state.overview.recent_decisions.pop();
-    }
     const ovRoom = state.overview.rooms.find(r => r.name === m.room);
     if (ovRoom) {
       ovRoom.last_message_id = room.last_message_id;
@@ -207,13 +203,13 @@ export function appendMessageToCurrentTimeline(m) {
   } else {
     state.messages.push(m);
   }
-  if (state.decisionMessages) {
-    const di = state.decisionMessages.findIndex(x => x.id === m.id);
-    if (m.kind === 'decision') {
-      if (di >= 0) state.decisionMessages[di] = m;
-      else state.decisionMessages.push(m);
-    } else if (di >= 0) {
-      state.decisionMessages.splice(di, 1);
+  if (state.askMessages) {
+    const ai = state.askMessages.findIndex(x => x.id === m.id);
+    if (m.kind === 'ask_human') {
+      if (ai >= 0) state.askMessages[ai] = m;
+      else state.askMessages.push(m);
+    } else if (ai >= 0) {
+      state.askMessages.splice(ai, 1);
     }
   }
   syncAskState(m, prev);
@@ -221,7 +217,7 @@ export function appendMessageToCurrentTimeline(m) {
 }
 
 // Updates an existing message (edit / resolve) across openQuestions, overview, and ONLY replaces
-// in state.messages / state.decisionMessages if that message is already loaded in the current room.
+// in state.messages / state.askMessages if that message is already loaded in the current room.
 export function updateMessageInStore(m) {
   if (!m) return { inTimeline: false, prev: null };
   let prev = state.openQuestions.find(q => q.id === m.id) || null;
@@ -233,22 +229,16 @@ export function updateMessageInStore(m) {
       state.messages[idx] = m;
       inTimeline = true;
     }
-    if (state.decisionMessages) {
-      const di = state.decisionMessages.findIndex(x => x.id === m.id);
-      if (m.kind === 'decision' && di >= 0) {
-        state.decisionMessages[di] = m;
+    if (state.askMessages) {
+      const ai = state.askMessages.findIndex(x => x.id === m.id);
+      if (m.kind === 'ask_human') {
+        if (ai >= 0) state.askMessages[ai] = m;
+        else state.askMessages.push(m);
         inTimeline = true;
-      } else if (m.kind !== 'decision' && di >= 0) {
-        state.decisionMessages.splice(di, 1);
+      } else if (ai >= 0) {
+        state.askMessages.splice(ai, 1);
         inTimeline = true;
       }
-    }
-  }
-  if (state.overview?.recent_decisions) {
-    const oi = state.overview.recent_decisions.findIndex(d => d.id === m.id);
-    if (oi >= 0) {
-      if (m.kind === 'decision') state.overview.recent_decisions[oi] = m;
-      else state.overview.recent_decisions.splice(oi, 1);
     }
   }
   syncAskState(m, prev);
@@ -258,14 +248,13 @@ export function updateMessageInStore(m) {
 export function removeMessageFromState(id, roomName) {
   const prev = state.messages.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   state.messages = state.messages.filter(m => m.id !== id);
-  if (state.decisionMessages) {
-    state.decisionMessages = state.decisionMessages.filter(m => m.id !== id);
+  if (state.askMessages) {
+    state.askMessages = state.askMessages.filter(m => m.id !== id);
   }
   const hadOpenAsk = state.openQuestions.some(q => q.id === id) || (prev && prev.kind === 'ask_human' && !prev.resolved_at);
   state.openQuestions = state.openQuestions.filter(q => q.id !== id);
   if (state.overview) {
     state.overview.open_questions = state.overview.open_questions.filter(q => q.id !== id);
-    state.overview.recent_decisions = state.overview.recent_decisions.filter(d => d.id !== id);
   }
   if (hadOpenAsk && roomName) {
     const r = state.rooms.find(x => x.name === roomName);
@@ -328,7 +317,6 @@ export function removeRoomFromState(roomName) {
   if (state.overview) {
     state.overview.rooms = state.overview.rooms.filter(r => r.name !== roomName);
     state.overview.open_questions = state.overview.open_questions.filter(q => q.room !== roomName);
-    state.overview.recent_decisions = state.overview.recent_decisions.filter(d => d.room !== roomName);
   }
   state.drafts.delete(roomName);
   updateDocumentTitle();

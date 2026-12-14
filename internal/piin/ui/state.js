@@ -79,7 +79,7 @@ export const state = {
   roomCanPost: true,
   roomCanBoard: true,
   messages: [],
-  decisionMessages: null,
+  askMessages: null,
   editingMsgId: 0,
   editingDraftText: '',
   editingDraftKind: '',
@@ -122,7 +122,6 @@ export const state = {
   qsIdx: 0,
   qsSearchHits: [],
   qsSearchBusy: false,
-  qsDecisionsOnly: false,
   updateInfo: null,
   onUnauthorized: null
 };
