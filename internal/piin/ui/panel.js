@@ -34,12 +34,13 @@ export function renderRoomMembers() {
     const isActive = status === 'active';
     const isOffline = !isListen && !isActive;
     const dotCls = isListen ? 'dot live pulse' : (isActive ? 'dot active' : 'dot offline');
-    const statusText = isListen ? '蹲守中' : (isActive ? '刚刚活跃' : formatLastSeen(m.last_seen));
+    const statusText = isListen ? '等待消息' : (isActive ? '刚刚活跃' : formatLastSeen(m.last_seen));
     const statusCls = isListen ? 'member-status is-live' : (isActive ? 'member-status is-active' : 'member-status');
     const roleHint = m.role === 'human' ? '人类' : 'Agent';
+    const stateDesc = isListen ? ' · 等待消息（是否自动处理取决于客户端本身）' : '';
     const lastSeenHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
     const actionHint = canMention ? ' · 点击插入 @提及' : '';
-    const title = `@${m.name} (${roleHint})${lastSeenHint}${actionHint}`;
+    const title = `@${m.name} (${roleHint})${stateDesc}${lastSeenHint}${actionHint}`;
     return `
       <button type="button" class="member-row ${isOffline ? 'is-offline' : ''}"
               data-mention-member="${esc(m.name)}" title="${esc(title)}" ${canMention ? '' : 'disabled'}>
@@ -106,7 +107,7 @@ export function renderRoomPanel() {
       if (d.lead_agent && !seen.has(d.lead_agent)) seen.set(d.lead_agent, 'agent');
       const opts = Array.from(seen.entries())
         .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : (a[1] === 'agent' ? -1 : 1)));
-      leadSel.innerHTML = `<option value="">无（直接通过 ask_human 问我）</option>` + opts.map(([n, role]) =>
+      leadSel.innerHTML = `<option value="">无（直接通过网页端 ask_human 问我）</option>` + opts.map(([n, role]) =>
         `<option value="${esc(n)}" ${d.lead_agent === n ? 'selected' : ''}>@${esc(n)}${role === 'human' ? ' (人类)' : ''}</option>`
       ).join('');
       leadSel.value = d.lead_agent || '';
@@ -114,7 +115,7 @@ export function renderRoomPanel() {
     }
   }
 
-  const leadHint = d.lead_agent ? ` 需要你拍板时由主心骨 @${d.lead_agent} 汇总转达；你在房间直接发言默认优先唤醒 @${d.lead_agent}。` : '';
+  const leadHint = d.lead_agent ? ` 需要你拍板时可由 @${d.lead_agent} 在其交互窗口向你转达；你在房间直接发言未写 @ 时也默认优先唤醒 @${d.lead_agent}。` : '';
   $('autonomyDesc').textContent = info.desc + leadHint + (c.admin ? '' : '（仅管理员可修改）');
 
   $('boardMeta').textContent = d.board_rev > 0
@@ -243,7 +244,7 @@ function wirePanel() {
       const openAsks = (askRes.messages || []).filter(m => !m.resolved_at);
       const label = formatRoomLabel(d.name, d.project || '');
       const md = [
-        `# Piin 会议纪要 · ${label}`,
+        `# ${label} · 共享白板与待处理提问`,
         `- **主题**：${d.topic || '（未设置）'}`,
         `- **自主度**：${d.autonomy}`,
         `- **白板版本**：rev ${d.board_rev}`,
@@ -251,11 +252,11 @@ function wirePanel() {
         '## 共享白板',
         d.board || '（空）',
         '',
-        `## 未决提问 (${openAsks.length})`,
+        `## 待处理提问 (${openAsks.length})`,
         ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}): ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
       ].join('\n');
       const ok = await copyText(md);
-      toast(ok ? `已复制 ${label} 完整纪要` : '复制失败');
+      toast(ok ? `已复制 ${label} 白板与待处理提问` : '复制失败');
     } catch (err) {
       toast(`导出纪要失败：${err.message}`);
     } finally {

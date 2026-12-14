@@ -15,20 +15,31 @@ export function initOverview(h) {
   wireOverview();
 }
 
-function parseBoardSummary(board) {
+function parseBoardPreview(board) {
   const text = String(board || '');
-  const kvs = [];
-  const kvRe = /^\s*[-*]\s*\*\*(Manager|Phase|Stage|Goal|当前\s*Manager|阶段|目标)\*\*\s*[:：]\s*(.+)$/i;
+  const lines = text.split(/\r?\n/);
+  const excerptLines = [];
+  let inFence = false;
+  let skippedTitle = false;
   let total = 0, done = 0;
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(kvRe);
-    if (m && kvs.length < 3) {
-      kvs.push({ key: m[1].replace(/^当前\s*/, ''), val: m[2].replace(/[`*_]/g, '').trim() });
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
     }
-    if (/^\s*[-*]\s*\[[xX]\]\s+/.test(line)) { total++; done++; }
-    else if (/^\s*[-*]\s*\[\s\]\s+/.test(line)) { total++; }
+    if (inFence || !trimmed) continue;
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+    if (/^\s*[-*]\s*\[[xX]\]\s+/.test(raw)) { total++; done++; continue; }
+    if (/^\s*[-*]\s*\[\s\]\s+/.test(raw)) { total++; continue; }
+    if (!skippedTitle && /^#\s+/.test(trimmed)) { skippedTitle = true; continue; }
+    if (excerptLines.length < 2) {
+      if (/^#{2,6}\s+/.test(trimmed)) continue;
+      const clean = stripMd(trimmed.replace(/^\s*[-*+]\s+/, '').replace(/^\s*\d+\.\s+/, ''));
+      if (clean) excerptLines.push(clean);
+    }
   }
-  return { kvs, total, done };
+  return { excerpt: excerptLines.join(' · '), total, done };
 }
 
 function memberMatchesProject(m, projSlug) {
@@ -69,7 +80,7 @@ function renderPresenceChipsHTML(members) {
       if (liveEntry?.rooms?.length) {
         tag = formatRoomLabel(liveEntry.rooms[0]);
       } else {
-        tag = '蹲守中';
+        tag = '等待消息';
         tagCls = 'room-tag is-live';
       }
     } else if (isActive) {
@@ -78,7 +89,10 @@ function renderPresenceChipsHTML(members) {
     }
     const roleHint = m.role === 'human' ? '人类' : 'Agent';
     const lastHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
-    const title = `${m.name} (${roleHint}) · ${isListen ? '蹲守中' : (isActive ? '刚刚活跃' : '离线')}${lastHint}`;
+    const stateDesc = isListen
+      ? '等待消息（客户端正在监听新消息，是否自动处理取决于客户端本身）'
+      : (isActive ? '刚刚活跃' : '离线');
+    const title = `${m.name} (${roleHint}) · ${stateDesc}${lastHint}`;
     return `
       <span class="ov-agent ${isOffline ? 'is-offline' : ''}" title="${esc(title)}">
         <span class="avatar" style="background:${colorFor(m.name)}" aria-hidden="true">${esc(m.name.slice(0, 2))}</span>
@@ -235,7 +249,7 @@ export function renderOverview() {
         const normAuto = r.autonomy === 'via-lead' ? 'ask-on-major' : r.autonomy;
         const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
         const modeLabel = r.lead_agent ? `${info.label} · @${r.lead_agent}` : info.label;
-        const parsed = parseBoardSummary(r.board);
+        const parsed = parseBoardPreview(r.board);
         const pct = parsed.total > 0 ? Math.round((parsed.done / parsed.total) * 100) : 0;
         const agents = r.active_agents || [];
         const lastTs = r.last_message_at || r.board_updated_at || '';
@@ -256,11 +270,7 @@ export function renderOverview() {
               </span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
-            ${parsed.kvs.length > 0 ? `
-              <dl class="ov-kv">
-                ${parsed.kvs.map(kv => `<dt>${esc(kv.key)}</dt><dd>${esc(kv.val)}</dd>`).join('')}
-              </dl>
-            ` : ''}
+            ${parsed.excerpt ? `<div class="ov-board-excerpt">${esc(parsed.excerpt)}</div>` : ''}
             ${parsed.total > 0 ? `
               <div class="ov-progress" aria-label="白板清单进度 ${parsed.done}/${parsed.total}">
                 <div class="ov-bar"><i style="width:${pct}%"></i></div>

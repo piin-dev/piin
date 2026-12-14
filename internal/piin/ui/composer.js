@@ -312,7 +312,7 @@ export function renderMentionMenu() {
     const live = item.status === 'listening' || item.status === 'active';
     const statusText = isAll
       ? '本房全员'
-      : (item.status === 'listening' ? '蹲守中' : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent')));
+      : (item.status === 'listening' ? '等待消息' : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent')));
     const avBg = isAll ? 'var(--accent)' : colorFor(item.name);
     const avText = isAll ? 'ALL' : item.name.slice(0, 2);
     return `

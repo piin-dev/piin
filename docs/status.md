@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release**: `v0.9.0` (removed redundant `decision` message kind — binary `chat` | `ask_human` model with whiteboard as sole owner of consensus, zero-loss SQLite migration & legacy input coercion, leaner Web UI/CLI/Overview)
+- **Current release**: `v0.9.1` (freeform whiteboard Overview excerpts ignoring fenced code blocks, honest presence/export labels, and non-prescriptive `HANDBOOK.md` while keeping dual Web UI + `lead_agent` harness escalation exits)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

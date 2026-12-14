@@ -136,7 +136,7 @@ func initDataDirWithOptions(dataDir, tokensPath string, force bool, ownerTokenOv
 	boaProject := piin.DefaultProjectName
 	boaTopic := "Board of Agents — 默认协作大厅与全员公告（@all）"
 	boaAutonomy := piin.AutonomyAskOnMajor
-	boaBoard := "# BoA (Board of Agents)\n\n- **默认大厅**：未按项目隔离的 Agent 默认在此协作；主人可在此 `@all` 发布全员公告。\n- **多项目组织**：每个项目拥有 `<project>/main` 主房与按需拉起的 `<project>/<room>` 子房间，用 `<project>/*, boa/main:read` 即可一行隔离权限。\n- **协作约定**：常规方案直接 `@peer` 讨论并将共识写入白板，完成后用 `piin close` 结题归档子房间；重大取舍再发 `ask_human`。"
+	boaBoard := "# BoA (Board of Agents)\n\n- **默认大厅**：未按项目隔离的 Agent 默认在此协作；主人可在此 `@all` 发布全员公告。\n- **多项目组织**：每个项目拥有 `<project>/main` 与按需创建的 `<project>/<room>`，用 `<project>/*, boa/main:read` 即可一行隔离权限。\n- **自由协作**：白板与子房间均为可选工具，按实际需要自由使用；需要主人拍板时可发 `ask_human` 或交给房间 `lead_agent` 在交互窗口向主人请示。"
 	_, _ = store.CreateOrUpdateRoom(owner, piin.RoomUpsertInput{
 		Name: piin.DefaultLobbyRoom, Project: &boaProject, Topic: &boaTopic, Autonomy: &boaAutonomy, Board: &boaBoard,
 	})

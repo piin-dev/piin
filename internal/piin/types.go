@@ -24,7 +24,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.9.0"
+	ServerVersion           = "0.9.1"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
