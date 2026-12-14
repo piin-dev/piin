@@ -341,21 +341,18 @@ func (s *Store) broadcastPresence() {
 	}
 }
 
-// messageMatchesWait implements Slack-for-Agents wake-up rules:
-//   - WaitModeAll: wakes on every message from another principal.
-//   - WaitModeMention: wakes strictly on @<self>, @all, or (for humans) ask_human.
-//   - WaitModeSmart (default):
-//     * Explicit @<self> or @all always wakes (including :read broadcast rooms like boa/main:read).
-//     * Human ask_human always wakes humans.
-//     * Human message with NO @mentions wakes the room's lead_agent (if set) or all writable listeners
-//       in that room — never disturbing :read observers and never silently broadcasting a misspelled @mention.
-//     * Agent-to-agent messages without @mention stay silent (preventing echo storms) while preserving last_read_id.
-func messageMatchesWait(m Message, roomLead string, isReadOnly bool, p *Principal, mode string) bool {
+// messageMatchesWait implements the Slack-for-Agents wake-up model:
+//   - Direct mentions (@<self> / @all) and (for humans) ask_human ALWAYS wake across all watched rooms.
+//   - WaitModeMention wakes strictly on those direct triggers.
+//   - Outside focus rooms (inFocus=false), unmentioned messages stay silent so focusing a project/room
+//     never loses cross-room @mentions while avoiding cross-project noise.
+//   - Inside focus rooms (inFocus=true):
+//     * WaitModeAll wakes on every peer message.
+//     * WaitModeSmart (default) wakes on unmentioned human messages for lead_agent (or writable listeners),
+//       never disturbing :read observers and keeping unmentioned agent-to-agent chatter quiet.
+func messageMatchesWait(m Message, roomLead string, isReadOnly, inFocus bool, p *Principal, mode string) bool {
 	if m.Author == p.Name {
 		return false
-	}
-	if mode == WaitModeAll {
-		return true
 	}
 	if p.Role == RoleHuman && m.Kind == KindAskHuman {
 		return true
@@ -365,10 +362,13 @@ func messageMatchesWait(m Message, roomLead string, isReadOnly bool, p *Principa
 			return true
 		}
 	}
-	if mode == WaitModeMention {
+	if mode == WaitModeMention || !inFocus {
 		return false
 	}
-	// Smart mode: human speaking naturally without @mentions wakes lead_agent (or writable room listeners).
+	if mode == WaitModeAll {
+		return true
+	}
+	// Smart mode inside focus: human speaking naturally without @mentions wakes lead_agent (or writable room listeners).
 	if m.AuthorRole == RoleHuman && len(m.Mentions) == 0 && !isReadOnly {
 		if roomLead != "" {
 			return strings.EqualFold(p.Name, roomLead)
@@ -522,20 +522,31 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 	if mode == "" {
 		return WaitResult{}, fmt.Errorf("%w: invalid wait mode %q (expected smart|mention|all)", ErrInvalidInput, opts.Mode)
 	}
-	watchRooms, err := s.ResolveWaitPatterns(p, opts.Rooms, opts.Scope)
+	focusRooms, err := s.ResolveWaitPatterns(p, opts.Rooms, opts.Scope)
 	if err != nil {
 		return WaitResult{}, err
 	}
 
+	// Slack model: by default (Strict=false), subscribe across ALL rooms the principal can access
+	// so @<self>, @all, and (for humans) ask_human NEVER get dropped across rooms, while focusRooms
+	// scopes unmentioned human messages (smart mode) or firehose messages (mode=all).
+	subRooms := focusRooms
+	if !opts.Strict {
+		subRooms = nil
+	}
+	inFocus := func(room string) bool {
+		return len(focusRooms) == 0 || RoomMatchesPatterns(focusRooms, room)
+	}
+
 	// Subscribe BEFORE checking DB so no concurrent post slips between check and wait.
-	sub := s.Subscribe(p, watchRooms, true, false)
+	sub := s.Subscribe(p, subRooms, true, false)
 	defer sub.Cancel()
 
 	// Single-responsibility wait cursor invariant (all modes: smart | mention | all):
 	// `wait` scans forward from MAX(last_read_id, last_notified_id) and advances ONLY `last_notified_id`.
 	// `last_read_id` is owned exclusively by explicit `read` / `mark-read` so dropped wait stdout never hides unread history.
 	checkUnread := func() (WaitResult, bool, error) {
-		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, watchRooms, mode)
+		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, subRooms, focusRooms, mode)
 		if err != nil {
 			return WaitResult{}, false, err
 		}
@@ -594,7 +605,7 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 		case ev := <-sub.Events:
 			if ev.Type == "message" && ev.Message != nil {
 				isReadOnly := !p.HasRoomPerm(ev.Message.Room, PermPost)
-				if messageMatchesWait(*ev.Message, ev.RoomLead, isReadOnly, p, mode) {
+				if messageMatchesWait(*ev.Message, ev.RoomLead, isReadOnly, inFocus(ev.Message.Room), p, mode) {
 					delivered := []Message{*ev.Message}
 					_ = s.advanceNotifiedForMessages(p.Name, delivered)
 					return WaitResult{TimedOut: false, Messages: delivered}, nil
@@ -642,8 +653,8 @@ func (s *Store) advanceNotifiedByRoom(principal string, maxByRoom map[string]int
 // All modes (smart | mention | all) share the same notification frontier MAX(last_read_id, last_notified_id):
 // switching from smart to all continues forward from the current notification frontier without replaying
 // already-evaluated messages; reading unread history always uses ReadRoom (strictly from last_read_id).
-func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, filterRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
-	allowed, err := s.allowedActiveRooms(p, filterRooms)
+func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, scanRooms, focusRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
+	allowed, err := s.allowedActiveRooms(p, scanRooms)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -652,7 +663,8 @@ func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, filterRoom
 	}
 
 	ph := sqlInPlaceholders(len(allowed))
-	if mode == WaitModeAll {
+	allInFocus := len(focusRooms) == 0 || len(scanRooms) > 0
+	if mode == WaitModeAll && allInFocus {
 		args := make([]any, 0, len(allowed)+2)
 		args = append(args, p.Name)
 		for _, r := range allowed {
@@ -685,6 +697,10 @@ LIMIT 50
 			}
 		}
 		_ = lRows.Close()
+	}
+
+	inFocus := func(room string) bool {
+		return len(focusRooms) == 0 || RoomMatchesPatterns(focusRooms, room)
 	}
 
 	const scanBatchSize = 500
@@ -729,7 +745,7 @@ LIMIT %d
 				scannedMax[m.Room] = m.ID
 			}
 			isReadOnly := !p.HasRoomPerm(m.Room, PermPost)
-			if messageMatchesWait(m, roomLeads[m.Room], isReadOnly, p, mode) {
+			if messageMatchesWait(m, roomLeads[m.Room], isReadOnly, inFocus(m.Room), p, mode) {
 				matched = append(matched, m)
 				if len(matched) >= 50 {
 					return matched, scannedMax, false, nil

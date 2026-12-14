@@ -129,10 +129,11 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	roomsCSV := fs.String("rooms", "", "strictly watch only these rooms (omit for default: bound <project>/* + granted :read broadcasts like boa/main)")
-	watchAll := fs.Bool("all", false, "watch all accessible rooms")
-	mentionOnly := fs.Bool("mention-only", false, "strict @mention/@all wake-up only (even ignores unmentioned human input)")
-	allMessages := fs.Bool("all-messages", false, "firehose mode: wake on every peer message even without @mention")
+	roomsCSV := fs.String("rooms", "", "focus specific room(s) while still waking on @self/@all across all accessible rooms")
+	watchAll := fs.Bool("all", false, "focus all accessible rooms (instead of only the bound project)")
+	strictRooms := fs.Bool("strict", false, "strictly restrict even @mentions to the focused room(s)")
+	mentionOnly := fs.Bool("mention-only", false, "wake strictly on @self, @all, or (for humans) ask_human across all accessible rooms")
+	allMessages := fs.Bool("all-messages", false, "wake on every peer message in focused room(s) (plus global @self/@all)")
 	timeoutSec := fs.Int("timeout", defaultTimeout, "max seconds to wait (0 = wait indefinitely; exits 124 on timeout)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
@@ -215,6 +216,9 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 				q.Set("scope", cli.Room)
 			}
 		}
+		if *strictRooms {
+			q.Set("strict", "1")
+		}
 
 		status, raw, upgradedVer, err := readWaitWithWatchdog(ctx, cli, "/api/wait?"+q.Encode())
 		if upgradedVer != "" {
@@ -226,7 +230,7 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 					"messages":        []piin.Message{},
 				})
 			}
-			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update` then refresh your skill via `piin skill`, and re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
+			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update` (auto-refreshes local skill), then re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
 			return nil
 		}
 		if err != nil {

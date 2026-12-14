@@ -703,9 +703,24 @@ func runReopenCmd(args []string) error {
 // runSkillCmd outputs or writes the exact piin-collab SKILL.md bundled inside this binary.
 func runSkillCmd(args []string) error {
 	fs := flag.NewFlagSet("skill", flag.ContinueOnError)
-	outPath := fs.String("o", "", "write bundled SKILL.md to a file path (creates parent directories)")
+	outPath := fs.String("o", "", "write bundled SKILL.md to a file path (creates parent directories and remembers path for `piin update`)")
+	syncAll := fs.Bool("sync", false, "refresh all tracked and existing installed piin-collab SKILL.md files from this binary")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
+	}
+	if *syncAll {
+		synced, err := syncInstalledSkills(false)
+		if err != nil {
+			return err
+		}
+		if len(synced) == 0 {
+			fmt.Println("No installed piin-collab SKILL.md files found. Install once with `piin skill -o <path>`.")
+			return nil
+		}
+		for _, p := range synced {
+			fmt.Printf("Synced bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, p)
+		}
+		return nil
 	}
 	dest := strings.TrimSpace(*outPath)
 	if dest == "" {
@@ -730,6 +745,7 @@ func runSkillCmd(args []string) error {
 	if err := os.WriteFile(absDest, []byte(bundledSkillMD), 0o644); err != nil {
 		return err
 	}
+	registerSkillPath(absDest)
 	fmt.Printf("Wrote bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, absDest)
 	return nil
 }

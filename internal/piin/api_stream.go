@@ -24,6 +24,7 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 		}
 	}
 	scope := strings.TrimSpace(q.Get("scope"))
+	strict := q.Get("strict") == "1" || strings.EqualFold(q.Get("strict"), "true")
 	mention := q.Get("mention") == "1" || strings.EqualFold(q.Get("mention"), "true")
 	mode := NormalizeWaitMode(q.Get("mode"), mention)
 	if mode == "" {
@@ -50,6 +51,7 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 
 	opts := WaitOptions{
 		Rooms:       resolvedRooms,
+		Strict:      strict,
 		Mode:        mode,
 		MentionOnly: mention,
 		Timeout:     time.Duration(timeoutSec) * time.Second,

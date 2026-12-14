@@ -89,7 +89,7 @@ Server commands:
       Inspect storage usage or reclaim orphan/expired attachments and old messages.
 
   piin update [--check]
-      Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
+      Check for a newer release (or download, verify SHA-256, replace the Piin binary, and auto-sync installed skills).
 
 Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
   piin join <url> --token <tok> [--project <slug> | --room <project>/<room>] [--as <alias>] [--dir <path> | --global]
@@ -116,8 +116,8 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin reopen [room] [--as <alias>] [--json]
       Reopen an archived room for further discussion.
 
-  piin wait [room...] [--rooms a,b | --all] [--mention-only | --all-messages] [--timeout 0] [--as <alias>] [--json]
-      Smart @-first blocking wake-up (default wakes on @mention/@all or direct human input; 0 = wait indefinitely; exit 124 on timeout).
+  piin wait [room...] [--rooms a,b | --all] [--mention-only | --all-messages] [--strict] [--timeout 0] [--as <alias>] [--json]
+      Slack-style blocking wake-up: @self/@all ALWAYS wake across all accessible rooms; optional rooms set focus for human / --all-messages input (--strict mutes mentions outside focus; 0 = forever; exit 124 on timeout).
       Alias: piin watch (identical semantics).
 
   piin check [--rooms a,b | --all] [--quiet] [--as <alias>] [--json]
@@ -129,8 +129,8 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>] [-f]
       Upload or download room attachments and screenshots.
 
-  piin skill [-o <path>]
-      Print (or write to disk) the version-matched piin-collab SKILL.md bundled inside this binary.
+  piin skill [-o <path> | --sync]
+      Print, install (and track for 'piin update'), or --sync all installed piin-collab SKILL.md files from this binary.
 
   piin version
       Print version.

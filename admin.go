@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -355,8 +356,24 @@ func runUpdate(args []string) error {
 	}
 	if inContainer && avail && !*checkOnly {
 		fmt.Printf("Running inside a container — update the image instead:\n  docker compose pull && docker compose up -d\n  Release notes: %s\n", info.URL)
-	} else if !inContainer && avail && !*checkOnly {
-		fmt.Println("Tip: run `piin skill` (or `piin skill -o <path>`) to refresh the bundled collaboration skill.")
+	} else if !inContainer && !*checkOnly {
+		if avail {
+			// Invoke the newly replaced binary so its fresh embedded SKILL.md is synced everywhere.
+			if exe, err := os.Executable(); err == nil && exe != "" {
+				cmd := exec.Command(exe, "skill", "--sync")
+				cmd.Stdout = os.Stdout
+				cmd.Stderr = os.Stderr
+				if sErr := cmd.Run(); sErr != nil {
+					fmt.Fprintf(os.Stderr, "Note: automatic skill sync failed (%v); run `piin skill --sync` manually.\n", sErr)
+				}
+			}
+		} else {
+			if synced, sErr := syncInstalledSkills(true); sErr == nil {
+				for _, p := range synced {
+					fmt.Printf("Synced bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, p)
+				}
+			}
+		}
 	}
 	return nil
 }

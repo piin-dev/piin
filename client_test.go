@@ -533,8 +533,9 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		t.Fatal("watcher never entered listening state")
 	}
 
-	// Post to unrelated #other first — must NOT wake the #demo watcher.
-	post("other", "@watcher unrelated project noise")
+	// Post unmentioned chatter to unrelated #other first — must NOT wake the #demo watcher.
+	// (Explicit @watcher in an accessible room wakes globally in v0.8 Slack model unless --strict is passed.)
+	post("other", "unrelated project noise")
 	time.Sleep(120 * time.Millisecond)
 
 	// Now dynamically create #demo-bod AFTER watch started — MUST wake immediately!
@@ -893,5 +894,40 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	})
 	if err != nil || !strings.Contains(reopenedOut, "#proj-task1") {
 		t.Fatalf("expected reopened #proj-task1 back in active rooms, got err=%v out=%q", err, reopenedOut)
+	}
+}
+
+func TestV08SkillPathRegistrationAndAutoSync(t *testing.T) {
+	tmp := t.TempDir()
+	profPath := filepath.Join(tmp, "profiles.json")
+	t.Setenv("PIIN_PROFILES_PATH", profPath)
+
+	customSkill := filepath.Join(tmp, "custom-harness", "skills", "piin-collab", "SKILL.md")
+	out1, err := captureStdout(t, func() error {
+		return runSkillCmd([]string{"-o", customSkill})
+	})
+	if err != nil || !strings.Contains(out1, customSkill) {
+		t.Fatalf("piin skill -o failed: err=%v out=%q", err, out1)
+	}
+
+	// Verify path was recorded in profiles.json.
+	pf, err := loadProfiles(profPath)
+	if err != nil || len(pf.SkillPaths) != 1 || !sameFilePath(pf.SkillPaths[0], customSkill) {
+		t.Fatalf("expected custom skill path recorded in profiles.json, got err=%v paths=%+v", err, pf.SkillPaths)
+	}
+
+	// Stale skill file on disk is automatically refreshed by `piin skill --sync` (and `piin update`).
+	if err := os.WriteFile(customSkill, []byte("stale v0.6 skill"), 0o644); err != nil {
+		t.Fatalf("write stale skill: %v", err)
+	}
+	syncOut, err := captureStdout(t, func() error {
+		return runSkillCmd([]string{"--sync"})
+	})
+	if err != nil || !strings.Contains(syncOut, "Synced bundled piin-collab skill") {
+		t.Fatalf("piin skill --sync failed: err=%v out=%q", err, syncOut)
+	}
+	got, err := os.ReadFile(customSkill)
+	if err != nil || string(got) != bundledSkillMD {
+		t.Fatalf("expected custom skill refreshed to bundledSkillMD, got err=%v len=%d", err, len(got))
 	}
 }

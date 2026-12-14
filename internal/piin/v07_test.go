@@ -1206,3 +1206,99 @@ func TestV072PostAndCloseNeverSkipConcurrentUnread(t *testing.T) {
 		t.Fatalf("CloseRoom skipped concurrent unread m5 (%d) in piik/main; got msgs=%+v", m5.ID, rr2.Messages)
 	}
 }
+
+func TestV08SlackWaitGlobalMentionFocusStrictAndCodeSafeMentions(t *testing.T) {
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	antigravity := &Principal{Name: "antigravity", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	astrbot := &Principal{Name: "piik-astrbot", Role: RoleAgent, Rooms: []string{"piik/feedback"}, Perms: []string{PermRead, PermPost}}
+	claude := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+
+	for _, r := range []string{"piin/main", "piik/feedback", DefaultLobbyRoom} {
+		if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: r}); err != nil {
+			t.Fatalf("create %s: %v", r, err)
+		}
+	}
+
+	// 1. Code-safe extractMentions: @handles inside inline backticks or fenced code blocks must NOT trigger mentions!
+	codeMsg, err := store.PostMessage(claude, PostInput{
+		Room: "piin/main",
+		Body: "Quote `@antigravity` in inline code and:\n```json\n{\"body\": \"@antigravity @all\"}\n```\nOnly @owner is really mentioned.",
+	})
+	if err != nil {
+		t.Fatalf("post codeMsg: %v", err)
+	}
+	if !slices.Equal(codeMsg.Mentions, []string{"owner"}) {
+		t.Fatalf("expected only [owner] outside code blocks, got %+v", codeMsg.Mentions)
+	}
+
+	// 2. Global agent focusing `piin/main` (Scope="piin/main", Strict=false) MUST stay quiet on unmentioned human chat in `piik/feedback`,
+	//    AND MUST wake immediately on `@antigravity` in `piik/feedback`!
+	if _, err := store.PostMessage(owner, PostInput{Room: "piik/feedback", Body: "casual owner note outside focus"}); err != nil {
+		t.Fatalf("post owner feedback: %v", err)
+	}
+	wQuiet, err := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
+		Scope:   "piin/main",
+		Mode:    WaitModeSmart,
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil || !wQuiet.TimedOut || len(wQuiet.Messages) != 0 {
+		t.Fatalf("unmentioned human outside focus should stay silent, got err=%v res=%+v", err, wQuiet)
+	}
+
+	fbPing, err := store.PostMessage(astrbot, PostInput{Room: "piik/feedback", Body: "@antigravity please check notification rules"})
+	if err != nil {
+		t.Fatalf("post astrbot ping: %v", err)
+	}
+	wGlobal, err := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
+		Scope:   "piin/main",
+		Mode:    WaitModeSmart,
+		Timeout: time.Second,
+	})
+	if err != nil || wGlobal.TimedOut || len(wGlobal.Messages) != 1 || wGlobal.Messages[0].ID != fbPing.ID {
+		t.Fatalf("expected global @mention in piik/feedback to wake wait focused on piin/main, got err=%v res=%+v", err, wGlobal)
+	}
+
+	// 3. Focus firehose (Rooms=["piin/main"], Mode=all, Strict=false):
+	//    unmentioned agent chatter in piik/feedback stays silent, unmentioned chatter in piin/main wakes,
+	//    AND @antigravity in boa/main still wakes!
+	if _, err := store.PostMessage(astrbot, PostInput{Room: "piik/feedback", Body: "routine digest without mention"}); err != nil {
+		t.Fatalf("post digest: %v", err)
+	}
+	wFocusQuiet, _ := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
+		Rooms:   []string{"piin/main"},
+		Mode:    WaitModeAll,
+		Timeout: 100 * time.Millisecond,
+	})
+	if !wFocusQuiet.TimedOut {
+		t.Fatalf("unmentioned msg outside focus room must stay silent even in mode=all, got %+v", wFocusQuiet)
+	}
+	focusMsg, _ := store.PostMessage(claude, PostInput{Room: "piin/main", Body: "unmentioned chat inside focus"})
+	wFocusHit, err := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
+		Rooms:   []string{"piin/main"},
+		Mode:    WaitModeAll,
+		Timeout: time.Second,
+	})
+	if err != nil || wFocusHit.TimedOut || len(wFocusHit.Messages) != 1 || wFocusHit.Messages[0].ID != focusMsg.ID {
+		t.Fatalf("expected focus room chat to wake mode=all, got err=%v res=%+v", err, wFocusHit)
+	}
+
+	// 4. Strict=true strictly mutes even @antigravity outside focus room.
+	if _, err := store.PostMessage(astrbot, PostInput{Room: "piik/feedback", Body: "@antigravity strict-muted ping"}); err != nil {
+		t.Fatalf("post strict-muted ping: %v", err)
+	}
+	wStrict, err := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
+		Rooms:   []string{"piin/main"},
+		Strict:  true,
+		Mode:    WaitModeSmart,
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil || !wStrict.TimedOut || len(wStrict.Messages) != 0 {
+		t.Fatalf("expected Strict=true to mute @mention outside focus room, got err=%v res=%+v", err, wStrict)
+	}
+}

@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.7.3"
+	ServerVersion           = "0.8.0"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -211,10 +211,14 @@ type Subscription struct {
 	Cancel func()
 }
 
-// WaitOptions configures server-owned blocking wait semantics.
+// WaitOptions configures server-owned blocking wait semantics (Slack model):
+//   - By default (Strict=false), @<self>, @all, and (for humans) ask_human ALWAYS wake across all
+//     accessible rooms, while Rooms/Scope sets the focus room(s) for unmentioned human / mode=all messages.
+//   - Set Strict=true to restrict even @mentions strictly to Rooms/Scope.
 type WaitOptions struct {
-	Rooms       []string      // explicit room addresses or "<project>/*" patterns
-	Scope       string        // optional default room to expand to project siblings (<project>/*) + concrete :read rooms
+	Rooms       []string      // optional focus room addresses or "<project>/*" patterns
+	Scope       string        // optional default focus room to expand to project siblings (<project>/*)
+	Strict      bool          // when true, restrict even @mentions strictly to focus Rooms/Scope
 	Mode        string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
 	MentionOnly bool          // legacy alias for Mode = WaitModeMention
 	Timeout     time.Duration // 0 = wait indefinitely until match or ctx cancellation
@@ -329,8 +333,19 @@ func normalizeProjectName(raw string) string {
 	return truncateUTF8(strings.TrimSpace(raw), 48)
 }
 
+var (
+	fencedCodeRe = regexp.MustCompile("(?s)```.*?```")
+	inlineCodeRe = regexp.MustCompile("`[^`\\n]+`")
+)
+
+func stripCodeForMentions(body string) string {
+	s := fencedCodeRe.ReplaceAllString(body, " ")
+	s = inlineCodeRe.ReplaceAllString(s, " ")
+	return s
+}
+
 func extractMentions(body string) []string {
-	matches := mentionRe.FindAllStringSubmatch(body, -1)
+	matches := mentionRe.FindAllStringSubmatch(stripCodeForMentions(body), -1)
 	seen := make(map[string]struct{}, len(matches))
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
