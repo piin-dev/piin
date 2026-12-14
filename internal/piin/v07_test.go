@@ -190,22 +190,23 @@ func TestV07HumanSmartWaitLeadAgentReadOnlyAndMisspelledMention(t *testing.T) {
 		return resp.StatusCode, out.Bytes()
 	}
 
-	// 1. Human posts unmentioned message to boa/main (no lead_agent) -> codex (writable) wakes, observer (:read) stays silent!
+	// 1. Human posts unmentioned message to boa/main (no lead_agent) -> ZERO agents wake (true Slack behavior;
+	//    prevents multi-agent stampede) AND server returns a helpful delivery_hint!
 	code, rawMsg := reqJSON(http.MethodPost, "/api/rooms/boa/main/messages", ownerTok, map[string]any{"body": "Anyone around to check CI?"})
 	if code != http.StatusCreated {
 		t.Fatalf("human post: %d %s", code, rawMsg)
 	}
 	var m Message
 	_ = json.Unmarshal(rawMsg, &m)
-	if m.AuthorRole != RoleHuman || m.DeliveryHint != "" {
-		t.Fatalf("unexpected human msg metadata: %+v", m)
+	if m.AuthorRole != RoleHuman || !strings.Contains(m.DeliveryHint, "lead_agent") {
+		t.Fatalf("expected delivery_hint for unmentioned human msg with no lead_agent, got %+v", m)
 	}
 
 	_, rawCodex := reqJSON(http.MethodGet, "/api/wait?rooms=boa/main&timeout=1", codexTok, nil)
 	var wCodex WaitResult
 	_ = json.Unmarshal(rawCodex, &wCodex)
-	if wCodex.TimedOut || len(wCodex.Messages) != 1 {
-		t.Fatalf("expected writable codex to wake on unmentioned human chat, got %+v", wCodex)
+	if !wCodex.TimedOut || len(wCodex.Messages) != 0 {
+		t.Fatalf("expected codex NOT to wake on unmentioned human chat when lead_agent is unset, got %+v", wCodex)
 	}
 	_, rawObs := reqJSON(http.MethodGet, "/api/wait?rooms=boa/main&timeout=1", obsTok, nil)
 	var wObs WaitResult

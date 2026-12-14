@@ -138,13 +138,14 @@ func (a *api) computeDeliveryHint(room string, msg Message) string {
 		return ""
 	}
 	lead := a.store.RoomLeadAgent(room)
-	if lead != "" {
-		if !a.auth.PrincipalHasRoomPerm(lead, room, PermPost) {
-			return fmt.Sprintf("lead_agent @%s cannot post in #%s — @mention an active agent directly", lead, room)
-		}
-		if !a.store.IsListeningInRoom(lead, room) {
-			return fmt.Sprintf("lead_agent @%s is not currently listening in #%s — @mention an online agent to wake immediately", lead, room)
-		}
+	if lead == "" {
+		return fmt.Sprintf("no @mention and no default responder (lead_agent) set for #%s — saved as unread (use @handle, @all, or set lead_agent to wake)", room)
+	}
+	if !a.auth.PrincipalHasRoomPerm(lead, room, PermPost) {
+		return fmt.Sprintf("lead_agent @%s cannot post in #%s — @mention an active agent directly", lead, room)
+	}
+	if !a.store.IsListeningInRoom(lead, room) {
+		return fmt.Sprintf("lead_agent @%s is not currently listening in #%s — @mention an online agent to wake immediately", lead, room)
 	}
 	return ""
 }

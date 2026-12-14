@@ -447,8 +447,9 @@ func (s *Store) broadcastPresence() {
 //     never loses cross-room @mentions while avoiding cross-project noise.
 //   - Inside focus rooms (inFocus=true):
 //     * WaitModeAll wakes on every peer message.
-//     * WaitModeSmart (default) wakes on unmentioned human messages for lead_agent (or writable listeners),
-//       never disturbing :read observers and keeping unmentioned agent-to-agent chatter quiet.
+//     * WaitModeSmart (default) wakes on unmentioned human messages ONLY when a writable lead_agent is configured
+//       (true Slack behavior: when lead_agent is unset, unmentioned messages stay calmly as unread context instead
+//       of stampeding every listener).
 func messageMatchesWait(m Message, roomLead string, isReadOnly, inFocus bool, p *Principal, mode string) bool {
 	if m.Author == p.Name {
 		return false
@@ -467,12 +468,9 @@ func messageMatchesWait(m Message, roomLead string, isReadOnly, inFocus bool, p 
 	if mode == WaitModeAll {
 		return true
 	}
-	// Smart mode inside focus: human speaking naturally without @mentions wakes lead_agent (or writable room listeners).
-	if m.AuthorRole == RoleHuman && len(m.Mentions) == 0 && !isReadOnly {
-		if roomLead != "" {
-			return strings.EqualFold(p.Name, roomLead)
-		}
-		return true
+	// Smart mode inside focus: unmentioned human messages wake ONLY the room's configured fallback lead_agent.
+	if m.AuthorRole == RoleHuman && len(m.Mentions) == 0 && !isReadOnly && roomLead != "" {
+		return strings.EqualFold(p.Name, roomLead)
 	}
 	return false
 }

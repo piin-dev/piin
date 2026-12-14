@@ -4,8 +4,9 @@
 import {
   $, AUTONOMY_INFO, state, caps, isMainRoom, roomApi, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, colorFor, formatTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
+import { esc, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
 import { applyRoomDetail } from './store.js';
+import { resolveRoomMsgRef, hideRefPreview } from './timeline.js';
 import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, reopenRoom } from './dialogs.js';
 
 let hooks = {};
@@ -45,7 +46,7 @@ export function renderRoomMembers() {
       <button type="button" class="member-row ${isOffline ? 'is-offline' : ''}"
               data-mention-member="${esc(m.name)}" title="${esc(title)}" ${canMention ? '' : 'disabled'}>
         <span class="member-left">
-          <span class="avatar avatar-sm" style="background:${colorFor(m.name)}" aria-hidden="true">${esc(m.name.slice(0, 2))}</span>
+          ${renderAvatarHTML(m.name, m.role || '', 'avatar-sm')}
           <span class="${dotCls}" aria-hidden="true"></span>
           <span class="member-name">${esc(m.name)}</span>
           ${m.read_only ? '<span class="member-ro">只读</span>' : ''}
@@ -107,7 +108,7 @@ export function renderRoomPanel() {
       if (d.lead_agent && !seen.has(d.lead_agent)) seen.set(d.lead_agent, 'agent');
       const opts = Array.from(seen.entries())
         .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : (a[1] === 'agent' ? -1 : 1)));
-      leadSel.innerHTML = `<option value="">无（直接通过网页端 ask_human 问我）</option>` + opts.map(([n, role]) =>
+      leadSel.innerHTML = `<option value="">无（未写 @ 时不自动唤醒任何人）</option>` + opts.map(([n, role]) =>
         `<option value="${esc(n)}" ${d.lead_agent === n ? 'selected' : ''}>@${esc(n)}${role === 'human' ? ' (人类)' : ''}</option>`
       ).join('');
       leadSel.value = d.lead_agent || '';
@@ -115,7 +116,9 @@ export function renderRoomPanel() {
     }
   }
 
-  const leadHint = d.lead_agent ? ` 需要你拍板时可由 @${d.lead_agent} 在其交互窗口向你转达；你在房间直接发言未写 @ 时也默认优先唤醒 @${d.lead_agent}。` : '';
+  const leadHint = d.lead_agent
+    ? ` 你在本房未写 @ 的发言将仅唤醒 @${d.lead_agent}（避免多 Agent 同时抢答）；需要某个 Agent 在其交互窗口向你拍板时直接 @ 该 Agent 即可。`
+    : ' 未设置时，你未写 @ 的发言仅静默留存未读，不会自动唤醒任何 Agent。';
   $('autonomyDesc').textContent = info.desc + leadHint + (c.admin ? '' : '（仅管理员可修改）');
 
   $('boardMeta').textContent = d.board_rev > 0
@@ -129,7 +132,7 @@ export function renderRoomPanel() {
     $('boardEditView').hidden = true;
     $('boardReadView').hidden = false;
     $('boardReadView').innerHTML = d.board
-      ? `<div class="md">${renderMarkdown(d.board)}</div>`
+      ? `<div class="md">${renderMarkdown(d.board, { resolveMsgRef: resolveRoomMsgRef })}</div>`
       : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、分工或协作约定。</div>`;
   }
   renderRoomMembers();
@@ -227,6 +230,14 @@ function wirePanel() {
   $('forceSaveBoardBtn').addEventListener('click', () => saveBoard(state.roomDetail.board_rev));
 
   $('boardReadView').addEventListener('click', async (e) => {
+    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
+    if (refBtn && state.currentRoom) {
+      hideRefPreview();
+      const id = Number(refBtn.dataset.refId);
+      const found = await hooks.jumpToMessage?.(state.currentRoom, id);
+      if (found === false) toast(`#${id} 不在当前房间`);
+      return;
+    }
     const cp = e.target.closest('[data-copy-code]');
     if (!cp) return;
     const code = cp.parentElement.querySelector('code')?.textContent || '';
@@ -306,7 +317,7 @@ function wirePanel() {
   $('leadAgentSelect').addEventListener('change', async (e) => {
     if (!state.currentRoom) return;
     const lead = e.target.value;
-    await patchRoom({ lead_agent: lead }, lead ? `已指定主心骨 @${lead}` : '已清除主心骨指定');
+    await patchRoom({ lead_agent: lead }, lead ? `已将默认接话 Agent 设为 @${lead}` : '已清除默认接话 Agent');
   });
 
   $('roomMembersList')?.addEventListener('click', (e) => {

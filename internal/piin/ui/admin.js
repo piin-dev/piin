@@ -5,7 +5,7 @@ import {
   $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, state, caps,
   buildCliCommand, buildJoinPrompt, api, toast
 } from './state.js';
-import { esc, icon, colorFor, copyText } from './markdown.js';
+import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
 import { confirmDialog } from './dialogs.js';
 
 let hooks = {};
@@ -61,12 +61,12 @@ export function renderTokensList() {
     return `
       <div class="token-row">
         <div class="token-row-main">
-          <span class="avatar" style="background:${colorFor(t.name)}" aria-hidden="true">${esc(t.name.slice(0, 2))}</span>
+          ${renderAvatarHTML(t.name, t.role || '')}
           <div class="token-row-info">
             <div class="token-row-name">
               <span>${esc(t.name)}</span>
               <span class="pill">${roleLabel}</span>
-              ${isSelf ? `<span class="pill pill-dec">当前登录</span>` : ''}
+              ${isSelf ? `<span class="pill pill-accent">当前登录</span>` : ''}
             </div>
             <div class="token-row-acl">
               ${roomsHTML}

@@ -2,7 +2,7 @@
 // ask reply/clarify bar, delivery_hint toast feedback, and @mention/@all autocomplete.
 
 import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
-import { esc, icon, stripMd, colorFor, formatSize } from './markdown.js';
+import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
 import { updateMessageInStore } from './store.js';
 import { ingestLiveMessage, patchMessageNode } from './timeline.js';
 
@@ -46,14 +46,14 @@ export function restoreRoomDraft(room) {
   syncComposerMode();
 }
 
-export function insertMention(handle) {
+function insertComposerToken(token) {
   const ta = $('msgInput');
-  if (!ta || !handle || !caps().post || state.roomDetail?.archived_at) return;
+  if (!ta || !token || !caps().post || state.roomDetail?.archived_at) return;
   const start = ta.selectionStart ?? ta.value.length;
   const end = ta.selectionEnd ?? ta.value.length;
   const before = ta.value.slice(0, start);
   const needsSpace = before.length > 0 && !/[\s([{\u3000]$/.test(before);
-  const insert = `${needsSpace ? ' ' : ''}@${handle} `;
+  const insert = `${needsSpace ? ' ' : ''}${token}`;
   ta.value = before + insert + ta.value.slice(end);
   const nextPos = start + insert.length;
   closeMentionMenu();
@@ -62,6 +62,14 @@ export function insertMention(handle) {
   saveRoomDraft(state.currentRoom);
   ta.focus();
   ta.setSelectionRange(nextPos, nextPos);
+}
+
+export function insertMention(handle) {
+  if (handle) insertComposerToken(`@${handle} `);
+}
+
+export function insertMsgRef(id) {
+  if (id) insertComposerToken(`#${id} `);
 }
 
 export function primeAskReply(id, author, resolveOnSend = true) {
@@ -313,14 +321,15 @@ export function renderMentionMenu() {
     const statusText = isAll
       ? '本房全员'
       : (item.status === 'listening' ? '等待消息' : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent')));
-    const avBg = isAll ? 'var(--accent)' : colorFor(item.name);
-    const avText = isAll ? 'ALL' : item.name.slice(0, 2);
+    const avHTML = isAll
+      ? `<span class="avatar avatar-sm" style="background:var(--accent)" aria-hidden="true">ALL</span>`
+      : renderAvatarHTML(item.name, item.role || '', 'avatar-sm');
     return `
       <button type="button" class="mention-item" role="option"
               data-mention-name="${esc(item.name)}"
               aria-selected="${idx === state.mentionIdx ? 'true' : 'false'}">
         <span class="mention-left">
-          <span class="avatar avatar-sm" style="background:${avBg}" aria-hidden="true">${esc(avText)}</span>
+          ${avHTML}
           <span class="mention-name">@${esc(item.name)}</span>
         </span>
         <span class="mention-meta ${live || isAll ? 'is-live' : ''}">

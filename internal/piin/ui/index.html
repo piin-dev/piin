@@ -54,6 +54,11 @@
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
   <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.5"/><path d="M3.5 19.5a6 6 0 0 1 12 0M18.5 8v6M15.5 11h6"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="16.5" cy="9" r="2.4"/><path d="M16.5 14a4.5 4.5 0 0 1 4.5 4.5"/></symbol>
+  <symbol id="i-av-human" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.4"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></symbol>
+  <symbol id="i-av-claude" viewBox="0 0 24 24"><path d="M12 4.5v15M5.5 8.25l13 7.5M18.5 8.25l-13 7.5"/></symbol>
+  <symbol id="i-av-codex" viewBox="0 0 24 24"><path d="M6.5 8.5L10.5 12l-4 3.5M12.5 15.5h5"/></symbol>
+  <symbol id="i-av-gemini" viewBox="0 0 24 24"><path d="M12 4.2L14.2 9.8L19.8 12L14.2 14.2L12 19.8L9.8 14.2L4.2 12L9.8 9.8Z"/></symbol>
+  <symbol id="i-av-bot" viewBox="0 0 24 24"><path d="M12 4.5v2.5M9.5 12h.01M14.5 12h.01"/><rect x="5.5" y="7" width="13" height="10.5" rx="3"/></symbol>
 </svg>
 
 <a href="#msgInput" class="skip-link">跳到输入框</a>
@@ -359,7 +364,7 @@
           </span>
         </fieldset>
         <div id="leadAgentWrap" class="lead-agent-wrap">
-          <label class="panel-label mt-10" for="leadAgentSelect">默认接话 / 主心骨 Agent（可选 · Harness 转达拍板）</label>
+          <label class="panel-label mt-10" for="leadAgentSelect">默认接话 Agent（可选 · 无 @ 时兜底唤醒）</label>
           <select id="leadAgentSelect" class="input"></select>
         </div>
         <div id="autonomyDesc" class="autonomy-desc"></div>
@@ -751,6 +756,7 @@
   </div>
 </dialog>
 
+<div id="refPreviewPop" class="ref-preview-pop" role="tooltip" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="/assets/app.js"></script>

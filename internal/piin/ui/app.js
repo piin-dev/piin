@@ -6,7 +6,7 @@ import {
   roomApi, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
   openSheet, closeSheet, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
-import { colorFor } from './markdown.js';
+import { colorFor, renderAvatarInner } from './markdown.js';
 import { onInvalidate, setRoomsData, applyRoomDetail, markRoomLocallyRead } from './store.js';
 import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
@@ -17,7 +17,7 @@ import {
   renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages
 } from './timeline.js';
 import {
-  initComposer, saveRoomDraft, restoreRoomDraft, insertMention, primeAskReply,
+  initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeAskReply,
   syncComposerAccess, uploadFiles, closeMentionMenu
 } from './composer.js';
 import { initAdmin, openMembersDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
@@ -160,7 +160,7 @@ async function jumpToMessage(room, msgId) {
   if (state.view !== 'room' || state.currentRoom !== room) {
     await selectRoom(room);
   }
-  if (!msgId) return;
+  if (!msgId) return false;
   for (let tries = 0; tries < 10; tries++) {
     const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
     if (el) {
@@ -168,7 +168,7 @@ async function jumpToMessage(room, msgId) {
       el.classList.remove('flash');
       void el.offsetWidth;
       el.classList.add('flash');
-      return;
+      return true;
     }
     if (!state.hasMoreOlder || state.messages.length === 0) break;
     const oldestId = state.messages[0].id;
@@ -179,6 +179,7 @@ async function jumpToMessage(room, msgId) {
     state.hasMoreOlder = Boolean(data.has_more);
     renderTimelineFull(false);
   }
+  return false;
 }
 
 // --- Auth & Boot ---
@@ -197,8 +198,8 @@ async function enterApp(me) {
   state.me = me;
   $('loginView').hidden = true;
   $('appView').hidden = false;
-  $('meAvatar').textContent = me.name.slice(0, 2);
-  $('meAvatar').style.background = colorFor(me.name);
+  $('meAvatar').innerHTML = renderAvatarInner(me.name, me.role || '');
+  $('meAvatar').style.background = colorFor(me.name, me.role || '');
   $('meName').textContent = me.name;
   if ($('askToggleBtn')) $('askToggleBtn').hidden = me.role === 'human';
 
@@ -234,6 +235,7 @@ const sharedHooks = {
   selectOverview,
   jumpToMessage,
   insertMention,
+  insertMsgRef,
   primeAskReply,
   openMembersDialog,
   catchUpOpenRoom,

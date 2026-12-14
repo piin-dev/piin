@@ -2,7 +2,16 @@
 // Escapes HTML BEFORE any Markdown pass and placeholders links/code spans so
 // italic/mention passes never corrupt URLs (fixes D6) and only http(s) links are allowed.
 
-const AVATAR_COLORS = ['#A8431F', '#2A62A3', '#2A7550', '#7048C2', '#8A5A12', '#22696A', '#B02A2A', '#4547B0'];
+const AVATAR_GRADIENTS = [
+  'linear-gradient(135deg, #C45229, #963414)',
+  'linear-gradient(135deg, #3270B8, #1E4D88)',
+  'linear-gradient(135deg, #2E855B, #1D6140)',
+  'linear-gradient(135deg, #7A54CC, #5635A0)',
+  'linear-gradient(135deg, #B3771B, #84520B)',
+  'linear-gradient(135deg, #257D7E, #16595A)',
+  'linear-gradient(135deg, #BE3A4B, #8E2331)',
+  'linear-gradient(135deg, #5259BD, #373D91)'
+];
 
 export function esc(str) {
   return String(str ?? '')
@@ -38,10 +47,58 @@ export function stripMd(s) {
   return out.replace(/\u0000IC(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
 }
 
-export function colorFor(name) {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+function avatarTailTokens(name) {
+  const raw = String(name || '').trim().toLowerCase();
+  const parts = raw.split(/[-_./]+/).filter(Boolean);
+  return { raw, parts, tail: parts[parts.length - 1] || raw };
+}
+
+export function avatarGlyphId(name, role = '') {
+  if (role === 'human') return 'av-human';
+  const { raw, parts, tail } = avatarTailTokens(name);
+  if (raw === 'owner' || tail === 'owner' || tail === 'human') return 'av-human';
+  if (tail.includes('claude') || parts.includes('claude')) return 'av-claude';
+  if (tail.includes('codex') || tail === 'gpt' || tail === 'openai' || parts.includes('codex') || parts.includes('gpt')) return 'av-codex';
+  if (tail.includes('antigravity') || tail.includes('gemini') || tail === 'agy' || parts.includes('antigravity') || parts.includes('gemini')) return 'av-gemini';
+  if (tail.includes('bot') || tail.includes('astrbot') || tail === 'webhook') return 'av-bot';
+  return '';
+}
+
+export function avatarMonogram(name) {
+  const { raw, parts, tail } = avatarTailTokens(name);
+  if (parts.length >= 3) {
+    return (parts[parts.length - 2][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  if (parts.length === 2) {
+    return tail.slice(0, 2).toUpperCase();
+  }
+  return raw.slice(0, 2).toUpperCase() || '?';
+}
+
+export function colorFor(name, role = '') {
+  if (role === 'human' || String(name || '').trim().toLowerCase() === 'owner') {
+    return 'linear-gradient(135deg, #433D37, #24201C)';
+  }
+  let h = 2166136261;
+  const s = String(name || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return AVATAR_GRADIENTS[(h >>> 0) % AVATAR_GRADIENTS.length];
+}
+
+export function renderAvatarInner(name, role = '') {
+  const glyph = avatarGlyphId(name, role);
+  if (glyph) {
+    return `<svg class="av-svg" aria-hidden="true"><use href="#i-${glyph}"/></svg>`;
+  }
+  return esc(avatarMonogram(name));
+}
+
+export function renderAvatarHTML(name, role = '', cls = '') {
+  const extra = cls ? ` ${cls}` : '';
+  return `<span class="avatar${extra}" style="background:${colorFor(name, role)}" aria-hidden="true">${renderAvatarInner(name, role)}</span>`;
 }
 
 export function formatSize(bytes) {
@@ -133,8 +190,8 @@ function isTableSep(line) {
   return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(s);
 }
 
-// XSS-proof Markdown renderer: supports fenced code, h1-h4, blockquotes, lists/checklists, tables, links & @mentions.
-export function renderMarkdown(raw) {
+// XSS-proof Markdown renderer: supports fenced code, h1-h4, blockquotes, lists/checklists, tables, links, @mentions & #id refs.
+export function renderMarkdown(raw, opts = null) {
   if (!raw) return '';
   const blocks = [];
   let src = String(raw).replace(/\r\n/g, '\n');
@@ -158,7 +215,7 @@ export function renderMarkdown(raw) {
       continue;
     }
     const h = line.match(/^(#{1,4})\s+(.+)$/);
-    if (h) { closeList(); out.push(`<h${h[1].length}>${renderInline(h[2])}</h${h[1].length}>`); continue; }
+    if (h) { closeList(); out.push(`<h${h[1].length}>${renderInline(h[2], opts)}</h${h[1].length}>`); continue; }
 
     // Markdown pipe table
     if (line.includes('|') && idx + 1 < lines.length && isTableSep(lines[idx + 1])) {
@@ -172,15 +229,15 @@ export function renderMarkdown(raw) {
       }
       idx--;
       out.push(
-        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${headers.map(c => `<th>${renderInline(c)}</th>`).join('')}</tr></thead><tbody>${
-          bodyRows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')
+        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${headers.map(c => `<th>${renderInline(c, opts)}</th>`).join('')}</tr></thead><tbody>${
+          bodyRows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')
         }</tbody></table></div>`
       );
       continue;
     }
 
     const bq = line.match(/^>\s?(.*)$/);
-    if (bq) { closeList(); out.push(`<blockquote>${renderInline(bq[1])}</blockquote>`); continue; }
+    if (bq) { closeList(); out.push(`<blockquote>${renderInline(bq[1], opts)}</blockquote>`); continue; }
 
     const ul = line.match(/^\s*[-*]\s+(.+)$/);
     if (ul) {
@@ -188,25 +245,25 @@ export function renderMarkdown(raw) {
       const chk = ul[1].match(/^\[([ xX])\]\s+(.+)$/);
       if (chk) {
         const done = chk[1].toLowerCase() === 'x';
-        out.push(`<li class="md-task${done ? ' done' : ''}"><span class="md-chk" aria-hidden="true">${done ? '✓' : ''}</span><span>${renderInline(chk[2])}</span></li>`);
+        out.push(`<li class="md-task${done ? ' done' : ''}"><span class="md-chk" aria-hidden="true">${done ? '✓' : ''}</span><span>${renderInline(chk[2], opts)}</span></li>`);
       } else {
-        out.push(`<li>${renderInline(ul[1])}</li>`);
+        out.push(`<li>${renderInline(ul[1], opts)}</li>`);
       }
       continue;
     }
 
     const ol = line.match(/^\s*\d+\.\s+(.+)$/);
-    if (ol) { if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${renderInline(ol[1])}</li>`); continue; }
+    if (ol) { if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${renderInline(ol[1], opts)}</li>`); continue; }
 
     if (!line.trim()) { closeList(); continue; }
     closeList();
-    out.push(`<p>${renderInline(line)}</p>`);
+    out.push(`<p>${renderInline(line, opts)}</p>`);
   }
   closeList();
   return out.join('').replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => blocks[Number(idx)]);
 }
 
-function renderInline(text) {
+function renderInline(text, opts = null) {
   const tokens = [];
   const stash = (html) => {
     const i = tokens.length;
@@ -218,7 +275,7 @@ function renderInline(text) {
   s = s.replace(/`([^`]+)`/g, (_, c) => stash(`<code>${c}</code>`));
   // 2. Markdown links [label](https://...) stashed BEFORE em/mention passes so href is never corrupted (D6)
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) =>
-    stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${renderInlineNoLinks(label)}</a>`)
+    stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${renderInlineNoLinks(label, null)}</a>`)
   );
   // 3. Bare http(s) URLs stashed BEFORE em/mention passes (trim trailing sentence punctuation)
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>"')]+)/g, (_, pre, rawUrl) => {
@@ -230,14 +287,23 @@ function renderInline(text) {
     }
     return pre + stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`) + trail;
   });
-  s = renderInlineNoLinks(s);
+  s = renderInlineNoLinks(s, opts);
   return s.replace(/\u0001TK(\d+)\u0001/g, (_, i) => tokens[Number(i)]);
 }
 
-function renderInlineNoLinks(s) {
+function renderInlineNoLinks(s, opts = null) {
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})/g, '$1<span class="mention">@$2</span>');
+  if (opts?.resolveMsgRef) {
+    s = s.replace(/(^|[^a-zA-Z0-9_/&])#([1-9][0-9]{0,6})(?![a-zA-Z0-9_])/g, (full, pre, numStr) => {
+      const id = Number(numStr);
+      const ref = opts.resolveMsgRef(id);
+      if (!ref) return full;
+      const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';
+      return `${pre}<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${numStr}</button>`;
+    });
+  }
   return s;
 }

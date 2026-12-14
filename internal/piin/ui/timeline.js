@@ -6,13 +6,91 @@ import {
   splitRoom, roomApi, formatRoomLabel, prefersReducedMotion, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
 import {
-  esc, icon, colorFor, formatSize, formatTime, formatFullTime,
+  esc, icon, stripMd, renderAvatarHTML, formatSize, formatTime, formatFullTime,
   dayKey, dayLabel, copyText, renderMarkdown
 } from './markdown.js';
 import { appendMessageToCurrentTimeline, updateMessageInStore, removeMessageFromState } from './store.js';
 import { confirmDialog, openLightbox, openTextPreview } from './dialogs.js';
 
 let hooks = {};
+let cachedMsgsRef = null;
+let cachedMsgsLen = -1;
+let cachedMsgMap = new Map();
+let activeRefTarget = null;
+let avatarPressTimer = null;
+let avatarPressOrigin = null;
+let suppressNextAvatarClick = false;
+
+function getRoomMsgMap() {
+  const list = state.messages || [];
+  if (list !== cachedMsgsRef || list.length !== cachedMsgsLen) {
+    cachedMsgsRef = list;
+    cachedMsgsLen = list.length;
+    cachedMsgMap = new Map(list.map(m => [m.id, m]));
+  }
+  return cachedMsgMap;
+}
+
+export function resolveRoomMsgRef(id) {
+  if (!id || id <= 0) return null;
+  const map = getRoomMsgMap();
+  const msg = map.get(id);
+  if (msg) return { loaded: true, msg };
+  const list = state.messages || [];
+  if (state.hasMoreOlder && list.length > 0 && id < list[0].id) {
+    return { loaded: false, msg: null };
+  }
+  return null;
+}
+
+const mdRenderOpts = { resolveMsgRef: resolveRoomMsgRef };
+
+export function hideRefPreview() {
+  activeRefTarget = null;
+  const pop = $('refPreviewPop');
+  if (pop) pop.hidden = true;
+}
+
+function showRefPreview(btn) {
+  const pop = $('refPreviewPop');
+  if (!pop || !btn) return;
+  const id = Number(btn.dataset.refId);
+  if (!id) return;
+  const ref = resolveRoomMsgRef(id);
+  if (!ref) {
+    hideRefPreview();
+    return;
+  }
+  activeRefTarget = btn;
+  if (ref.loaded && ref.msg) {
+    const m = ref.msg;
+    const excerpt = stripMd(m.body) || (m.attachments?.length ? `[${m.attachments.length} 个附件]` : '（无正文）');
+    pop.innerHTML = `
+      <div class="ref-preview-head">
+        ${renderAvatarHTML(m.author, m.author_role || '', 'avatar-sm')}
+        <strong>${esc(m.author)}</strong>
+        <span class="ref-preview-meta">#${m.id} · ${formatTime(m.created_at)}</span>
+      </div>
+      <div class="ref-preview-body">${esc(excerpt)}</div>
+    `;
+  } else {
+    pop.innerHTML = `
+      <div class="ref-preview-head">
+        <strong>历史消息 #${id}</strong>
+      </div>
+      <div class="ref-preview-body">点击向前翻页并定位到 #${id}</div>
+    `;
+  }
+  pop.hidden = false;
+  const r = btn.getBoundingClientRect();
+  const pw = pop.offsetWidth || 300;
+  const ph = pop.offsetHeight || 78;
+  const left = Math.max(10, Math.min(window.innerWidth - pw - 10, r.left));
+  const top = (r.top - ph - 8 >= 10) ? (r.top - ph - 8) : Math.min(window.innerHeight - ph - 10, r.bottom + 8);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
 export function initTimeline(h) {
   hooks = h;
   wireTimeline();
@@ -345,9 +423,9 @@ export function renderMessageHTML(m, prev, animate) {
       </div>
     `;
   } else if (m.kind === 'ask_human' && resolved && m.body) {
-    bodyHTML = `<details class="resolved-details"><summary>查看原提问内容</summary><div class="md resolved-preview">${renderMarkdown(m.body)}</div></details>`;
+    bodyHTML = `<details class="resolved-details"><summary>查看原提问内容</summary><div class="md resolved-preview">${renderMarkdown(m.body, mdRenderOpts)}</div></details>`;
   } else if (m.body) {
-    bodyHTML = `<div class="md">${renderMarkdown(m.body)}</div>`;
+    bodyHTML = `<div class="md">${renderMarkdown(m.body, mdRenderOpts)}</div>`;
   }
 
   // P0-6: Crisp 2-action ask card + ⋯ overflow popover!
@@ -363,6 +441,7 @@ export function renderMessageHTML(m, prev, animate) {
 
   const hoverBar = `
     <div class="msg-hover-bar">
+      ${grouped ? `<button type="button" class="msg-tool-btn msg-id-tool" data-action="ref-msg" data-id="${m.id}" title="点击引用 #${m.id}">#${m.id}</button>` : ''}
       ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn" data-action="edit-msg" data-id="${m.id}" title="编辑消息">编辑</button>` : ''}
       ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn danger" data-action="del-msg" data-id="${m.id}" title="删除消息">删除</button>` : ''}
       <button type="button" class="msg-tool-btn" data-action="copy-link" data-id="${m.id}" title="复制消息链接">${icon('link', 'i-sm')}</button>
@@ -389,7 +468,10 @@ export function renderMessageHTML(m, prev, animate) {
     <article class="${cls}" data-msg-id="${m.id}">
       <div class="msg-grid">
         <div class="msg-gutter">
-          <span class="avatar" style="background:${colorFor(m.author)}" aria-hidden="true">${esc(m.author.slice(0, 2))}</span>
+          <button type="button" class="avatar-btn" data-action="mention-author" data-author="${esc(m.author)}"
+                  aria-label="提及 @${esc(m.author)}" title="点击或长按 @提及 ${esc(m.author)}">
+            ${renderAvatarHTML(m.author, m.author_role || '')}
+          </button>
         </div>
         <div>
           <div class="msg-head">
@@ -397,6 +479,7 @@ export function renderMessageHTML(m, prev, animate) {
               <span class="msg-author">${esc(m.author)}</span>
               ${badge}
               <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
+              <button type="button" class="msg-id-btn" data-action="ref-msg" data-id="${m.id}" title="点击在输入框插入 #${m.id} 引用">#${m.id}</button>
               ${editedHTML}
             </div>
             ${hoverBar}
@@ -475,6 +558,7 @@ async function applyFilter(kind) {
 
 function wireTimeline() {
   $('timeline').addEventListener('scroll', () => {
+    hideRefPreview();
     if (isNearBottom() && state.unseenBelow > 0) {
       state.unseenBelow = 0;
       $('newMsgPill').hidden = true;
@@ -594,6 +678,24 @@ function wireTimeline() {
       const url = `${location.origin}${location.pathname}#room/${state.currentRoom}/${btn.dataset.id}`;
       if (await copyText(url)) toast(`已复制 #${btn.dataset.id} 链接`);
     },
+    'ref-msg': (btn) => {
+      const id = Number(btn.dataset.id);
+      if (id) hooks.insertMsgRef?.(id);
+    },
+    'jump-ref': async (btn) => {
+      hideRefPreview();
+      const id = Number(btn.dataset.refId);
+      if (!id || !state.currentRoom) return;
+      const found = await hooks.jumpToMessage?.(state.currentRoom, id);
+      if (found === false) toast(`#${id} 不在当前房间`);
+    },
+    'mention-author': (btn) => {
+      if (suppressNextAvatarClick) {
+        suppressNextAvatarClick = false;
+        return;
+      }
+      if (btn.dataset.author) hooks.insertMention?.(btn.dataset.author);
+    },
     'edit-msg': (btn) => {
       const prevId = state.editingMsgId;
       const id = Number(btn.dataset.id);
@@ -699,5 +801,51 @@ function wireTimeline() {
     if (!el) return;
     const fn = actions[el.dataset.action];
     if (fn) fn(el);
+  });
+
+  // Touch/mouse long-press on message author avatar inserts @author without double-firing click
+  const cancelAvatarPress = () => {
+    clearTimeout(avatarPressTimer);
+    avatarPressTimer = null;
+    avatarPressOrigin = null;
+  };
+  $('timelineCol').addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('.avatar-btn[data-author]');
+    if (!btn || e.button !== 0) return;
+    cancelAvatarPress();
+    avatarPressOrigin = { x: e.clientX, y: e.clientY };
+    const author = btn.dataset.author;
+    avatarPressTimer = setTimeout(() => {
+      avatarPressTimer = null;
+      suppressNextAvatarClick = true;
+      setTimeout(() => { suppressNextAvatarClick = false; }, 450);
+      hooks.insertMention?.(author);
+    }, 420);
+  });
+  $('timelineCol').addEventListener('pointermove', (e) => {
+    if (!avatarPressTimer || !avatarPressOrigin) return;
+    if (Math.hypot(e.clientX - avatarPressOrigin.x, e.clientY - avatarPressOrigin.y) > 8) {
+      cancelAvatarPress();
+    }
+  });
+  $('timelineCol').addEventListener('pointerup', cancelAvatarPress);
+  $('timelineCol').addEventListener('pointercancel', cancelAvatarPress);
+
+  // Shared floating hover/focus preview for #id references (works across timeline & whiteboard)
+  document.addEventListener('mouseover', (e) => {
+    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
+    if (refBtn && refBtn !== activeRefTarget) showRefPreview(refBtn);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!activeRefTarget) return;
+    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
+    if (refBtn && !refBtn.contains(e.relatedTarget)) hideRefPreview();
+  });
+  document.addEventListener('focusin', (e) => {
+    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
+    if (refBtn) showRefPreview(refBtn);
+  });
+  document.addEventListener('focusout', (e) => {
+    if (activeRefTarget && e.target.closest('button.msg-ref[data-ref-id]')) hideRefPreview();
   });
 }

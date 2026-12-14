@@ -24,7 +24,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.9.2"
+	ServerVersion           = "0.9.3"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -38,7 +38,7 @@ const (
 
 // WaitMode controls which incoming messages wake a blocking `piin wait` call.
 const (
-	WaitModeSmart   = "smart"   // default: agent->agent requires @mention/@all; human without @ wakes lead_agent or writable room listeners
+	WaitModeSmart   = "smart"   // default: strict @self/@all across all accessible rooms; unmentioned human chat wakes ONLY configured lead_agent
 	WaitModeMention = "mention" // strict: wake only on @self, @all, or (for humans) ask_human
 	WaitModeAll     = "all"     // firehose: wake on every message in watched rooms
 )

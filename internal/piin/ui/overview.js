@@ -5,7 +5,7 @@ import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
   projectSlug, splitRoom, isMainRoom, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, icon, stripMd, colorFor, formatTime, formatFullTime, formatLastSeen, formatSize, setHTMLIfChanged } from './markdown.js';
+import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
 
@@ -95,7 +95,7 @@ function renderPresenceChipsHTML(members) {
     const title = `${m.name} (${roleHint}) · ${stateDesc}${lastHint}`;
     return `
       <span class="ov-agent ${isOffline ? 'is-offline' : ''}" title="${esc(title)}">
-        <span class="avatar" style="background:${colorFor(m.name)}" aria-hidden="true">${esc(m.name.slice(0, 2))}</span>
+        ${renderAvatarHTML(m.name, m.role || '')}
         <span class="${dotCls}" aria-hidden="true"></span>
         <strong>${esc(m.name)}</strong>
         <span class="${tagCls}">${esc(tag)}</span>
@@ -279,7 +279,7 @@ export function renderOverview() {
             ` : ''}
             <div class="ov-card-foot">
               <div class="ov-stack" aria-hidden="true">
-                ${agents.slice(0, 4).map(a => `<span class="avatar" style="background:${colorFor(a.name)}">${esc(a.name.slice(0, 2))}</span>`).join('')}
+                ${agents.slice(0, 4).map(a => renderAvatarHTML(a.name, a.role || '')).join('')}
               </div>
               <span class="ov-card-meta">
                 <span>${esc(modeLabel)}</span>

@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release**: `v0.9.2` (inline-code & identifier-safe `stripMd` preserving `<project>/main`, `piik/*`, `ask_human`, and `->` in Overview/search excerpts)
+- **Current release**: `v0.9.3` (strict Slack headless-message rule waking only configured `lead_agent`, decoupled `lead_agent` copy, Web UI `#id` display/chips/hover preview/jump-flash, avatar click/long-press `@mention`, and unified semantic vector + smart-monogram gradient avatars)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/
