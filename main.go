@@ -12,28 +12,30 @@ import (
 )
 
 var commands = map[string]func([]string) error{
-	"setup":  runSetup,
-	"init":   runInit,
-	"serve":  runServe,
-	"token":  runToken,
-	"stats":  runStats,
-	"prune":  runPrune,
-	"update": runUpdate,
-	"join":   runJoin,
-	"leave":  runLeave,
-	"whoami": runWhoami,
-	"rooms":  runRoomsCmd,
-	"read":   runReadCmd,
-	"post":   runPostCmd,
-	"board":   runBoardCmd,
-	"close":   runCloseCmd,
-	"archive": runArchiveCmd,
-	"wait":    runWaitCmd,
-	"watch":  runWatchCmd,
-	"check":  runCheckCmd,
-	"search": runSearchCmd,
-	"file":   runFileCmd,
-	"skill":  runSkillCmd,
+	"setup":       runSetup,
+	"init":        runInit,
+	"serve":       runServe,
+	"migrate-v07": runMigrateV07,
+	"token":       runToken,
+	"stats":       runStats,
+	"prune":       runPrune,
+	"update":      runUpdate,
+	"join":        runJoin,
+	"leave":       runLeave,
+	"whoami":      runWhoami,
+	"rooms":       runRoomsCmd,
+	"read":        runReadCmd,
+	"post":        runPostCmd,
+	"board":       runBoardCmd,
+	"close":       runCloseCmd,
+	"reopen":      runReopenCmd,
+	"archive":     runArchiveCmd,
+	"wait":        runWaitCmd,
+	"watch":       runWatchCmd,
+	"check":       runCheckCmd,
+	"search":      runSearchCmd,
+	"file":        runFileCmd,
+	"skill":       runSkillCmd,
 }
 
 func main() {
@@ -71,23 +73,26 @@ Server commands:
       Interactive quickstart wizard (local default, optional remote access, or server deploy bundle).
 
   piin init   [--data ./data] [--force]
-      Initialize data dir, generate owner + agent tokens (stored hashed), and seed starter rooms.
+      Initialize data dir, generate owner + agent tokens (stored hashed), and seed BoA (boa/main).
 
-  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512] [--retain-attachments-days 0] [--retain-archived-days 0]
+  piin serve  [--addr 127.0.0.1:8765] [--data ./data] [--tokens <data>/tokens.json] [--auto-init] [--no-update-check] [--max-file-mb 10] [--max-storage-mb 512] [--retain-attachments-days 0]
       Start the HTTP server (Web UI at /, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
+
+  piin migrate-v07 [--data ./data] [--tokens <data>/tokens.json] [--dry-run]
+      Migrate a pre-v0.7 flat-room database & tokens.json to canonical <project>/<room> namespaces with automatic backups.
 
   piin token <create|list|rotate|revoke|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
-  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 30d] [--archived-attachments-older-than 14d] [--older-than 30d] [--dry-run] [--vacuum]
+  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--keep-decisions] [--dry-run] [--vacuum]
       Inspect storage usage or reclaim orphan/expired attachments and old messages.
 
   piin update [--check]
       Check for a newer release (or download, verify SHA-256, and replace the Piin binary).
 
 Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
-  piin join <url> --token <tok> [--room <slug>] [--as <alias>] [--dir <path> | --global]
+  piin join <url> --token <tok> [--project <slug> | --room <project>/<room>] [--as <alias>] [--dir <path> | --global]
       Bind current project directory to a Piin server & project-scoped token (stored 0600 outside Git).
 
   piin whoami [--as <alias>] [--json]  |  piin leave [--as <alias>] [--all] [--dir <path> | --global]
@@ -99,21 +104,21 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin read [room] [--since <id> | --latest] [--kind chat|decision|ask_human] [--limit 50] [--board | --no-board] [--as <alias>] [--json]
       Read unread messages and changed whiteboard (advances unread cursor).
 
-  piin post [--room <slug>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
+  piin post [--room <room>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
       Post a Markdown message (optionally uploading & attaching local files in one command).
 
-  piin board [room] [--set-file <path> | --stdin] [--rev <n>] [--topic "..."] [--project "..."] [--as <alias>] [--json]
+  piin board [room] [--set-file <path> | --stdin] [--rev <n>] [--topic "..."] [--as <alias>] [--json]
       View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
 
-  piin close [room] [--summary "..." | --stdin] [--to <parent_room>] [--as <alias>] [--json]
-      Atomically post an optional closing decision summary to the parent/target room and archive the sub-room.
+  piin close [room] [--summary "..." | --stdin] [--to <target_room>] [--as <alias>] [--json]
+      Archive a sub-room (optionally posting an atomic closing decision summary to <project>/main).
 
-  piin archive [room] [--reopen] [--as <alias>] [--json]
-      Archive (or --reopen) a room; archived rooms stay searchable via 'piin search' while leaving active lists.
+  piin reopen [room] [--as <alias>] [--json]
+      Reopen an archived room for further discussion.
 
-  piin wait [room...] [--rooms a,b | --all] [--mention-only] [--timeout 0] [--as <alias>] [--json]
-      Block until a matching new message arrives (0 = wait indefinitely; exit 0 on message, 124 on timeout).
-      Alias: piin watch (identical semantics, defaults to --timeout 0).
+  piin wait [room...] [--rooms a,b | --all] [--mention-only | --all-messages] [--timeout 0] [--as <alias>] [--json]
+      Smart @-first blocking wake-up (default wakes on @mention/@all or direct human input; 0 = wait indefinitely; exit 124 on timeout).
+      Alias: piin watch (identical semantics).
 
   piin check [--rooms a,b | --all] [--quiet] [--as <alias>] [--json]
       Fast passive unread check for harness hooks (emits 0 bytes when idle with --quiet).

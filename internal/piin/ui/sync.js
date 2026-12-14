@@ -1,7 +1,7 @@
 // SSE live sync, explicit POST /read cursor (B5/S3), and non-destructive room catch-up (D2).
 // Refetches /api/rooms ONLY on initial load, SSE reconnect, and focus-resume — NEVER per message!
 
-import { $, state, api } from './state.js';
+import { $, state, roomApi, api } from './state.js';
 import {
   setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
   updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState, invalidate
@@ -54,7 +54,7 @@ export function scheduleMarkRead() {
     if (!state.currentRoom || state.messages.length === 0 || document.hidden) return;
     const lastId = state.messages[state.messages.length - 1].id;
     try {
-      await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/read`, {
+      await api(roomApi(state.currentRoom, '/read'), {
         method: 'POST',
         json: { last_read_id: lastId }
       });
@@ -71,7 +71,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     const q = (!replaceMessages && state.messages.length > 0)
       ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=${document.hidden ? 'false' : 'true'}`
       : `latest=1&limit=50&advance=${document.hidden ? 'false' : 'true'}`;
-    const data = await api(`/api/rooms/${encodeURIComponent(room)}/messages?${q}`);
+    const data = await api(`${roomApi(room, '/messages')}?${q}`);
     if (state.currentRoom !== room) return;
 
     state.roomMembers = data.members || [];

@@ -59,7 +59,7 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 		}
 		if kind != "" {
 			rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND kind = ? AND (? = 0 OR id < ?)
 ORDER BY id DESC
@@ -67,7 +67,7 @@ LIMIT ?
 `, room, kind, before, before, limit+1)
 		} else {
 			rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND (? = 0 OR id < ?)
 ORDER BY id DESC
@@ -82,7 +82,7 @@ LIMIT ?
 		}
 		if kind != "" {
 			rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND kind = ? AND id > ?
 ORDER BY id ASC
@@ -90,7 +90,7 @@ LIMIT ?
 `, room, kind, effectiveSince, limit+1)
 		} else {
 			rows, err = tx.Query(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room = ? AND id > ?
 ORDER BY id ASC
@@ -282,8 +282,11 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 	if err := s.ensureRoomTx(tx, in.Room); err != nil {
 		return Message{}, err
 	}
-	var archivedAt string
-	if err := tx.QueryRow(`SELECT archived_at FROM rooms WHERE name = ?`, in.Room).Scan(&archivedAt); err != nil {
+	var (
+		archivedAt string
+		roomLead   string
+	)
+	if err := tx.QueryRow(`SELECT archived_at, lead_agent FROM rooms WHERE name = ?`, in.Room).Scan(&archivedAt, &roomLead); err != nil {
 		return Message{}, err
 	}
 	if archivedAt != "" {
@@ -308,9 +311,9 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 	now := nowUTC()
 
 	res, err := tx.Exec(`
-INSERT INTO messages (room, author, kind, body, mentions_json, file_ids_json, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-`, in.Room, p.Name, kind, body, string(mentionsJSON), string(fileIDsJSON), now)
+INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, in.Room, p.Name, p.Role, kind, body, string(mentionsJSON), string(fileIDsJSON), now)
 	if err != nil {
 		return Message{}, err
 	}
@@ -340,13 +343,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 		ID:          msgID,
 		Room:        in.Room,
 		Author:      p.Name,
+		AuthorRole:  p.Role,
 		Kind:        kind,
 		Body:        body,
 		Mentions:    mentions,
 		Attachments: attachments,
 		CreatedAt:   now,
 	}
-	s.publish(Event{Type: "message", Room: in.Room, Message: &msg})
+	s.publish(Event{Type: "message", Room: in.Room, RoomLead: roomLead, Message: &msg})
 	if resolvedMsg != nil {
 		s.publish(Event{Type: "resolved", Room: in.Room, Message: resolvedMsg})
 	}
@@ -562,7 +566,7 @@ func (s *Store) SearchMessages(p *Principal, query, room, kind string, limit int
 	args = append(args, limit)
 
 	sqlQuery := fmt.Sprintf(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE %s
 ORDER BY id DESC
@@ -595,7 +599,7 @@ func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
 		args = append(args, r)
 	}
 	query := fmt.Sprintf(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room IN (%s) AND kind = 'ask_human' AND resolved_at = ''
 ORDER BY id DESC

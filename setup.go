@@ -139,7 +139,7 @@ func runSetupWithIO(args []string, in io.Reader, out io.Writer, startServer func
 
 		fmt.Fprintln(out)
 		fmt.Fprintf(out, "Web UI:  http://127.0.0.1:%d/\n", port)
-		fmt.Fprintf(out, "Join:    piin join http://127.0.0.1:%d --token <AGENT_TOKEN> --room general\n", port)
+		fmt.Fprintf(out, "Join:    piin join http://127.0.0.1:%d --token <AGENT_TOKEN>\n", port)
 		if remoteHint != "" {
 			fmt.Fprintf(out, "Remote:  %s\n", remoteHint)
 		}
@@ -199,6 +199,7 @@ services:
       PIIN_AUTO_INIT: "1"
       PIIN_MAX_FILE_MB: "10"
       PIIN_MAX_STORAGE_MB: "512"
+      PIIN_RETAIN_ATTACHMENTS_DAYS: "14"
     volumes:
       - piin-data:/data
 
@@ -233,7 +234,7 @@ After=network-online.target
 Type=simple
 User=piin
 WorkingDirectory=/var/lib/piin
-ExecStart=/usr/local/bin/piin serve --addr 127.0.0.1:%d --data /var/lib/piin/data
+ExecStart=/usr/local/bin/piin serve --addr 127.0.0.1:%d --data /var/lib/piin/data --retain-attachments-days 14
 Restart=always
 RestartSec=3
 

@@ -108,7 +108,7 @@ func (a *api) handleCreateRoom(w http.ResponseWriter, r *http.Request, p *Princi
 }
 
 func (a *api) handleUpdateRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	var req struct {
 		Project   *string `json:"project"`
 		Topic     *string `json:"topic"`
@@ -128,7 +128,7 @@ func (a *api) handleUpdateRoom(w http.ResponseWriter, r *http.Request, p *Princi
 }
 
 func (a *api) handleArchiveRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	req := struct {
 		Archived *bool `json:"archived"`
 	}{}
@@ -151,16 +151,26 @@ func (a *api) handleArchiveRoom(w http.ResponseWriter, r *http.Request, p *Princ
 }
 
 func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	var req struct {
 		Summary string `json:"summary"`
 		ToRoom  string `json:"to_room"`
+		Reopen  bool   `json:"reopen"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSONBody(r, &req, MaxMessageBytes+4096); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+	}
+	if req.Reopen {
+		detail, err := a.store.ArchiveRoom(p, room, false)
+		if err != nil {
+			handleStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, CloseRoomResult{Room: detail})
+		return
 	}
 	res, err := a.store.CloseRoom(p, room, req.Summary, req.ToRoom)
 	if err != nil {
@@ -171,7 +181,7 @@ func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Princip
 }
 
 func (a *api) handleDeleteRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	if err := a.store.DeleteRoom(p, room); err != nil {
 		handleStoreError(w, err)
 		return
@@ -183,7 +193,7 @@ func (a *api) handleDeleteRoom(w http.ResponseWriter, r *http.Request, p *Princi
 }
 
 func (a *api) handleClearRoomMessages(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	q := r.URL.Query().Get("keep_decisions")
 	keepDecisions := q == "1" || strings.EqualFold(q, "true")
 	deleted, err := a.store.ClearRoomMessages(p, room, keepDecisions)

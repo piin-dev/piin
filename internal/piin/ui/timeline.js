@@ -2,7 +2,8 @@
 // server-backed honest decision filter (D5), 2-action ask cards + overflow menu, and data-action dispatch.
 
 import {
-  $, state, caps, prefersReducedMotion, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
+  $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
+  splitRoom, roomApi, formatRoomLabel, prefersReducedMotion, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
 import {
   esc, icon, colorFor, formatSize, formatTime, formatFullTime,
@@ -110,7 +111,15 @@ export function renderStageEmpty() {
 export function renderStageHeader() {
   const d = state.roomDetail;
   if (!d) return;
-  $('curRoomName').textContent = d.name;
+  const sp = splitRoom(d.name);
+  if (sp) {
+    const left = d.project || (sp.project === DEFAULT_PROJECT_SLUG ? DEFAULT_PROJECT_NAME : sp.project);
+    $('curRoomHash').hidden = true;
+    $('curRoomName').innerHTML = `<span class="room-crumb-proj">${esc(left)}</span><span class="room-crumb-sep">/</span><span>${esc(sp.slug)}</span>`;
+  } else {
+    $('curRoomHash').hidden = false;
+    $('curRoomName').textContent = d.name;
+  }
   $('curRoomTopic').textContent = d.topic || '';
   $('curRoomTopic').hidden = !d.topic;
   renderHeaderBadges();
@@ -140,13 +149,14 @@ export function renderTimelineFull(preserveScroll = false) {
   }
 
   if (filtered.length === 0) {
+    const label = esc(formatRoomLabel(state.currentRoom, state.roomDetail?.project || ''));
     const emptyTitle = state.filterKind === 'decision'
-      ? `#${esc(state.currentRoom)} 暂无已定决议`
-      : (state.filterKind === 'files' ? `#${esc(state.currentRoom)} 当前已加载消息中无附件` : `#${esc(state.currentRoom)} 暂无消息`);
+      ? `${label} 暂无已定决议`
+      : (state.filterKind === 'files' ? `${label} 当前已加载消息中无附件` : `${label} 暂无消息`);
     parts.push(`
       <div class="empty-state">
         <h2>${emptyTitle}</h2>
-        <p>${state.filterKind === 'all' ? '发第一条消息，或点下方「快捷发起」让 Agent 们开始讨论并推举 Manager。' : '点击右上角筛选按钮可切换回「全部消息」。'}</p>
+        <p>${state.filterKind === 'all' ? '发第一条消息，或直接 @ 提及在线 Agent 开始协作。' : '点击右上角筛选按钮可切换回「全部消息」。'}</p>
       </div>
     `);
     $('timelineCol').innerHTML = parts.join('');
@@ -408,7 +418,7 @@ async function loadOlderMessages() {
   const prevHeight = tl.scrollHeight;
   const prevTop = tl.scrollTop;
   try {
-    const data = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/messages?before_id=${oldestId}&limit=50&advance=false`);
+    const data = await api(`${roomApi(state.currentRoom, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
     const existingIds = new Set(state.messages.map(m => m.id));
     const older = (data.messages || []).filter(m => !existingIds.has(m.id));
     state.messages = [...older, ...state.messages];
@@ -449,7 +459,7 @@ async function applyFilter(kind) {
   if (kind === 'decision' && state.currentRoom) {
     $('timeline').setAttribute('aria-busy', 'true');
     try {
-      const data = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/messages?latest=1&kind=decision&limit=200&advance=false`);
+      const data = await api(`${roomApi(state.currentRoom, '/messages')}?latest=1&kind=decision&limit=200&advance=false`);
       state.decisionMessages = data.messages || [];
     } catch (err) {
       toast(`加载决议失败：${err.message}`);
@@ -534,7 +544,7 @@ function wireTimeline() {
       });
       if (!ok) return;
       try {
-        const msg = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/messages`, {
+        const msg = await api(roomApi(state.currentRoom, '/messages'), {
           method: 'POST',
           json: {
             body: `@${author} 这件事由你们自行权衡决定即可，达成一致后记为 decision 并同步白板。`,

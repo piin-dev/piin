@@ -1,8 +1,9 @@
-// Admin Member & Token Manager (one-step "邀请 Agent" flow + Bulk Room Grant)
-// and Server Update check / 1-click self-update (moved cleanly out of tokensDlg into Me-menu + banner).
+// Unified "成员与接入" (Members, CLI Quick Connect, One-Step Agent Invite, Bulk Grant)
+// and Server Update check / 1-click self-update.
 
 import {
-  $, TOKEN_KEY, state, caps, buildCliCommand, buildJoinPrompt, api, toast
+  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, state, caps,
+  buildCliCommand, buildJoinPrompt, api, toast
 } from './state.js';
 import { esc, icon, colorFor, copyText } from './markdown.js';
 import { confirmDialog } from './dialogs.js';
@@ -52,9 +53,9 @@ export function renderTokensList() {
     const roomsHTML = (t.rooms || []).map(r => {
       if (r.endsWith(':read')) {
         const base = r.slice(0, -5);
-        return `<span class="token-tag token-tag-ro">#${esc(base)}<em>只读</em></span>`;
+        return `<span class="token-tag token-tag-ro">${esc(base)}<em>只读</em></span>`;
       }
-      return `<span class="token-tag">#${esc(r)}</span>`;
+      return `<span class="token-tag">${esc(r)}</span>`;
     }).join('');
     const permsHTML = (t.perms || []).join(' · ');
     return `
@@ -99,7 +100,9 @@ export function renderGrantMembersList() {
   const wrap = $('grantMembersChecks');
   const dl = $('grantRoomDatalist');
   if (dl) {
-    dl.innerHTML = (state.rooms || []).map(r => `<option value="${esc(r.name)}"></option>`).join('');
+    const opts = new Set((state.rooms || []).map(r => r.name));
+    opts.add(DEFAULT_LOBBY_ROOM);
+    dl.innerHTML = Array.from(opts).map(n => `<option value="${esc(n)}"></option>`).join('');
   }
   if (!wrap) return;
   const targetRoom = ($('grantRoomInput')?.value || '').trim().toLowerCase();
@@ -117,15 +120,14 @@ export function renderGrantMembersList() {
   };
   wrap.innerHTML = list.map(t => {
     const cur = describeCur(t.rooms || []);
-    const isExtBot = (t.rooms || []).length === 1 && (t.rooms[0] === 'feedback' || t.rooms[0] === 'feedback:read');
     const checked = prevChecked.has(t.name) ? 'checked' : '';
     return `
-      <label class="grant-member-chip" data-ext-bot="${isExtBot ? '1' : '0'}">
+      <label class="grant-member-chip">
         <span class="grant-member-left">
           <input type="checkbox" name="grantPrincipal" value="${esc(t.name)}" ${checked} />
           <span class="grant-member-name" title="${esc(t.name)}">${esc(t.name)}</span>
         </span>
-        ${cur ? `<span class="grant-member-cur">${esc(cur)}</span>` : (isExtBot ? `<span class="grant-member-cur">外部Bot</span>` : '')}
+        ${cur ? `<span class="grant-member-cur">${esc(cur)}</span>` : ''}
       </label>
     `;
   }).join('');
@@ -134,38 +136,25 @@ export function renderGrantMembersList() {
 function renderInviteBroadcastRooms() {
   const wrap = $('inviteReadRoomsWrap');
   if (!wrap) return;
-  const candidates = (state.rooms || []).filter(r => !r.project && r.name !== 'feedback');
-  if (candidates.length === 0) {
+  const hasLobby = (state.rooms || []).some(r => r.name === DEFAULT_LOBBY_ROOM && !r.archived_at);
+  if (!hasLobby) {
     wrap.hidden = true;
     return;
   }
   wrap.hidden = false;
-  $('inviteReadRoomsList').innerHTML = candidates.slice(0, 6).map(r => `
-    <label class="invite-ro-chip"><input type="checkbox" name="inviteRoRoom" value="${esc(r.name)}" /> <span>#${esc(r.name)}:read</span></label>
-  `).join('');
+  $('inviteReadRoomsList').innerHTML = `
+    <label class="invite-ro-chip"><input type="checkbox" name="inviteRoRoom" value="${esc(DEFAULT_LOBBY_ROOM)}" checked /> <span>${esc(DEFAULT_LOBBY_ROOM)}:read</span></label>
+  `;
 }
 
 function applyInviteProjectChoice() {
   const sel = $('inviteProjectSelect');
   if (!sel) return;
   const v = sel.value;
-  let base = [];
-  if (v === '__feedback__') {
-    base = ['feedback'];
-    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
-      cb.checked = cb.value === 'read' || cb.value === 'post';
-    });
-  } else if (v) {
-    base = [v, `${v}-*`];
-    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
-      cb.checked = cb.value === 'read' || cb.value === 'post' || cb.value === 'board';
-    });
-  } else {
-    base = ['*'];
-  }
+  const base = v ? [`${v}/*`] : ['*'];
   const extraRead = Array.from(document.querySelectorAll('input[name="inviteRoRoom"]:checked'))
     .map(cb => `${cb.value}:read`)
-    .filter(x => !base.includes('*') && !base.includes(x));
+    .filter(x => !base.includes('*') && !base.includes(x) && !(v && x.startsWith(`${v}/`)));
   $('tokRoomsInput').value = [...base, ...extraRead].join(', ');
 }
 
@@ -174,7 +163,7 @@ export function openTokenForm(existing = null) {
   $('grantRoomForm').hidden = true;
   $('tokenForm').hidden = false;
   $('tokenFormErr').hidden = true;
-  $('tokenFormHeading').textContent = existing ? `编辑成员权限 · ${existing.name}` : '一步邀请 Agent / 新建 Token';
+  $('tokenFormHeading').textContent = existing ? `编辑成员权限 · ${existing.name}` : '邀请 Agent / 新建 Token';
   $('saveTokenBtn').textContent = existing ? '保存权限修改' : '签发 Token 并生成接入 Prompt';
   $('tokNameInput').value = existing ? existing.name : '';
   $('tokNameInput').disabled = Boolean(existing);
@@ -193,15 +182,27 @@ export function openTokenForm(existing = null) {
   (existing ? $('tokRoomsInput') : $('tokNameInput')).focus();
 }
 
-export async function openTokensDialog(startCreate = false) {
-  if (!caps().admin) return;
-  state.issuedToken = null;
-  renderIssuedTokenBox();
-  $('tokenForm').hidden = true;
-  $('grantRoomForm').hidden = true;
-  if (!$('tokensDlg').open) $('tokensDlg').showModal();
-  await loadAdminTokens();
-  if (startCreate) openTokenForm(null);
+export async function openMembersDialog(startCreate = false) {
+  const origin = location.origin;
+  const room = state.currentRoom || '';
+  $('detectedServerUrl').textContent = origin;
+  $('cfgCli').textContent = buildCliCommand({ url: origin, room });
+  $('joinPromptBox').textContent = buildJoinPrompt({ url: origin, room });
+  $('tsCmd').textContent = `tailscale serve --bg ${location.port || '8765'}`;
+
+  const isAdmin = caps().admin;
+  $('membersAdminSection').hidden = !isAdmin;
+  if (isAdmin) {
+    state.issuedToken = null;
+    renderIssuedTokenBox();
+    $('tokenForm').hidden = true;
+    $('grantRoomForm').hidden = true;
+  }
+  if (!$('membersDlg').open) $('membersDlg').showModal();
+  if (isAdmin) {
+    await loadAdminTokens();
+    if (startCreate) openTokenForm(null);
+  }
 }
 
 async function loadAdminTokens() {
@@ -289,6 +290,15 @@ async function applySelfUpdate() {
 }
 
 function wireAdmin() {
+  $('copyJoinPromptBtn')?.addEventListener('click', async () => {
+    const ok = await copyText($('joinPromptBox').textContent);
+    toast(ok ? '已复制拉人 Prompt，直接发给 Agent 即可接入' : '复制失败，请手动复制');
+  });
+  $('copyCfgBtn')?.addEventListener('click', async () => {
+    const ok = await copyText($('cfgCli').textContent);
+    toast(ok ? '已复制 CLI 接入命令' : '复制失败，请手动复制');
+  });
+
   $('newTokenToggleBtn').addEventListener('click', () => openTokenForm(null));
   $('grantRoomToggleBtn').addEventListener('click', () => {
     $('tokenForm').hidden = true;
@@ -296,28 +306,23 @@ function wireAdmin() {
     form.hidden = !form.hidden;
     $('grantFormErr').hidden = true;
     if (!form.hidden) {
-      if (!$('grantRoomInput').value && state.currentRoom) $('grantRoomInput').value = state.currentRoom;
+      if (!$('grantRoomInput').value) $('grantRoomInput').value = state.currentRoom || DEFAULT_LOBBY_ROOM;
       renderGrantMembersList();
       $('grantRoomInput').focus();
     }
   });
   $('cancelGrantFormBtn').addEventListener('click', () => { $('grantRoomForm').hidden = true; });
   $('grantRoomInput').addEventListener('input', renderGrantMembersList);
-  $('grantSelectInternalBtn').addEventListener('click', () => {
-    $('grantMembersChecks').querySelectorAll('.grant-member-chip').forEach(lbl => {
-      const cb = lbl.querySelector('input[type="checkbox"]');
-      if (cb) cb.checked = lbl.dataset.extBot !== '1';
-    });
+  $('grantSelectAllBtn')?.addEventListener('click', () => {
+    $('grantMembersChecks').querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; });
   });
   $('grantClearBtn').addEventListener('click', () => {
     $('grantMembersChecks').querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
   });
 
-  // One-step invite project picker & broadcast :read checkboxes
   $('inviteProjectSelect')?.addEventListener('change', applyInviteProjectChoice);
   $('inviteReadRoomsList')?.addEventListener('change', applyInviteProjectChoice);
 
-  // D2 FIX: After admin mutations, use catchUpOpenRoom() + refreshMembers — NEVER selectRoom(currentRoom)!
   $('grantRoomForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('grantFormErr');
@@ -339,7 +344,7 @@ function wireAdmin() {
       renderGrantMembersList();
       if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
       const modeText = mode === 'read' ? '只读' : (mode === 'write' ? '读写' : '移除');
-      toast(`已为 ${res.updated} 个成员应用 #${room}（${modeText}）授权`);
+      toast(`已为 ${res.updated} 个成员应用 ${room}（${modeText}）授权`);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;
@@ -360,11 +365,6 @@ function wireAdmin() {
     const btn = e.target.closest('[data-room-preset]');
     if (!btn) return;
     $('tokRoomsInput').value = btn.dataset.roomPreset;
-    if (btn.dataset.roomPreset === 'feedback') {
-      document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
-        cb.checked = cb.value === 'read' || cb.value === 'post';
-      });
-    }
   });
 
   $('tokenForm').addEventListener('submit', async (e) => {
@@ -376,7 +376,7 @@ function wireAdmin() {
     const rooms = $('tokRoomsInput').value.split(',').map(s => s.trim()).filter(Boolean);
     const perms = Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(cb => cb.value);
     if (rooms.length === 0) {
-      errEl.textContent = '可见房间不能为空（例如 * 或 feedback）';
+      errEl.textContent = '可见房间不能为空（例如 * 或 piik/*）';
       errEl.hidden = false;
       return;
     }
@@ -485,12 +485,10 @@ function wireAdmin() {
   $('copyIssuedCliBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
     const p = state.issuedToken.principal;
-    const firstRoom = (p.rooms || []).map(r => r.replace(/:read$/, '')).find(r => r !== '*' && !r.includes('*')) || '';
-    const cmd = buildCliCommand({ url: location.origin, token: state.issuedToken.token, room: firstRoom, handle: p.name });
+    const cmd = buildCliCommand({ url: location.origin, token: state.issuedToken.token, rooms: p.rooms, handle: p.name });
     if (await copyText(cmd)) toast('已复制 CLI 接入命令');
   });
 
-  // Update banner buttons
   $('dismissUpdateBtn').addEventListener('click', () => {
     if (state.updateInfo?.latest) localStorage.setItem('piin_dismissed_update', state.updateInfo.latest);
     $('updateBanner').hidden = true;

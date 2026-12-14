@@ -11,7 +11,7 @@ import (
 )
 
 func (a *api) handleReadMessages(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	q := r.URL.Query()
 	opts := ReadOptions{
 		Kind:          q.Get("kind"),
@@ -64,7 +64,7 @@ func (a *api) handleReadMessages(w http.ResponseWriter, r *http.Request, p *Prin
 }
 
 func (a *api) handleMarkRead(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	var req struct {
 		LastReadID int64 `json:"last_read_id"`
 	}
@@ -87,7 +87,7 @@ func (a *api) handleMarkRead(w http.ResponseWriter, r *http.Request, p *Principa
 }
 
 func (a *api) handlePostMessage(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	var req struct {
 		Body       string   `json:"body"`
 		Kind       string   `json:"kind"`
@@ -109,11 +109,48 @@ func (a *api) handlePostMessage(w http.ResponseWriter, r *http.Request, p *Princ
 		handleStoreError(w, err)
 		return
 	}
+	if p.Role == RoleHuman {
+		msg.DeliveryHint = a.computeDeliveryHint(room, msg)
+	}
 	writeJSON(w, http.StatusCreated, msg)
 }
 
+func (a *api) computeDeliveryHint(room string, msg Message) string {
+	members := a.auth.ListRoomMembers(room)
+	memberSet := make(map[string]struct{}, len(members))
+	for _, m := range members {
+		memberSet[strings.ToLower(m.Name)] = struct{}{}
+	}
+	if len(msg.Mentions) > 0 {
+		var unknown []string
+		for _, h := range msg.Mentions {
+			lh := strings.ToLower(strings.TrimSpace(h))
+			if lh == "" || lh == "all" {
+				continue
+			}
+			if _, ok := memberSet[lh]; !ok {
+				unknown = append(unknown, "@"+h)
+			}
+		}
+		if len(unknown) > 0 {
+			return fmt.Sprintf("unknown or non-member mention: %s (not woken)", strings.Join(unknown, ", "))
+		}
+		return ""
+	}
+	lead := a.store.RoomLeadAgent(room)
+	if lead != "" {
+		if !a.auth.PrincipalHasRoomPerm(lead, room, PermPost) {
+			return fmt.Sprintf("lead_agent @%s cannot post in #%s — @mention an active agent directly", lead, room)
+		}
+		if !a.store.IsListeningInRoom(lead, room) {
+			return fmt.Sprintf("lead_agent @%s is not currently listening in #%s — @mention an online agent to wake immediately", lead, room)
+		}
+	}
+	return ""
+}
+
 func (a *api) handleUpdateBoard(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	var req struct {
 		Content     string `json:"content"`
 		ExpectedRev int64  `json:"expected_rev"`
@@ -205,7 +242,11 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request, p *Principal)
 		}
 		limit = v
 	}
-	msgs, err := a.store.SearchMessages(p, q.Get("q"), q.Get("room"), q.Get("kind"), limit)
+	searchRoom := q.Get("room")
+	if strings.TrimSpace(searchRoom) != "" {
+		searchRoom = a.store.ResolveRoomAlias(searchRoom)
+	}
+	msgs, err := a.store.SearchMessages(p, q.Get("q"), searchRoom, q.Get("kind"), limit)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -217,7 +258,7 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request, p *Principal)
 }
 
 func (a *api) handleUploadFile(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := r.PathValue("room")
+	room := a.roomParam(r)
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 
 	var (

@@ -1,12 +1,12 @@
-// Right room panel: Board-first layout (P0-7), closed Room Settings <details>,
-// D4 form-preservation fix, Ctrl/Cmd+S save, single patchRoom() helper, fast ?kind=decision minutes export.
+// Right room panel: Board-first layout, closed Room Settings <details>,
+// topic inline edit, 3-level autonomy + orthogonal lead_agent, close/reopen lifecycle, and minutes export.
 
 import {
-  $, AUTONOMY_INFO, state, caps, api, toast
+  $, AUTONOMY_INFO, state, caps, isMainRoom, roomApi, formatRoomLabel, api, toast
 } from './state.js';
 import { esc, formatTime, formatFullTime, copyText, renderMarkdown } from './markdown.js';
 import { applyRoomDetail } from './store.js';
-import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, openNewSubroomDialog, reopenRoom } from './dialogs.js';
+import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, reopenRoom } from './dialogs.js';
 
 let hooks = {};
 export function initPanel(h) {
@@ -22,13 +22,6 @@ export function renderRoomPanel() {
   const archived = Boolean(d.archived_at);
   const canLifecycle = Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'));
 
-  // D4 FIX: NEVER clobber an open or focused project/topic form or lead select!
-  const projFormOpen = $('projectForm') && !$('projectForm').hidden;
-  if ($('projectBtn') && !projFormOpen) {
-    $('projectBtn').textContent = d.project || '未分组';
-    $('projectBtn').hidden = false;
-    $('projectBtn').disabled = archived || !c.board;
-  }
   const topicFormOpen = $('topicForm') && !$('topicForm').hidden;
   if ($('topicBtn') && !topicFormOpen) {
     $('topicBtn').textContent = d.topic || '点击设置一句话主题…';
@@ -39,23 +32,19 @@ export function renderRoomPanel() {
   $('editBoardBtn').disabled = archived || !c.board;
 
   if ($('roomQuickRow')) {
-    const hasProj = Boolean((d.project || '').trim());
-    const showNewSub = !archived && hasProj && c.create;
-    const showClose = !archived && canLifecycle;
+    const showClose = !archived && canLifecycle && !isMainRoom(d.name);
     const showReopen = archived && canLifecycle;
-    $('roomQuickRow').hidden = !(showNewSub || showClose || showReopen);
-    if ($('newSubroomFromPanelBtn')) $('newSubroomFromPanelBtn').hidden = !showNewSub;
+    $('roomQuickRow').hidden = !(showClose || showReopen);
     if ($('closeRoomBtn')) $('closeRoomBtn').hidden = !showClose;
     if ($('reopenRoomBtn')) $('reopenRoomBtn').hidden = !showReopen;
   }
   if ($('roomAdminRow')) $('roomAdminRow').hidden = !c.admin;
 
-  // Settings summary subtitle so user can see current autonomy & lead even when <details> is collapsed
   const normAuto = d.autonomy === 'via-lead' ? 'ask-on-major' : d.autonomy;
   const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
   const summaryMeta = $('settingsSummaryMeta');
   if (summaryMeta) {
-    const bits = [archived ? '已归档' : '', d.project, info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
+    const bits = [archived ? '已归档' : '', info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
     summaryMeta.textContent = bits.join(' · ');
   }
 
@@ -83,7 +72,7 @@ export function renderRoomPanel() {
     }
   }
 
-  const leadHint = d.lead_agent ? ` 需要你拍板时由主心骨 @${d.lead_agent} 汇总转达。` : '';
+  const leadHint = d.lead_agent ? ` 需要你拍板时由主心骨 @${d.lead_agent} 汇总转达；你在房间直接发言默认优先唤醒 @${d.lead_agent}。` : '';
   $('autonomyDesc').textContent = info.desc + leadHint + (c.admin ? '' : '（仅管理员可修改）');
 
   $('boardMeta').textContent = d.board_rev > 0
@@ -98,7 +87,7 @@ export function renderRoomPanel() {
     $('boardReadView').hidden = false;
     $('boardReadView').innerHTML = d.board
       ? `<div class="md">${renderMarkdown(d.board)}</div>`
-      : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、Manager 分工或协作约定。</div>`;
+      : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、分工或协作约定。</div>`;
   }
 }
 
@@ -123,7 +112,7 @@ export async function saveBoard(expectedRev) {
   const btn = $('saveBoardBtn');
   btn.disabled = true;
   try {
-    const res = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}/board`, {
+    const res = await api(roomApi(state.currentRoom, '/board'), {
       method: 'PUT',
       json: { content: $('boardTextarea').value, expected_rev: expectedRev }
     });
@@ -150,7 +139,7 @@ export async function saveBoard(expectedRev) {
 async function patchRoom(fields, successMsg) {
   if (!state.currentRoom) return false;
   try {
-    const updated = await api(`/api/rooms/${encodeURIComponent(state.currentRoom)}`, {
+    const updated = await api(roomApi(state.currentRoom), {
       method: 'PATCH',
       json: fields
     });
@@ -165,7 +154,6 @@ async function patchRoom(fields, successMsg) {
 }
 
 function wirePanel() {
-  // Board edit / save / conflict
   $('editBoardBtn').addEventListener('click', () => {
     if (!state.roomDetail) return;
     state.boardEditing = true;
@@ -194,7 +182,6 @@ function wirePanel() {
   });
   $('forceSaveBoardBtn').addEventListener('click', () => saveBoard(state.roomDetail.board_rev));
 
-  // Code copy button inside board
   $('boardReadView').addEventListener('click', async (e) => {
     const cp = e.target.closest('[data-copy-code]');
     if (!cp) return;
@@ -202,7 +189,6 @@ function wirePanel() {
     if (await copyText(code)) toast('代码已复制');
   });
 
-  // Fast minutes export using server-side ?kind=decision (1 request instead of 50x200 paging!)
   $('exportBtn').addEventListener('click', async () => {
     if (!state.roomDetail) return;
     const btn = $('exportBtn');
@@ -210,14 +196,15 @@ function wirePanel() {
     try {
       const room = state.roomDetail.name;
       const [decRes, askRes] = await Promise.all([
-        api(`/api/rooms/${encodeURIComponent(room)}/messages?latest=1&kind=decision&limit=200&advance=false`),
-        api(`/api/rooms/${encodeURIComponent(room)}/messages?latest=1&kind=ask_human&limit=200&advance=false`)
+        api(`${roomApi(room, '/messages')}?latest=1&kind=decision&limit=200&advance=false`),
+        api(`${roomApi(room, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`)
       ]);
       const d = state.roomDetail;
       const decisions = decRes.messages || [];
       const openAsks = (askRes.messages || []).filter(m => !m.resolved_at);
+      const label = formatRoomLabel(d.name, d.project || '');
       const md = [
-        `# Piin 会议纪要 · #${d.name}`,
+        `# Piin 会议纪要 · ${label}`,
         `- **主题**：${d.topic || '（未设置）'}`,
         `- **自主度**：${d.autonomy}`,
         `- **白板版本**：rev ${d.board_rev}`,
@@ -232,7 +219,7 @@ function wirePanel() {
         ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}**: ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
       ].join('\n');
       const ok = await copyText(md);
-      toast(ok ? `已复制 #${d.name} 完整纪要（${decisions.length} 条决议）` : '复制失败');
+      toast(ok ? `已复制 ${label} 完整纪要（${decisions.length} 条决议）` : '复制失败');
     } catch (err) {
       toast(`导出纪要失败：${err.message}`);
     } finally {
@@ -240,41 +227,6 @@ function wirePanel() {
     }
   });
 
-  // Project inline edit
-  $('projectBtn').addEventListener('click', () => {
-    if (!state.roomDetail) return;
-    $('projectBtn').hidden = true;
-    $('projectForm').hidden = false;
-    $('projectInput').value = state.roomDetail.project || '';
-    $('projectInput').focus();
-    $('projectInput').select();
-  });
-  let savingProject = false;
-  async function commitProject() {
-    if (savingProject || $('projectForm').hidden) return;
-    savingProject = true;
-    const project = $('projectInput').value.trim();
-    $('projectForm').hidden = true;
-    $('projectBtn').hidden = false;
-    try {
-      if (project !== (state.roomDetail?.project || '')) {
-        await patchRoom({ project }, project ? `已归入项目「${project}」` : '已移回通用分组');
-      }
-    } finally {
-      savingProject = false;
-    }
-  }
-  $('projectForm').addEventListener('submit', (e) => { e.preventDefault(); commitProject(); });
-  $('projectInput').addEventListener('blur', commitProject);
-  $('projectInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      $('projectForm').hidden = true;
-      $('projectBtn').hidden = false;
-    }
-  });
-
-  // Topic inline edit
   $('topicBtn').addEventListener('click', () => {
     if (!state.roomDetail) return;
     $('topicBtn').hidden = true;
@@ -308,7 +260,6 @@ function wirePanel() {
     }
   });
 
-  // Autonomy & Lead Agent (orthogonal)
   $('autonomyFieldset').addEventListener('change', async (e) => {
     const inp = e.target;
     if (!inp || inp.name !== 'roomAutonomy' || !state.currentRoom) return;
@@ -321,11 +272,6 @@ function wirePanel() {
     await patchRoom({ lead_agent: lead }, lead ? `已指定主心骨 @${lead}` : '已清除主心骨指定');
   });
 
-  // Sub-room / Lifecycle / Admin buttons
-  $('newSubroomFromPanelBtn').addEventListener('click', () => {
-    const proj = (state.roomDetail?.project || '').trim();
-    if (proj) openNewSubroomDialog(proj);
-  });
   $('closeRoomBtn')?.addEventListener('click', openCloseRoomDialog);
   $('reopenRoomBtn')?.addEventListener('click', () => reopenRoom(state.currentRoom));
   $('clearRoomMsgsBtn').addEventListener('click', openClearRoomDialog);

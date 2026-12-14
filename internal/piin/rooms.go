@@ -9,11 +9,28 @@ import (
 	"strings"
 )
 
-// inferSubroomDefaultsTx inherits project, autonomy, and lead_agent at creation time from the
-// longest existing exact ancestor room (e.g. "piik-bod" or "piik-ui-docs" inherits from "piik-ui"
-// or "piik"). Inheriting autonomy & lead_agent ensures sub-rooms cannot weaken the project boundary.
+// inferSubroomDefaultsTx inherits project, autonomy, and lead_agent at creation time from
+// "<project>/main" (for canonical "<project>/<room>" rooms) or from the longest existing '-'
+// ancestor (for legacy flat room slugs). Inheriting autonomy & lead_agent ensures sub-rooms
+// cannot weaken the project's human-escalation boundary.
 func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAgent string) {
 	autonomy = AutonomyAskOnMajor
+	if proj, slug, ok := SplitRoom(name); ok {
+		if slug != MainRoomSlug {
+			var p, a, l string
+			if err := tx.QueryRow(`SELECT project, autonomy, lead_agent FROM rooms WHERE name = ?`, proj+"/"+MainRoomSlug).Scan(&p, &a, &l); err == nil {
+				a = NormalizeAutonomy(a)
+				if !ValidAutonomy(a) {
+					a = AutonomyAskOnMajor
+				}
+				if strings.TrimSpace(p) == "" {
+					p = titleCaseProject(proj)
+				}
+				return p, a, l
+			}
+		}
+		return titleCaseProject(proj), autonomy, ""
+	}
 	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
 		prefix := name[:idx]
 		var p, a, l string
@@ -28,8 +45,8 @@ func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAge
 	return "", autonomy, ""
 }
 
-// findRoomParent returns the longest existing '-' ancestor slug of name, or "" if none exists.
-func findRoomParent(name string, existing map[string]struct{}) string {
+// findLegacyParent returns the longest existing '-' ancestor slug for pre-v0.7 flat names.
+func findLegacyParent(name string, existing map[string]struct{}) string {
 	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
 		prefix := name[:idx]
 		if _, ok := existing[prefix]; ok {
@@ -37,6 +54,21 @@ func findRoomParent(name string, existing map[string]struct{}) string {
 		}
 	}
 	return ""
+}
+
+// findRoomParent returns "<project>/main" for canonical sub-rooms (when present in existing),
+// or falls back to longest existing '-' ancestor for pre-v0.7 flat slugs.
+func findRoomParent(name string, existing map[string]struct{}) string {
+	if IsCanonicalRoomName(name) {
+		p := RoomParent(name)
+		if p != "" {
+			if _, ok := existing[p]; ok {
+				return p
+			}
+		}
+		return ""
+	}
+	return findLegacyParent(name, existing)
 }
 
 func (s *Store) ensureRoomTx(tx *sql.Tx, name string) error {
@@ -477,7 +509,7 @@ func (s *Store) GetOverview(p *Principal) (OverviewResult, error) {
 	}
 
 	dRows, err := s.db.Query(fmt.Sprintf(`
-SELECT id, room, author, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
 FROM messages
 WHERE room IN (%s) AND kind = 'decision'
 ORDER BY id DESC
@@ -551,6 +583,9 @@ func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetai
 		return RoomDetail{}, err
 	}
 	if archived {
+		if IsMainRoom(room) {
+			return RoomDetail{}, fmt.Errorf("%w: cannot close project main room #%s", ErrInvalidInput, room)
+		}
 		var openAsks int64
 		if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks); err != nil {
 			return RoomDetail{}, err
@@ -579,12 +614,16 @@ func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetai
 }
 
 // CloseRoom atomically posts an optional closing decision summary to the room's parent (or targetRoom)
-// and archives the room. This preserves full searchable history while keeping active workspaces clean.
+// and archives the room. Retrying CloseRoom on an already-archived room is idempotent and never reposts
+// a duplicate closing decision. Closing a project's canonical "<project>/main" root room is forbidden.
 func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (CloseRoomResult, error) {
 	s.Touch(p)
 	room = strings.ToLower(strings.TrimSpace(room))
 	if !ValidRoomName(room) {
 		return CloseRoomResult{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
+	}
+	if IsMainRoom(room) {
+		return CloseRoomResult{}, fmt.Errorf("%w: cannot close project main room #%s", ErrInvalidInput, room)
 	}
 	if !p.HasRoomPerm(room, PermBoard) && !p.HasRoomPerm(room, PermAdmin) {
 		return CloseRoomResult{}, ErrForbidden
@@ -594,8 +633,11 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 		return CloseRoomResult{}, fmt.Errorf("%w: summary exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
 	}
 	dest := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(targetRoom, "#")))
-	if dest != "" && !ValidRoomName(dest) {
-		return CloseRoomResult{}, fmt.Errorf("%w: invalid target room %q", ErrInvalidInput, targetRoom)
+	if dest != "" {
+		dest = s.ResolveRoomAlias(dest)
+		if !ValidRoomName(dest) {
+			return CloseRoomResult{}, fmt.Errorf("%w: invalid target room %q", ErrInvalidInput, targetRoom)
+		}
 	}
 
 	tx, err := s.db.Begin()
@@ -608,8 +650,9 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 	if err != nil {
 		return CloseRoomResult{}, err
 	}
+	// Idempotent retry: already archived -> succeed without posting duplicate summary decision.
 	if detail.ArchivedAt != "" {
-		return CloseRoomResult{}, fmt.Errorf("%w: room #%s is already archived", ErrConflict, room)
+		return CloseRoomResult{Room: detail, AlreadyArchived: true}, nil
 	}
 	var openAsks int64
 	if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks); err != nil {
@@ -620,23 +663,29 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 	}
 
 	now := nowUTC()
-	var summaryMsg *Message
+	var (
+		summaryMsg *Message
+		destLead   string
+	)
 	if cleanSummary != "" {
 		if dest == "" {
-			// Infer parent room from existing rooms inside the transaction.
-			rRows, err := tx.Query(`SELECT name FROM rooms`)
-			if err != nil {
-				return CloseRoomResult{}, err
-			}
-			existing := make(map[string]struct{})
-			for rRows.Next() {
-				var rn string
-				if rRows.Scan(&rn) == nil {
-					existing[rn] = struct{}{}
+			if IsCanonicalRoomName(room) {
+				dest = RoomParent(room)
+			} else {
+				rRows, err := tx.Query(`SELECT name FROM rooms`)
+				if err != nil {
+					return CloseRoomResult{}, err
 				}
+				existing := make(map[string]struct{})
+				for rRows.Next() {
+					var rn string
+					if rRows.Scan(&rn) == nil {
+						existing[rn] = struct{}{}
+					}
+				}
+				_ = rRows.Close()
+				dest = findLegacyParent(room, existing)
 			}
-			_ = rRows.Close()
-			dest = findRoomParent(room, existing)
 		}
 		if dest == "" || dest == room {
 			return CloseRoomResult{}, fmt.Errorf("%w: target room required when posting a closing summary from root room #%s", ErrInvalidInput, room)
@@ -651,13 +700,14 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 		if destDetail.ArchivedAt != "" {
 			return CloseRoomResult{}, fmt.Errorf("%w: target room #%s is archived", ErrConflict, dest)
 		}
+		destLead = destDetail.LeadAgent
 
 		mentions := extractMentions(cleanSummary)
 		mentionsJSON, _ := json.Marshal(mentions)
 		res, err := tx.Exec(`
-INSERT INTO messages (room, author, kind, body, mentions_json, file_ids_json, created_at)
-VALUES (?, ?, ?, ?, ?, '[]', ?)
-`, dest, p.Name, KindDecision, cleanSummary, string(mentionsJSON), now)
+INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, '[]', ?)
+`, dest, p.Name, p.Role, KindDecision, cleanSummary, string(mentionsJSON), now)
 		if err != nil {
 			return CloseRoomResult{}, err
 		}
@@ -669,13 +719,14 @@ VALUES (?, ?, ?, ?, ?, '[]', ?)
 			return CloseRoomResult{}, err
 		}
 		summaryMsg = &Message{
-			ID:        msgID,
-			Room:      dest,
-			Author:    p.Name,
-			Kind:      KindDecision,
-			Body:      cleanSummary,
-			Mentions:  mentions,
-			CreatedAt: now,
+			ID:         msgID,
+			Room:       dest,
+			Author:     p.Name,
+			AuthorRole: p.Role,
+			Kind:       KindDecision,
+			Body:       cleanSummary,
+			Mentions:   mentions,
+			CreatedAt:  now,
 		}
 	}
 
@@ -688,7 +739,7 @@ VALUES (?, ?, ?, ?, ?, '[]', ?)
 		return CloseRoomResult{}, err
 	}
 	if summaryMsg != nil {
-		s.publish(Event{Type: "message", Room: dest, Message: summaryMsg})
+		s.publish(Event{Type: "message", Room: dest, RoomLead: destLead, Message: summaryMsg})
 	}
 	s.publish(Event{Type: "room", Room: room, RoomInfo: &detail})
 	return CloseRoomResult{Room: detail, SummaryMessage: summaryMsg}, nil

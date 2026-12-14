@@ -1,10 +1,11 @@
-// Left navigation rail (unified Inbox row, collapsible project groups) and Ctrl/Cmd+K switcher + search.
+// Left navigation rail (BoA-first project hierarchy, # main pinned first) and unified single-box Ctrl/Cmd+K switcher & search.
 
 import {
-  $, state, caps, projectSlug, saveCollapsedGroups, totalOpenAsks, api, closeSheet
+  $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
+  projectSlug, splitRoom, isMainRoom, formatRoomLabel, saveCollapsedGroups, totalOpenAsks, api, closeSheet
 } from './state.js';
 import { esc, icon, stripMd, formatTime, setHTMLIfChanged } from './markdown.js';
-import { openNewRoomDialog, openNewSubroomDialog } from './dialogs.js';
+import { openNewProjectDialog, openNewSubroomDialog } from './dialogs.js';
 
 let hooks = {};
 let searchTimer = null;
@@ -15,36 +16,68 @@ export function initNav(h) {
   wireNav();
 }
 
-export function renderProjectDatalist() {
-  const dl = $('projectDatalist');
-  const projects = [...new Set((state.rooms || []).map(r => (r.project || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  if (dl) {
-    setHTMLIfChanged(dl, projects.map(p => `<option value="${esc(p)}"></option>`).join(''));
+function projectGroupKey(room, byName) {
+  const sp = splitRoom(room.name);
+  if (sp) return sp.project;
+  const direct = (room.project || '').trim();
+  if (direct) return projectSlug(direct);
+  if (room.parent && byName.has(room.parent)) {
+    const p = byName.get(room.parent);
+    const psp = splitRoom(p.name);
+    if (psp) return psp.project;
+    if ((p.project || '').trim()) return projectSlug(p.project);
   }
+  return '';
+}
+
+function projectDisplayLabel(slugKey, roomsInGroup) {
+  if (!slugKey) return '通用';
+  if (slugKey === DEFAULT_PROJECT_SLUG) return DEFAULT_PROJECT_NAME;
+  const mainRoom = roomsInGroup.find(r => isMainRoom(r.name) && (r.project || '').trim());
+  if (mainRoom) return mainRoom.project.trim();
+  const anyNamed = roomsInGroup.find(r => (r.project || '').trim());
+  if (anyNamed) return anyNamed.project.trim();
+  return slugKey;
+}
+
+export function renderProjectPresets() {
+  const active = (state.rooms || []).filter(r => !r.archived_at);
+  const byName = new Map(active.map(r => [r.name, r]));
+  const projMap = new Map(); // slug -> display label
+  for (const r of active) {
+    const key = projectGroupKey(r, byName);
+    if (!key) continue;
+    if (!projMap.has(key)) projMap.set(key, []);
+    projMap.get(key).push(r);
+  }
+  const projectEntries = Array.from(projMap.entries())
+    .map(([slug, list]) => ({ slug, label: projectDisplayLabel(slug, list) }))
+    .sort((a, b) => {
+      if (a.slug === DEFAULT_PROJECT_SLUG) return -1;
+      if (b.slug === DEFAULT_PROJECT_SLUG) return 1;
+      return a.label.localeCompare(b.label);
+    });
+
   const presets = $('tokenRoomPresets');
   if (presets) {
-    const base = [
-      { pat: '*', label: '全部房间 (*)' },
-      { pat: 'feedback', label: '外部机器人 (feedback)' },
-      { pat: 'coop-*', label: '同事协作 (coop-*)' }
-    ];
-    for (const p of projects) {
-      const slug = projectSlug(p);
-      const pat = `${slug}, ${slug}-*`;
-      if (slug && !base.some(b => b.pat === pat)) {
-        base.push({ pat, label: `${p} (${slug}, ${slug}-*)` });
+    const base = [{ pat: '*', label: '全部项目 (*)' }];
+    for (const p of projectEntries) {
+      if (p.slug === DEFAULT_PROJECT_SLUG) {
+        base.push({ pat: `${p.slug}/main:read`, label: `${p.label} 公告只读 (${p.slug}/main:read)` });
+      } else {
+        base.push({ pat: `${p.slug}/*, boa/main:read`, label: `${p.label} (${p.slug}/*)` });
       }
     }
     setHTMLIfChanged(presets, base.map(b =>
       `<button type="button" class="btn btn-sm btn-ghost" data-room-preset="${esc(b.pat)}">${esc(b.label)}</button>`
     ).join(''));
   }
+
   const projSel = $('inviteProjectSelect');
   if (projSel && document.activeElement !== projSel) {
     const cur = projSel.value;
-    const html = `<option value="">按房间手动配置 / 全部 (*)</option>` +
-      projects.map(p => `<option value="${esc(projectSlug(p))}">${esc(p)} (${esc(projectSlug(p))}, ${esc(projectSlug(p))}-*)</option>`).join('') +
-      `<option value="__feedback__">外部机器人隔离室 (feedback)</option>`;
+    const html = `<option value="">全部项目 (*) 或手动填写</option>` +
+      projectEntries.map(p => `<option value="${esc(p.slug)}">${esc(p.label)} (${esc(p.slug)}/*)</option>`).join('');
     setHTMLIfChanged(projSel, html);
     if (cur) projSel.value = cur;
   }
@@ -68,54 +101,39 @@ export function renderNav() {
     unreadDot.hidden = !(askTotal === 0 && unreadTotal > 0);
   }
 
-  const byName = new Map((state.rooms || []).map(r => [r.name, r]));
-  const effectiveProject = (r) => {
-    const direct = (r.project || '').trim();
-    if (direct) return direct;
-    if (r.parent && byName.has(r.parent)) return (byName.get(r.parent).project || '').trim();
-    return '';
-  };
+  const activeRooms = (state.rooms || []).filter(r => !r.archived_at);
+  const archivedRooms = (state.rooms || []).filter(r => Boolean(r.archived_at));
+  const byName = new Map(activeRooms.map(r => [r.name, r]));
 
-  // Order channels inside a Discord/Slack-style section: root channels first, each immediately followed by its sub-channels.
-  const orderSectionRooms = (list, groupProject) => {
-    const inGroup = new Set(list.map(r => r.name));
-    const pSlug = projectSlug(groupProject);
-    const rankRoot = (x) => (pSlug && x.name === pSlug ? 0 : 1);
-    const cmp = (a, b) => {
-      if (rankRoot(a) !== rankRoot(b)) return rankRoot(a) - rankRoot(b);
+  const orderSectionRooms = (list, projSlugKey) => {
+    const rank = (r) => {
+      if (isMainRoom(r.name)) return 0;
+      if (projSlugKey && r.name === projSlugKey) return 0;
+      return 1;
+    };
+    const sorted = list.slice().sort((a, b) => {
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
       return (b.last_message_id - a.last_message_id) || a.name.localeCompare(b.name);
-    };
-    const roots = list.filter(r => !r.parent || !inGroup.has(r.parent)).sort(cmp);
-    const childrenByParent = new Map();
-    for (const r of list) {
-      if (r.parent && inGroup.has(r.parent)) {
-        if (!childrenByParent.has(r.parent)) childrenByParent.set(r.parent, []);
-        childrenByParent.get(r.parent).push(r);
-      }
-    }
-    const ordered = [];
-    const visit = (room, isSub) => {
-      ordered.push({ room, isSub });
-      const kids = (childrenByParent.get(room.name) || []).slice().sort(cmp);
-      for (const kid of kids) visit(kid, true);
-    };
-    for (const root of roots) visit(root, false);
-    return ordered;
+    });
+    const hasMain = sorted.some(r => rank(r) === 0);
+    return sorted.map(room => ({ room, isSub: hasMain && rank(room) > 0 }));
   };
 
-  const renderRoomItem = (r, groupProject = '', isSub = false) => {
+  const renderRoomItem = (r, projSlugKey = '', isSub = false, isArchived = false) => {
     const isCurrent = state.view === 'room' && r.name === state.currentRoom;
-    const slug = (isSub && r.parent) ? r.parent : (groupProject ? projectSlug(groupProject) : (r.parent || ''));
-    const hasPrefix = slug && r.name.startsWith(`${slug}-`) && r.name.length > slug.length + 1;
-    const prefixGlyph = `<span class="room-hash" aria-hidden="true">#</span>`;
-    const nameHTML = hasPrefix
-      ? (isSub
-          ? `<span class="room-slug">${esc(r.name.slice(slug.length + 1))}</span>`
-          : `<span class="room-slug"><span class="room-prefix">${esc(slug)}-</span>${esc(r.name.slice(slug.length + 1))}</span>`)
-      : `<span class="room-slug">${esc(r.name)}</span>`;
+    const sp = splitRoom(r.name);
+    let displaySlug = r.name;
+    if (isArchived && sp) {
+      displaySlug = `${r.project || sp.project}/${sp.slug}`;
+    } else if (sp) {
+      displaySlug = sp.slug;
+    } else if (projSlugKey && r.name.startsWith(`${projSlugKey}-`) && r.name.length > projSlugKey.length + 1) {
+      displaySlug = r.name.slice(projSlugKey.length + 1);
+    }
+
     const badges = [];
     const srBits = [];
-    if (r.read_only) {
+    if (r.read_only && !r.archived_at) {
       badges.push(`<span class="pill pill-xs">只读</span>`);
       srBits.push('只读');
     }
@@ -127,37 +145,35 @@ export function renderNav() {
       badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
       srBits.push(`${r.unread_count} 条未读`);
     }
+    const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
-      <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="#${esc(r.name)}${r.topic ? ' · ' + esc(r.topic) : ''}">
-        <span class="room-left">${prefixGlyph}${nameHTML}</span>
+      <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="${esc(labelTitle)}${r.topic ? ' · ' + esc(r.topic) : ''}">
+        <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span></span>
         ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
         ${srBits.length ? `<span class="sr-only">${esc(srBits.join('，'))}</span>` : ''}
       </button>
     `;
   };
 
-  const activeRooms = (state.rooms || []).filter(r => !r.archived_at);
-  const archivedRooms = (state.rooms || []).filter(r => Boolean(r.archived_at));
   const wasArchivedOpen = Boolean($('roomsList')?.querySelector('.archived-drawer')?.open);
   const viewingArchived = archivedRooms.some(r => state.view === 'room' && r.name === state.currentRoom);
 
   let roomsHTML = '';
   if (activeRooms.length === 0 && archivedRooms.length === 0) {
-    roomsHTML = `<div class="nav-empty">暂无房间，点上方「+」新建</div>`;
+    roomsHTML = `<div class="nav-empty">暂无项目，点上方「+」新建</div>`;
   } else {
-    const hasProjects = activeRooms.some(r => effectiveProject(r) !== '');
     if (activeRooms.length === 0) {
       roomsHTML = `<div class="nav-empty">当前没有活跃房间</div>`;
-    } else if (!hasProjects) {
-      roomsHTML = orderSectionRooms(activeRooms, '').map(({ room, isSub }) => renderRoomItem(room, '', isSub)).join('');
     } else {
       const groups = new Map();
       for (const r of activeRooms) {
-        const key = effectiveProject(r) || '';
+        const key = projectGroupKey(r, byName) || '';
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(r);
       }
       const keys = Array.from(groups.keys()).sort((a, b) => {
+        if (a === DEFAULT_PROJECT_SLUG) return -1;
+        if (b === DEFAULT_PROJECT_SLUG) return 1;
         if (!a) return 1;
         if (!b) return -1;
         return a.localeCompare(b);
@@ -166,7 +182,9 @@ export function renderNav() {
       roomsHTML = keys.map(k => {
         const gKey = k || '__general__';
         const collapsed = state.collapsedGroups.has(gKey);
-        const ordered = orderSectionRooms(groups.get(k), k);
+        const rawList = groups.get(k);
+        const label = projectDisplayLabel(k, rawList);
+        const ordered = orderSectionRooms(rawList, k);
         const list = ordered.map(x => x.room);
         const gAsks = list.reduce((s, x) => s + (x.open_questions || 0), 0);
         const gUnread = list.reduce((s, x) => s + ((state.view === 'room' && x.name === state.currentRoom) ? 0 : (x.unread_count || 0)), 0);
@@ -178,7 +196,7 @@ export function renderNav() {
         ` : '';
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
-            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" aria-label="在 ${esc(k)} 下新建子房间" title="在「${esc(k)}」下新建子房间">
+            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="在 ${esc(label)} 下新建子房间" title="在「${esc(label)}」下新建子房间">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             </button>
           </span>
@@ -188,13 +206,13 @@ export function renderNav() {
             <div class="room-group-head">
               <button type="button" class="room-group-toggle" data-toggle-group="${esc(gKey)}" aria-expanded="${collapsed ? 'false' : 'true'}">
                 <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg>
-                <span class="room-group-label">${esc(k || '通用')}</span>
+                <span class="room-group-label">${esc(label)}</span>
                 ${foldedBadges}
               </button>
               ${actions}
             </div>
             <div class="room-group-list" ${collapsed ? 'hidden' : ''}>
-              ${ordered.map(({ room, isSub }) => renderRoomItem(room, k, isSub)).join('')}
+              ${ordered.map(({ room, isSub }) => renderRoomItem(room, k, isSub, false)).join('')}
             </div>
           </div>
         `;
@@ -204,7 +222,7 @@ export function renderNav() {
       const archItems = archivedRooms
         .slice()
         .sort((a, b) => (b.archived_at || '').localeCompare(a.archived_at || '') || a.name.localeCompare(b.name))
-        .map(r => renderRoomItem(r, '', false))
+        .map(r => renderRoomItem(r, '', false, true))
         .join('');
       roomsHTML += `
         <details class="archived-drawer" ${(wasArchivedOpen || viewingArchived) ? 'open' : ''}>
@@ -215,36 +233,23 @@ export function renderNav() {
     }
   }
   setHTMLIfChanged($('roomsList'), roomsHTML);
-  renderProjectDatalist();
+  renderProjectPresets();
 }
 
-// --- Quick Switcher + Cross-Room Search (Ctrl/Cmd+K) ---
+// --- Unified Single-Box Quick Switcher & Cross-Room Search (Ctrl/Cmd+K) ---
 
-export function openQuickSwitcher(initialTab = 'rooms') {
+export function openQuickSwitcher() {
   const dlg = $('quickSwitchDlg');
   if (!dlg) return;
-  state.qsTab = initialTab;
   state.qsIdx = 0;
   state.qsSearchHits = [];
+  state.qsSearchBusy = false;
   $('qsInput').value = '';
-  syncQsTabs();
+  const decToggle = $('qsDecToggle');
+  if (decToggle) decToggle.setAttribute('aria-pressed', String(state.qsDecisionsOnly));
   renderQuickSwitcher();
   if (!dlg.open) dlg.showModal();
   $('qsInput').focus();
-}
-
-function syncQsTabs() {
-  document.querySelectorAll('[data-qs-tab]').forEach(btn => {
-    btn.setAttribute('aria-pressed', String(btn.dataset.qsTab === state.qsTab));
-  });
-  const decToggle = $('qsDecToggle');
-  if (decToggle) {
-    decToggle.hidden = state.qsTab !== 'search';
-    decToggle.setAttribute('aria-pressed', String(state.qsDecisionsOnly));
-  }
-  $('qsInput').placeholder = state.qsTab === 'search'
-    ? '搜索跨房间消息或历史决议，Enter 跳转…'
-    : '输入房间名、项目或主题快速切换（2字以上自动搜消息）…';
 }
 
 function rankedRooms(q) {
@@ -286,23 +291,19 @@ function scheduleQuickSearch() {
         renderQuickSwitcher();
       }
     }
-  }, 200);
+  }, 180);
 }
 
 export function renderQuickSwitcher() {
   const q = ($('qsInput')?.value || '').trim().toLowerCase();
   const items = [];
-  if (state.qsTab === 'rooms') {
+  if (!state.qsDecisionsOnly || q.length < 2) {
     for (const r of rankedRooms(q)) {
       items.push({ type: 'room', room: r });
     }
-    if (q.length >= 2) {
-      for (const m of state.qsSearchHits.slice(0, 6)) {
-        items.push({ type: 'msg', msg: m });
-      }
-    }
-  } else {
-    for (const m of state.qsSearchHits) {
+  }
+  if (q.length >= 2) {
+    for (const m of state.qsSearchHits.slice(0, state.qsDecisionsOnly ? 12 : 8)) {
       items.push({ type: 'msg', msg: m });
     }
   }
@@ -312,9 +313,7 @@ export function renderQuickSwitcher() {
   if (items.length === 0) {
     const emptyText = state.qsSearchBusy
       ? '正在搜索历史消息…'
-      : (state.qsTab === 'search'
-          ? (q.length < 2 ? '输入至少 2 个字符搜索全站历史消息与决议' : '没有匹配的历史消息')
-          : '没有匹配的房间');
+      : (q.length >= 2 ? '没有匹配的房间或消息' : '暂无房间');
     html = `<div class="qs-empty">${emptyText}</div>`;
   } else {
     let addedMsgHeader = false;
@@ -324,9 +323,8 @@ export function renderQuickSwitcher() {
         return `
           <button type="button" class="qs-item" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
-              <strong>#${esc(r.name)}</strong>
+              <strong>${esc(formatRoomLabel(r.name, r.project || ''))}</strong>
               ${r.archived_at ? `<span class="pill pill-xs">已归档</span>` : ''}
-              ${r.project ? `<span class="pill pill-xs">${esc(r.project)}</span>` : ''}
               ${r.topic ? `<span class="qs-sub">${esc(r.topic)}</span>` : ''}
             </span>
             <span class="room-badges">
@@ -337,14 +335,14 @@ export function renderQuickSwitcher() {
         `;
       }
       const m = it.msg;
-      const head = (!addedMsgHeader && state.qsTab === 'rooms')
-        ? (addedMsgHeader = true, `<div class="qs-sec-head">匹配消息</div>`)
+      const head = !addedMsgHeader
+        ? (addedMsgHeader = true, `<div class="qs-sec-head">${state.qsDecisionsOnly ? '匹配决议' : '匹配消息'}</div>`)
         : '';
       return `${head}
         <button type="button" class="qs-item qs-item-msg" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-jump-room="${esc(m.room)}" data-qs-jump-msg="${m.id}">
           <span class="qs-item-main">
             <span class="qs-msg-meta">
-              <strong>#${esc(m.room)}</strong> · ${esc(m.author)} · ${formatTime(m.created_at)}
+              <strong>${esc(formatRoomLabel(m.room))}</strong> · ${esc(m.author)} · ${formatTime(m.created_at)}
               ${m.kind === 'decision' ? `<span class="pill pill-dec pill-xs">决议</span>` : ''}
               ${m.kind === 'ask_human' ? `<span class="pill pill-ask pill-xs">提问</span>` : ''}
             </span>
@@ -353,6 +351,9 @@ export function renderQuickSwitcher() {
         </button>
       `;
     }).join('');
+    if (q.length >= 2 && state.qsSearchBusy && !addedMsgHeader) {
+      html += `<div class="qs-sec-head">正在搜索消息…</div>`;
+    }
   }
   $('qsList').innerHTML = html;
   if (items.length > 0) {
@@ -369,7 +370,7 @@ function wireNav() {
   });
   $('newRoomBtn').addEventListener('click', () => {
     closeSheet(false);
-    openNewRoomDialog();
+    openNewProjectDialog();
   });
 
   $('roomsList').addEventListener('click', (e) => {
@@ -385,7 +386,7 @@ function wireNav() {
     const subBtn = e.target.closest('[data-new-subroom]');
     if (subBtn) {
       closeSheet(false);
-      openNewSubroomDialog(subBtn.dataset.newSubroom);
+      openNewSubroomDialog(subBtn.dataset.newSubroom, subBtn.dataset.newSubroomLabel || subBtn.dataset.newSubroom);
       return;
     }
     const btn = e.target.closest('[data-room]');
@@ -394,21 +395,12 @@ function wireNav() {
     hooks.selectRoom?.(btn.dataset.room);
   });
 
-  // Quick Switcher & Search events
-  $('quickSwitchBtn').addEventListener('click', () => openQuickSwitcher('rooms'));
-  document.querySelectorAll('[data-qs-tab]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.qsTab = btn.dataset.qsTab;
-      state.qsIdx = 0;
-      syncQsTabs();
-      if (state.qsTab === 'search') scheduleQuickSearch();
-      else renderQuickSwitcher();
-      $('qsInput').focus();
-    });
-  });
+  $('quickSwitchBtn').addEventListener('click', () => openQuickSwitcher());
   $('qsDecToggle')?.addEventListener('click', () => {
     state.qsDecisionsOnly = !state.qsDecisionsOnly;
-    syncQsTabs();
+    $('qsDecToggle').setAttribute('aria-pressed', String(state.qsDecisionsOnly));
+    state.qsIdx = 0;
+    renderQuickSwitcher();
     scheduleQuickSearch();
     $('qsInput').focus();
   });

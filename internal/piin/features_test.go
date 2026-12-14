@@ -322,8 +322,8 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatalf("unexpected search results: %+v", searchResp)
 	}
 
-	// REST /api/wait returns unread message for owner immediately and advances cursor.
-	code, rawWait := reqJSON(http.MethodGet, "/api/wait?rooms=uav&timeout=1", ownerTok, nil)
+	// REST /api/wait with mode=all returns unread message for owner immediately and advances cursor.
+	code, rawWait := reqJSON(http.MethodGet, "/api/wait?rooms=uav&mode=all&timeout=1", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("wait failed: %d %s", code, rawWait)
 	}
@@ -834,14 +834,14 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 		t.Fatalf("expected /api/search to still find text inside archived room, got %s", searchRaw)
 	}
 
-	// 5. Decoupled binary attachment expiration on archived room frees disk blob & quota while keeping text + filename stub!
-	oldArch := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
-	if _, err := store.db.Exec(`UPDATE rooms SET archived_at = ? WHERE name = 'piik-webrtc'`, oldArch); err != nil {
-		t.Fatalf("backdate archived_at: %v", err)
+	// 5. Decoupled binary attachment expiration frees disk blob & quota while keeping text + filename stub!
+	oldCreated := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	if _, err := store.db.Exec(`UPDATE attachments SET created_at = ? WHERE id = ?`, oldCreated, att.ID); err != nil {
+		t.Fatalf("backdate attachment created_at: %v", err)
 	}
-	rep, err := store.Prune(PruneOptions{ArchivedAttachmentsOlderThan: 24 * time.Hour})
+	rep, err := store.Prune(PruneOptions{AttachmentsOlderThan: 24 * time.Hour})
 	if err != nil {
-		t.Fatalf("Prune archived attachments: %v", err)
+		t.Fatalf("Prune aged attachments: %v", err)
 	}
 	if rep.ExpiredAttachments != 1 || rep.FreedBytes != att.SizeBytes {
 		t.Fatalf("expected 1 expired attachment freeing %d bytes, got %+v", att.SizeBytes, rep)

@@ -1,7 +1,7 @@
-// Composer with per-room draft isolation (fixes D1), room-pinned uploads,
-// clean ask reply/clarify bar, @mention/@all autocomplete, and quick nudges.
+// Composer with per-room draft isolation, room-pinned uploads, quiet decision toggle,
+// ask reply/clarify bar, delivery_hint toast feedback, and @mention/@all autocomplete.
 
-import { $, NUDGES, state, caps, isCoarsePointer, api, toast } from './state.js';
+import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
 import { esc, icon, stripMd, colorFor, formatSize } from './markdown.js';
 import { updateMessageInStore } from './store.js';
 import { ingestLiveMessage, patchMessageNode } from './timeline.js';
@@ -14,10 +14,9 @@ export function initComposer(h) {
   wireComposer();
 }
 
-// D1 FIX: Save and restore composer state per room so drafts & uploads NEVER leak across rooms!
 export function saveRoomDraft(room) {
   if (!room) return;
-  const kind = document.querySelector('input[name="msgKind"]:checked')?.value || 'chat';
+  const kind = state.composerKind || 'chat';
   const text = $('msgInput')?.value || '';
   if (!text && state.pendingFiles.length === 0 && !state.resolvesID && kind === 'chat') {
     state.drafts.delete(room);
@@ -38,9 +37,7 @@ export function restoreRoomDraft(room) {
   state.pendingFiles = d?.pendingFiles ? d.pendingFiles.slice() : [];
   state.resolvesID = d?.resolvesID || 0;
   state.resolvesMeta = d?.resolvesMeta ? { ...d.resolvesMeta } : null;
-  const targetKind = d?.kind || 'chat';
-  const radio = document.querySelector(`input[name="msgKind"][value="${targetKind}"]`) || $('kindChat');
-  if (radio) radio.checked = true;
+  state.composerKind = d?.kind || 'chat';
   closeMentionMenu();
   autoGrowInput();
   renderPendingFiles();
@@ -85,8 +82,8 @@ export function syncComposerAccess() {
     ? '发消息 · @ 提及成员或 @all · 可粘贴或拖入文件'
     : '你在该房间仅有只读权限（可阅读消息与接收 @all）';
   if ($('attachBtn')) $('attachBtn').disabled = !canPost;
-  if ($('nudgeBtn')) $('nudgeBtn').disabled = !canPost;
-  if ($('kindFieldset')) $('kindFieldset').disabled = !canPost;
+  if ($('decisionToggleBtn')) $('decisionToggleBtn').disabled = !canPost;
+  if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
 }
 
@@ -102,11 +99,16 @@ export function syncSendState() {
 }
 
 export function syncComposerMode() {
-  const kind = document.querySelector('input[name="msgKind"]:checked')?.value || 'chat';
+  const kind = state.composerKind || 'chat';
   $('composerBox').classList.toggle('mode-decision', kind === 'decision');
+  if ($('decisionToggleBtn')) $('decisionToggleBtn').setAttribute('aria-pressed', String(kind === 'decision'));
+  if ($('askToggleBtn')) $('askToggleBtn').setAttribute('aria-pressed', String(kind === 'ask_human'));
   if (kind === 'decision') {
     $('sendLabel').className = '';
     $('sendLabel').textContent = '记为决议';
+  } else if (kind === 'ask_human') {
+    $('sendLabel').className = '';
+    $('sendLabel').textContent = '提交提问';
   } else {
     $('sendLabel').className = 'sr-only';
     $('sendLabel').textContent = '发送';
@@ -148,14 +150,12 @@ export function renderResolvingBar() {
     $('resolvingQuote').textContent = stripMd(state.resolvesMeta.body);
     const toggleBtn = $('toggleResolveModeBtn');
     if (toggleBtn) toggleBtn.textContent = willResolve ? '改为仅追问' : '改为并解决';
-    $('kindChat').checked = true;
+    state.composerKind = 'chat';
     syncComposerMode();
   } else {
     $('resolvingBar').hidden = true;
   }
 }
-
-// --- Room-pinned file uploads (never leak if user switches rooms mid-upload!) ---
 
 export function uploadFiles(fileList) {
   if (!state.currentRoom || !fileList?.length) return;
@@ -179,14 +179,13 @@ async function performUpload(item) {
   try {
     const fd = new FormData();
     fd.append('file', item.file, item.name);
-    const meta = await api(`/api/rooms/${encodeURIComponent(item.room)}/files`, { method: 'POST', body: fd });
+    const meta = await api(roomApi(item.room, '/files'), { method: 'POST', body: fd });
     item.status = 'ready';
     item.meta = meta;
   } catch (err) {
     item.status = 'failed';
     toast(`上传 ${item.name} 失败：${err.message}`);
   }
-  // Keep draft map synchronized whether user stayed in item.room or switched away!
   const draft = state.drafts.get(item.room);
   if (draft) {
     const idx = draft.pendingFiles.findIndex(f => f.tempId === item.tempId);
@@ -208,7 +207,7 @@ export async function sendMessage() {
   const ready = state.pendingFiles.filter(f => f.status === 'ready' && f.room === room);
   if (!body && ready.length === 0) return;
 
-  const kind = document.querySelector('input[name="msgKind"]:checked')?.value || 'chat';
+  const kind = state.composerKind || 'chat';
   const willResolve = Boolean(state.resolvesID > 0 && state.resolvesMeta?.resolveOnSend !== false);
   const payload = { body, kind };
   if (ready.length > 0) payload.file_ids = ready.map(f => f.meta.id);
@@ -220,14 +219,14 @@ export async function sendMessage() {
   $('sendBtn').disabled = true;
   $('msgInput').readOnly = true;
   try {
-    const msg = await api(`/api/rooms/${encodeURIComponent(room)}/messages`, { method: 'POST', json: payload });
+    const msg = await api(roomApi(room, '/messages'), { method: 'POST', json: payload });
     if (state.currentRoom === room) {
       $('msgInput').value = '';
       autoGrowInput();
       state.pendingFiles = state.pendingFiles.filter(f => !sentTempIds.has(f.tempId));
       state.resolvesID = 0;
       state.resolvesMeta = null;
-      $('kindChat').checked = true;
+      state.composerKind = 'chat';
       saveRoomDraft(room);
       renderPendingFiles();
       renderResolvingBar();
@@ -235,8 +234,10 @@ export async function sendMessage() {
       closeMentionMenu();
       ingestLiveMessage(msg, true);
     } else {
-      // User switched rooms mid-send: clear ONLY the sent room's draft, leave active room untouched!
       state.drafts.delete(room);
+    }
+    if (msg.delivery_hint) {
+      toast(msg.delivery_hint, 4800);
     }
     if (resolvedTarget > 0) {
       const orig = state.messages.find(m => m.id === resolvedTarget && m.room === room) || state.openQuestions.find(q => q.id === resolvedTarget);
@@ -462,20 +463,16 @@ function wireComposer() {
     renderResolvingBar();
   });
 
-  $('kindFieldset').addEventListener('change', () => {
+  $('decisionToggleBtn')?.addEventListener('click', () => {
+    state.composerKind = state.composerKind === 'decision' ? 'chat' : 'decision';
     syncComposerMode();
     saveRoomDraft(state.currentRoom);
+    $('msgInput').focus();
   });
-
-  $('nudgePopover').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-nudge]');
-    if (!btn) return;
-    $('nudgePopover').hidePopover();
-    const ta = $('msgInput');
-    ta.value = NUDGES[btn.dataset.nudge] || '';
-    autoGrowInput();
-    syncSendState();
+  $('askToggleBtn')?.addEventListener('click', () => {
+    state.composerKind = state.composerKind === 'ask_human' ? 'chat' : 'ask_human';
+    syncComposerMode();
     saveRoomDraft(state.currentRoom);
-    ta.focus();
+    $('msgInput').focus();
   });
 }

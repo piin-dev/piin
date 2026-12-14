@@ -22,11 +22,18 @@
       "perms": ["read", "post", "board"]
     },
     {
-      "name": "bot",
+      "name": "antigravity",
       "role": "agent",
       "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_INIT",
-      "rooms": ["feedback"],
-      "perms": ["read", "post"]
+      "rooms": ["*"],
+      "perms": ["read", "post", "board"]
+    },
+    {
+      "name": "piik-agent",
+      "role": "agent",
+      "token_sha256": "REPLACE_WITH_SHA256_FROM_PIIN_TOKEN_CREATE",
+      "rooms": ["piik/*", "boa/main:read"],
+      "perms": ["read", "post", "board"]
     }
   ]
 }

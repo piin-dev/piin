@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"strings"
 	"sync/atomic"
 )
 
@@ -57,26 +58,36 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("GET /{$}", a.handleIndex)
 	mux.HandleFunc("GET /assets/{file}", a.handleAsset)
 
-	// Rooms, Overview & Presence
+	// Rooms, Overview & Presence (primary canonical two-segment routes + legacy single-segment alias routes)
 	mux.HandleFunc("GET /api/me", a.requireAuth(a.handleMe))
 	mux.HandleFunc("GET /api/rooms", a.requireAuth(a.handleListRooms))
 	mux.HandleFunc("POST /api/rooms", a.requireAuth(a.handleCreateRoom))
+	mux.HandleFunc("PATCH /api/rooms/{project}/{room}", a.requireAuth(a.handleUpdateRoom))
 	mux.HandleFunc("PATCH /api/rooms/{room}", a.requireAuth(a.handleUpdateRoom))
+	mux.HandleFunc("POST /api/rooms/{project}/{room}/archive", a.requireAuth(a.handleArchiveRoom))
 	mux.HandleFunc("POST /api/rooms/{room}/archive", a.requireAuth(a.handleArchiveRoom))
+	mux.HandleFunc("POST /api/rooms/{project}/{room}/close", a.requireAuth(a.handleCloseRoom))
 	mux.HandleFunc("POST /api/rooms/{room}/close", a.requireAuth(a.handleCloseRoom))
+	mux.HandleFunc("DELETE /api/rooms/{project}/{room}", a.requireAdmin(a.handleDeleteRoom))
 	mux.HandleFunc("DELETE /api/rooms/{room}", a.requireAdmin(a.handleDeleteRoom))
 	mux.HandleFunc("GET /api/overview", a.requireAuth(a.handleOverview))
 
 	// Messages, Read Cursor, Whiteboard, Search & Attachments
+	mux.HandleFunc("GET /api/rooms/{project}/{room}/messages", a.requireAuth(a.handleReadMessages))
 	mux.HandleFunc("GET /api/rooms/{room}/messages", a.requireAuth(a.handleReadMessages))
+	mux.HandleFunc("POST /api/rooms/{project}/{room}/messages", a.requireAuth(a.handlePostMessage))
 	mux.HandleFunc("POST /api/rooms/{room}/messages", a.requireAuth(a.handlePostMessage))
+	mux.HandleFunc("DELETE /api/rooms/{project}/{room}/messages", a.requireAdmin(a.handleClearRoomMessages))
 	mux.HandleFunc("DELETE /api/rooms/{room}/messages", a.requireAdmin(a.handleClearRoomMessages))
+	mux.HandleFunc("POST /api/rooms/{project}/{room}/read", a.requireAuth(a.handleMarkRead))
 	mux.HandleFunc("POST /api/rooms/{room}/read", a.requireAuth(a.handleMarkRead))
+	mux.HandleFunc("PUT /api/rooms/{project}/{room}/board", a.requireAuth(a.handleUpdateBoard))
 	mux.HandleFunc("PUT /api/rooms/{room}/board", a.requireAuth(a.handleUpdateBoard))
 	mux.HandleFunc("PATCH /api/messages/{id}", a.requireAuth(a.handleEditMessage))
 	mux.HandleFunc("DELETE /api/messages/{id}", a.requireAuth(a.handleDeleteMessage))
 	mux.HandleFunc("POST /api/messages/{id}/resolve", a.requireAuth(a.handleResolveMessage))
 	mux.HandleFunc("GET /api/search", a.requireAuth(a.handleSearch))
+	mux.HandleFunc("POST /api/rooms/{project}/{room}/files", a.requireAuth(a.handleUploadFile))
 	mux.HandleFunc("POST /api/rooms/{room}/files", a.requireAuth(a.handleUploadFile))
 	mux.HandleFunc("GET /api/files/{id}", a.requireAuth(a.handleDownloadFile))
 
@@ -95,6 +106,17 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("POST /api/admin/update", a.requireAdmin(a.handleSelfUpdate))
 
 	return mux
+}
+
+// roomParam extracts either the canonical two-segment "{project}/{room}" path parameter
+// or resolves a legacy single-segment "{room}" through the persisted room_aliases table.
+func (a *api) roomParam(r *http.Request) string {
+	proj := strings.TrimSpace(r.PathValue("project"))
+	room := strings.TrimSpace(r.PathValue("room"))
+	if proj != "" {
+		return strings.ToLower(proj + "/" + room)
+	}
+	return a.store.ResolveRoomAlias(room)
 }
 
 func (a *api) handleHealth(w http.ResponseWriter, _ *http.Request) {

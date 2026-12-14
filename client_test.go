@@ -552,7 +552,7 @@ func mustJSONString(s string) string {
 func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.T) {
 	// 1. `piin skill` prints and writes the bundled SKILL.md cleanly.
 	skillOut, err := captureStdout(t, func() error { return runSkillCmd(nil) })
-	if err != nil || !strings.Contains(skillOut, "name: piin-collab") || !strings.Contains(skillOut, "piin watch") {
+	if err != nil || !strings.Contains(skillOut, "name: piin-collab") || !strings.Contains(skillOut, "piin wait") {
 		t.Fatalf("piin skill output unexpected: err=%v len=%d", err, len(skillOut))
 	}
 	skillFile := filepath.Join(t.TempDir(), "nested", "SKILL.md")

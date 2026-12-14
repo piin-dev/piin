@@ -131,10 +131,14 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 	cf.bind(fs)
 	roomsCSV := fs.String("rooms", "", "comma-separated rooms to watch (defaults to bound project's rooms)")
 	watchAll := fs.Bool("all", false, "watch all accessible rooms")
-	mentionOnly := fs.Bool("mention-only", false, "wake only when @mentioned or @all (preserves unmentioned unread messages)")
+	mentionOnly := fs.Bool("mention-only", false, "strict @mention/@all wake-up only (even ignores unmentioned human input)")
+	allMessages := fs.Bool("all-messages", false, "firehose mode: wake on every peer message even without @mention")
 	timeoutSec := fs.Int("timeout", defaultTimeout, "max seconds to wait (0 = wait indefinitely; exits 124 on timeout)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
+	}
+	if *mentionOnly && *allMessages {
+		return errors.New("cannot combine --mention-only and --all-messages")
 	}
 
 	cli, err := cf.resolve("")
@@ -142,10 +146,15 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 		return err
 	}
 
-	explicit := splitCSV(*roomsCSV)
+	var explicit []string
+	for _, r := range splitCSV(*roomsCSV) {
+		if norm := expandLocalRoomArg(cli.Room, r); norm != "" {
+			explicit = append(explicit, norm)
+		}
+	}
 	for _, a := range fs.Args() {
-		if a = strings.TrimSpace(strings.TrimPrefix(a, "#")); a != "" {
-			explicit = append(explicit, a)
+		if norm := expandLocalRoomArg(cli.Room, a); norm != "" {
+			explicit = append(explicit, norm)
 		}
 	}
 
@@ -192,7 +201,12 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 			q.Set("timeout", "0")
 		}
 		if *mentionOnly {
+			q.Set("mode", piin.WaitModeMention)
 			q.Set("mention", "1")
+		} else if *allMessages {
+			q.Set("mode", piin.WaitModeAll)
+		} else {
+			q.Set("mode", piin.WaitModeSmart)
 		}
 		if !*watchAll {
 			if len(explicit) > 0 {

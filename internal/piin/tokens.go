@@ -326,6 +326,19 @@ func (a *Authenticator) ListRoomMembers(room string) []RoomMember {
 	return out
 }
 
+// PrincipalHasRoomPerm reports whether the named principal currently holds perm on room.
+func (a *Authenticator) PrincipalHasRoomPerm(name, room, perm string) bool {
+	_ = a.reloadIfNeeded(false)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, e := range a.entries {
+		if strings.EqualFold(e.principal.Name, name) {
+			return e.principal.HasRoomPerm(room, perm)
+		}
+	}
+	return false
+}
+
 func clonePrincipals(entries []compiledEntry) []Principal {
 	out := make([]Principal, 0, len(entries))
 	for _, e := range entries {

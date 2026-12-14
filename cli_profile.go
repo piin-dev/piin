@@ -312,27 +312,48 @@ func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient,
 		res.Token = strings.TrimSpace(flagToken)
 		res.Source = "flag:--token"
 	}
+	boundRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(res.Room, "#")))
 	if strings.TrimSpace(flagRoom) != "" {
-		res.Room = strings.TrimSpace(flagRoom)
+		res.Room = expandLocalRoomArg(boundRoom, flagRoom)
+	} else {
+		res.Room = boundRoom
 	}
 
 	if res.URL == "" || res.Token == "" {
-		return res, errors.New("no Piin profile bound to this directory — run `piin join <url> --token <token> [--room <slug>]` first")
+		return res, errors.New("no Piin profile bound to this directory — run `piin join <url> --token <token> [--project <slug>]` first")
 	}
 	norm, err := normalizeServerURL(res.URL)
 	if err != nil {
 		return res, err
 	}
 	res.URL = norm
-	res.Room = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(res.Room, "#")))
 	return res, nil
+}
+
+// expandLocalRoomArg resolves a short local room slug (e.g. "ui") against a canonical bound room
+// (e.g. "piik/main" -> "piik/ui") while preserving explicit "<project>/<room>", globs, and legacy aliases.
+func expandLocalRoomArg(boundRoom, raw string) string {
+	r := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "#")))
+	if r == "" || strings.Contains(r, "/") || strings.Contains(r, "*") {
+		return r
+	}
+	if boundProj, _, ok := piin.SplitRoom(boundRoom); ok {
+		if r == boundProj {
+			return boundProj + "/" + piin.MainRoomSlug
+		}
+		if !strings.HasPrefix(r, boundProj+"-") {
+			return boundProj + "/" + r
+		}
+	}
+	return r
 }
 
 func runJoin(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	token := fs.String("token", "", "Bearer token (never saved in Git repos; stored 0600 in ~/.piin/profiles.json)")
 	tokenStdin := fs.Bool("token-stdin", false, "read Bearer token from stdin (avoids shell history)")
-	room := fs.String("room", "", "default room slug for this directory (e.g. piik)")
+	project := fs.String("project", "", "default project slug for this directory (shorthand for --room <project>/main)")
+	room := fs.String("room", "", "default room for this directory (e.g. piik/main)")
 	asAlias := fs.String("as", "", "optional agent alias (e.g. claude, codex, antigravity) when multiple agents share one directory")
 	dir := fs.String("dir", "", "project directory to bind (defaults to current working directory)")
 	global := fs.Bool("global", false, "save as global fallback profile (*) instead of directory-scoped")
@@ -341,7 +362,7 @@ func runJoin(args []string) error {
 	}
 
 	if fs.NArg() < 1 {
-		return errors.New("usage: piin join <server-url> --token <token> [--room <slug>] [--dir <path> | --global]")
+		return errors.New("usage: piin join <server-url> --token <token> [--project <slug> | --room <project>/<room>] [--dir <path> | --global]")
 	}
 	normURL, err := normalizeServerURL(fs.Arg(0))
 	if err != nil {
@@ -382,9 +403,25 @@ func runJoin(args []string) error {
 	}
 
 	defRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(*room, "#")))
+	if defRoom == "" && strings.TrimSpace(*project) != "" {
+		if slug := piin.SlugifyProject(*project); slug != "" {
+			defRoom = slug + "/" + piin.MainRoomSlug
+		}
+	}
 	if defRoom == "" && len(me.Rooms) > 0 {
-		if pat, _, ok := piin.ParseRoomGrant(me.Rooms[0]); ok && pat != "*" && !strings.Contains(pat, "*") {
-			defRoom = pat
+		for _, entry := range me.Rooms {
+			pat, readOnly, ok := piin.ParseRoomGrant(entry)
+			if !ok || readOnly || pat == "*" {
+				continue
+			}
+			if strings.HasSuffix(pat, "/*") {
+				defRoom = strings.TrimSuffix(pat, "/*") + "/" + piin.MainRoomSlug
+				break
+			}
+			if !strings.Contains(pat, "*") {
+				defRoom = pat
+				break
+			}
 		}
 	}
 

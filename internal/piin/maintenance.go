@@ -23,15 +23,15 @@ type StorageStats struct {
 	WALBytes           int64 `json:"wal_bytes"`
 }
 
-// PruneOptions configures orphan attachment GC, decoupled binary attachment expiration,
+// PruneOptions configures orphan attachment GC, single-timer decoupled binary attachment expiration,
 // and optional old-message pruning.
 type PruneOptions struct {
-	OrphanOlderThan              time.Duration
-	MessagesOlderThan            time.Duration
-	AttachmentsOlderThan         time.Duration // expire binary blobs on disk older than this while preserving text/decisions/metadata stubs
-	ArchivedAttachmentsOlderThan time.Duration // expire binary blobs in archived rooms older than this after archived_at
-	DryRun                       bool
-	Vacuum                       bool
+	OrphanOlderThan      time.Duration
+	MessagesOlderThan    time.Duration
+	KeepDecisions        bool          // when MessagesOlderThan > 0, preserve kind='decision' alongside open ask_human
+	AttachmentsOlderThan time.Duration // expire binary blobs on disk older than this while preserving text/decisions/metadata stubs
+	DryRun               bool
+	Vacuum               bool
 }
 
 // PruneReport summarizes items deleted or expired (or eligible under DryRun) and bytes reclaimed.
@@ -82,16 +82,20 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 
 	if opts.MessagesOlderThan > 0 {
 		msgCutoff := now.Add(-opts.MessagesOlderThan).Format(time.RFC3339)
+		guard := "NOT (kind = 'ask_human' AND resolved_at = '')"
+		if opts.KeepDecisions {
+			guard += " AND kind != 'decision'"
+		}
 		if opts.DryRun {
 			if err := s.db.QueryRow(
-				`SELECT COUNT(1) FROM messages WHERE created_at < ? AND NOT (kind = 'ask_human' AND resolved_at = '')`,
+				`SELECT COUNT(1) FROM messages WHERE created_at < ? AND `+guard,
 				msgCutoff,
 			).Scan(&rep.PrunedMessages); err != nil {
 				return rep, err
 			}
 		} else {
 			res, err := s.db.Exec(
-				`DELETE FROM messages WHERE created_at < ? AND NOT (kind = 'ask_human' AND resolved_at = '')`,
+				`DELETE FROM messages WHERE created_at < ? AND `+guard,
 				msgCutoff,
 			)
 			if err != nil {
@@ -108,7 +112,11 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	var refArgs []any
 	if opts.DryRun && opts.MessagesOlderThan > 0 {
 		msgCutoff := now.Add(-opts.MessagesOlderThan).Format(time.RFC3339)
-		refQuery = `SELECT file_ids_json, kind, resolved_at FROM messages WHERE file_ids_json != '[]' AND (created_at >= ? OR (kind = 'ask_human' AND resolved_at = ''))`
+		keepClause := "(created_at >= ? OR (kind = 'ask_human' AND resolved_at = ''))"
+		if opts.KeepDecisions {
+			keepClause = "(created_at >= ? OR (kind = 'ask_human' AND resolved_at = '') OR kind = 'decision')"
+		}
+		refQuery = `SELECT file_ids_json, kind, resolved_at FROM messages WHERE file_ids_json != '[]' AND ` + keepClause
 		refArgs = append(refArgs, msgCutoff)
 	}
 	rows, err := s.db.Query(refQuery, refArgs...)
@@ -138,36 +146,23 @@ func (s *Store) Prune(opts PruneOptions) (PruneReport, error) {
 	}
 	_ = rows.Close()
 
-	// Decoupled binary attachment expiration: frees disk blobs for aged or archived-room files
-	// while keeping the SQLite message text, decisions, boards, and filename stub searchable.
-	if opts.AttachmentsOlderThan > 0 || opts.ArchivedAttachmentsOlderThan > 0 {
-		attCutoff := ""
-		if opts.AttachmentsOlderThan > 0 {
-			attCutoff = now.Add(-opts.AttachmentsOlderThan).Format(time.RFC3339)
-		}
-		archCutoff := ""
-		if opts.ArchivedAttachmentsOlderThan > 0 {
-			archCutoff = now.Add(-opts.ArchivedAttachmentsOlderThan).Format(time.RFC3339)
-		}
+	// Decoupled binary attachment expiration: frees disk blobs older than AttachmentsOlderThan
+	// while keeping SQLite message text, decisions, boards, and filename stubs searchable.
+	if opts.AttachmentsOlderThan > 0 {
+		attCutoff := now.Add(-opts.AttachmentsOlderThan).Format(time.RFC3339)
 		type expRow struct {
-			id         string
-			sizeBytes  int64
-			createdAt  string
-			archivedAt string
+			id        string
+			sizeBytes int64
+			createdAt string
 		}
-		eRows, err := s.db.Query(`
-SELECT a.id, a.size_bytes, a.created_at, COALESCE(r.archived_at, '')
-FROM attachments a
-LEFT JOIN rooms r ON r.name = a.room
-WHERE a.expired_at = ''
-`)
+		eRows, err := s.db.Query(`SELECT id, size_bytes, created_at FROM attachments WHERE expired_at = '' AND created_at < ?`, attCutoff)
 		if err != nil {
 			return rep, err
 		}
 		var toExpire []expRow
 		for eRows.Next() {
 			var e expRow
-			if err := eRows.Scan(&e.id, &e.sizeBytes, &e.createdAt, &e.archivedAt); err != nil {
+			if err := eRows.Scan(&e.id, &e.sizeBytes, &e.createdAt); err != nil {
 				_ = eRows.Close()
 				return rep, err
 			}
@@ -177,11 +172,7 @@ WHERE a.expired_at = ''
 			if _, ok := referenced[e.id]; !ok {
 				continue // unreferenced orphans are hard-deleted below
 			}
-			aged := attCutoff != "" && e.createdAt < attCutoff
-			archivedAged := archCutoff != "" && e.archivedAt != "" && e.archivedAt < archCutoff
-			if aged || archivedAged {
-				toExpire = append(toExpire, e)
-			}
+			toExpire = append(toExpire, e)
 		}
 		if err := eRows.Err(); err != nil {
 			_ = eRows.Close()

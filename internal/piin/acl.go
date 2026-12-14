@@ -20,10 +20,70 @@ const (
 	RoleAgent = "agent"
 )
 
-var validSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+const (
+	DefaultProjectSlug = "boa"
+	DefaultProjectName = "BoA"
+	MainRoomSlug       = "main"
+	DefaultLobbyRoom   = "boa/main"
+)
 
-// ValidRoomName checks whether a room slug is safe and canonical.
+var (
+	validProjectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+	validSlugRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	slugCleanRe    = regexp.MustCompile(`[^a-z0-9._-]+`)
+)
+
+// SlugifyProject derives a canonical lowercase project slug from a display name.
+func SlugifyProject(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = slugCleanRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-._")
+	if len(s) > 32 {
+		s = strings.TrimRight(s[:32], "-._")
+	}
+	return s
+}
+
+// SplitRoom parses a canonical "<project>/<room>" address into its two validated segments.
+func SplitRoom(name string) (project, slug string, ok bool) {
+	i := strings.IndexByte(name, '/')
+	if i <= 0 || i >= len(name)-1 || strings.IndexByte(name[i+1:], '/') >= 0 {
+		return "", "", false
+	}
+	project, slug = name[:i], name[i+1:]
+	if !validProjectRe.MatchString(project) || !validSlugRe.MatchString(slug) {
+		return "", "", false
+	}
+	return project, slug, true
+}
+
+// IsCanonicalRoomName reports whether name is a two-segment "<project>/<room>" address.
+func IsCanonicalRoomName(name string) bool {
+	_, _, ok := SplitRoom(name)
+	return ok
+}
+
+// IsMainRoom reports whether name is a project's default "<project>/main" room.
+func IsMainRoom(name string) bool {
+	_, slug, ok := SplitRoom(name)
+	return ok && slug == MainRoomSlug
+}
+
+// RoomParent returns "<project>/main" for a non-main canonical room, or "" for main / legacy flat names.
+func RoomParent(name string) string {
+	proj, slug, ok := SplitRoom(name)
+	if !ok || slug == MainRoomSlug {
+		return ""
+	}
+	return proj + "/" + MainRoomSlug
+}
+
+// ValidRoomName checks whether a room address is valid: canonical "<project>/<room>"
+// (preferred in v0.7+) or legacy single-segment slug (accepted for pre-migration data).
 func ValidRoomName(name string) bool {
+	if IsCanonicalRoomName(name) {
+		return true
+	}
 	return validSlugRe.MatchString(name)
 }
 
@@ -42,10 +102,14 @@ func ValidPerm(perm string) bool {
 	}
 }
 
-// ValidRoomPattern checks whether pat is a valid room slug or "<slug>-*" sub-room prefix pattern.
+// ValidRoomPattern checks whether pat is a valid room address or project/sub-room wildcard:
+// "<project>/<room>", "<project>/*", legacy "<slug>", or legacy "<slug>-*".
 func ValidRoomPattern(pat string) bool {
+	if strings.HasSuffix(pat, "/*") {
+		return validProjectRe.MatchString(strings.TrimSuffix(pat, "/*"))
+	}
 	if strings.HasSuffix(pat, "-*") {
-		return ValidRoomName(strings.TrimSuffix(pat, "-*"))
+		return validSlugRe.MatchString(strings.TrimSuffix(pat, "-*"))
 	}
 	return ValidRoomName(pat)
 }
@@ -65,7 +129,8 @@ type RoomMember struct {
 }
 
 // ParseRoomGrant splits a TokenRecord room entry into its glob pattern and optional read-only cap.
-// Supported forms: "*", "piik", "piik-*", "notices:read", "piik-*:read", "*:read".
+// Supported forms: "*", "piik/*", "piik/main", "boa/main:read", "boa/*:read", "*:read",
+// plus legacy "piik", "piik-*", "notices:read".
 // Unknown suffixes after ':' fail validation loudly so typos never silently broaden access.
 func ParseRoomGrant(raw string) (pattern string, readOnly bool, ok bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
@@ -87,7 +152,7 @@ func ParseRoomGrant(raw string) (pattern string, readOnly bool, ok bool) {
 	return pattern, readOnly, true
 }
 
-// MatchRoom matches a room slug against a single glob pattern (e.g. "*", "piik", "piik-*", or "notices:read").
+// MatchRoom matches a room address against a single glob pattern (e.g. "*", "piik/*", "piik/ui", or "boa/main:read").
 // Single owner of room glob matching shared across server ACL, pub/sub, and CLI.
 func MatchRoom(pattern, room string) bool {
 	if pat, _, ok := ParseRoomGrant(pattern); ok {
@@ -151,17 +216,16 @@ func (p *Principal) HasPerm(perm string) bool {
 	return slices.Contains(p.Perms, perm)
 }
 
-// CanSubscribeRoomPattern reports whether p is permitted to subscribe to an exact room or "<slug>-*" pattern.
-// Uses structural prefix-wildcard subsumption (never a synthetic "x" room probe), so an exact grant like
-// "piik-x" never falsely grants subscription to "piik-*".
+// CanSubscribeRoomPattern reports whether p is permitted to subscribe to an exact room,
+// "<project>/*", or legacy "<slug>-*" pattern using structural subsumption.
 func (p *Principal) CanSubscribeRoomPattern(pat string) bool {
 	if !ValidRoomPattern(pat) {
 		return false
 	}
-	if !strings.HasSuffix(pat, "-*") {
+	if !strings.HasSuffix(pat, "/*") && !strings.HasSuffix(pat, "-*") {
 		return p.CanAccessRoom(pat)
 	}
-	prefix := strings.TrimSuffix(pat, "*") // e.g. "piik-"
+	prefix := strings.TrimSuffix(pat, "*") // e.g. "piik/" or "piik-"
 	for _, entry := range p.Rooms {
 		grantPat, _, ok := ParseRoomGrant(entry)
 		if !ok {

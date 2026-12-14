@@ -32,7 +32,7 @@ func runToken(args []string) error {
 		fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 		name := fs.String("name", "", "principal handle (e.g. astrbot, claude-laptop)")
 		role := fs.String("role", piin.RoleAgent, "role: agent or human")
-		rooms := fs.String("rooms", "*", "comma-separated room glob ACLs (e.g. feedback,support-*,notices:read)")
+		rooms := fs.String("rooms", "*", "comma-separated room ACLs (e.g. piik/*,boa/main:read)")
 		perms := fs.String("perms", "read,post,board", "comma-separated perms (read,post,board,admin)")
 		dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 		tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json")
@@ -147,7 +147,7 @@ func runToken(args []string) error {
 
 	case "grant":
 		fs := flag.NewFlagSet("token grant", flag.ContinueOnError)
-		room := fs.String("room", "", "room slug or <slug>-* pattern to grant or revoke")
+		room := fs.String("room", "", "room or project glob pattern (e.g. piik/*, boa/main) to grant or revoke")
 		mode := fs.String("mode", "read", "grant mode: read | write | revoke")
 		principals := fs.String("principals", "", "comma-separated principal handles")
 		dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
@@ -205,8 +205,8 @@ func runPrune(args []string) error {
 	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
 	olderThan := fs.String("older-than", "", "optional age threshold for pruning old messages (e.g. 30d, 720h); preserves open ask_human")
-	attOlderThan := fs.String("attachments-older-than", "", "expire binary attachments on disk older than this while keeping message text & decisions searchable (e.g. 30d)")
-	archAttOlderThan := fs.String("archived-attachments-older-than", "", "expire binary attachments in archived rooms older than this after archival (e.g. 14d)")
+	keepDecisions := fs.Bool("keep-decisions", false, "preserve decision messages when pruning with --older-than")
+	attOlderThan := fs.String("attachments-older-than", "", "expire binary attachments on disk older than this while keeping message text & decisions searchable (e.g. 14d)")
 	orphanAge := fs.String("orphan-age", "24h", "minimum age of unreferenced orphan attachments to remove (0 = all unreferenced)")
 	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting")
 	vacuum := fs.Bool("vacuum", false, "run WAL checkpoint + VACUUM after pruning to shrink piin.db on disk")
@@ -214,7 +214,7 @@ func runPrune(args []string) error {
 		return err
 	}
 
-	var msgDur, attDur, archAttDur, orphDur time.Duration
+	var msgDur, attDur, orphDur time.Duration
 	var err error
 	if strings.TrimSpace(*olderThan) != "" {
 		msgDur, err = parseHumanDuration(*olderThan)
@@ -226,12 +226,6 @@ func runPrune(args []string) error {
 		attDur, err = parseHumanDuration(*attOlderThan)
 		if err != nil {
 			return fmt.Errorf("invalid --attachments-older-than %q: %w", *attOlderThan, err)
-		}
-	}
-	if strings.TrimSpace(*archAttOlderThan) != "" {
-		archAttDur, err = parseHumanDuration(*archAttOlderThan)
-		if err != nil {
-			return fmt.Errorf("invalid --archived-attachments-older-than %q: %w", *archAttOlderThan, err)
 		}
 	}
 	if strings.TrimSpace(*orphanAge) != "" && strings.TrimSpace(*orphanAge) != "0" {
@@ -251,12 +245,12 @@ func runPrune(args []string) error {
 	defer store.Close()
 
 	rep, err := store.Prune(piin.PruneOptions{
-		OrphanOlderThan:              orphDur,
-		MessagesOlderThan:            msgDur,
-		AttachmentsOlderThan:         attDur,
-		ArchivedAttachmentsOlderThan: archAttDur,
-		DryRun:                       *dryRun,
-		Vacuum:                       *vacuum,
+		OrphanOlderThan:      orphDur,
+		MessagesOlderThan:    msgDur,
+		KeepDecisions:        *keepDecisions,
+		AttachmentsOlderThan: attDur,
+		DryRun:               *dryRun,
+		Vacuum:               *vacuum,
 	})
 	if err != nil {
 		return err
@@ -267,6 +261,76 @@ func runPrune(args []string) error {
 	}
 	fmt.Printf("%s %d messages, %d orphan attachments, and expired %d aged attachments (%.2f MiB reclaimed).\n",
 		prefix, rep.PrunedMessages, rep.PrunedAttachments, rep.ExpiredAttachments, float64(rep.FreedBytes)/(1024*1024))
+	return nil
+}
+
+func runMigrateV07(args []string) error {
+	fs := flag.NewFlagSet("migrate-v07", flag.ContinueOnError)
+	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory containing piin.db and tokens.json")
+	tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json (defaults to <data>/tokens.json)")
+	dryRun := fs.Bool("dry-run", false, "preview v0.7 migration plan without modifying piin.db or tokens.json")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	dbPath := filepath.Join(*dataDir, "piin.db")
+	tPath := resolveTokensPath(*dataDir, *tokensPath)
+
+	rep, err := piin.PlanAndApplyV07Migration(dbPath, tPath, *dryRun)
+	if err != nil {
+		if len(rep.Conflicts) > 0 {
+			fmt.Fprintln(os.Stderr, "Migration conflicts detected:")
+			for _, c := range rep.Conflicts {
+				fmt.Fprintf(os.Stderr, "  - %s\n", c)
+			}
+		}
+		return err
+	}
+	if rep.AlreadyV07 && !rep.SeededLobby && len(rep.Tokens) == 0 {
+		fmt.Printf("Data directory %s is already using canonical v0.7 <project>/<room> namespaces.\n", *dataDir)
+		return nil
+	}
+	header := "Applied v0.7 migration"
+	if rep.DryRun {
+		header = "v0.7 migration plan (DRY RUN — no files modified)"
+	}
+	fmt.Printf("%s (%s):\n", header, *dataDir)
+	if !rep.DryRun {
+		if rep.DBBackup != "" {
+			fmt.Printf("  DB backup:     %s\n", rep.DBBackup)
+		}
+		if rep.TokensBackup != "" {
+			fmt.Printf("  Tokens backup: %s\n", rep.TokensBackup)
+		}
+	}
+	fmt.Printf("  Rooms (%d):\n", len(rep.Rooms))
+	for _, m := range rep.Rooms {
+		note := ""
+		if m.WillArchive {
+			note = " [archive separately]"
+		}
+		if m.OldName == m.NewName {
+			fmt.Printf("    %s (unchanged, project=%s)%s\n", m.OldName, m.NewProject, note)
+		} else {
+			fmt.Printf("    %s -> %s (project=%s, alias preserved)%s\n", m.OldName, m.NewName, m.NewProject, note)
+		}
+	}
+	if rep.SeededLobby {
+		fmt.Printf("  Seeded default lobby: %s (%s)\n", piin.DefaultLobbyRoom, piin.DefaultProjectName)
+	}
+	fmt.Printf("  Token ACL updates (%d):\n", len(rep.Tokens))
+	for _, tc := range rep.Tokens {
+		fmt.Printf("    %-14s [%s] -> [%s]\n", tc.Name, strings.Join(tc.OldRooms, ", "), strings.Join(tc.NewRooms, ", "))
+	}
+	if rep.OldAttachments14d > 0 {
+		fmt.Printf("\n  Notice: %d existing binary attachment(s) (%.2f MiB) are older than %d days.\n",
+			rep.OldAttachments14d, float64(rep.OldAttachBytes14d)/(1024*1024), piin.DefaultRetainAttachDays)
+		fmt.Println("          They remain untouched until you opt in with `--retain-attachments-days 14` or `piin prune --attachments-older-than 14d`.")
+	}
+	if rep.DryRun {
+		fmt.Println("\nRun without --dry-run (with piin serve stopped) to apply with automatic backups.")
+	} else {
+		fmt.Println("\nMigration complete. Start `piin serve` to serve canonical <project>/<room> namespaces.")
+	}
 	return nil
 }
 

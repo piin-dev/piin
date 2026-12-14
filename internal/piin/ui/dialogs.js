@@ -1,10 +1,9 @@
-// Native <dialog> controllers: Confirm, Lightbox, Text Preview, New Room, Clear/Delete Room, Connect Guide.
+// Native <dialog> controllers: Confirm, Lightbox, Text Preview, New Project / Sub-room, Close/Reopen, Clear/Delete Room.
 
 import {
-  $, TEMPLATES, state, caps, projectSlug,
-  buildCliCommand, buildJoinPrompt, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
+  $, state, projectSlug, splitRoom, roomApi, formatRoomLabel,
+  api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
-import { copyText } from './markdown.js';
 import { applyRoomDetail, removeRoomFromState } from './store.js';
 
 let hooks = {};
@@ -13,7 +12,6 @@ export function initDialogs(h) {
   wireDialogs();
 }
 
-// Replaces all browser window.confirm() popups with one accessible native <dialog>.
 let confirmResolver = null;
 export function confirmDialog({ title = '确认操作', body = '', confirmText = '确认', cancelText = '取消', danger = false } = {}) {
   const dlg = $('confirmDlg');
@@ -65,63 +63,87 @@ export async function openTextPreview(fileId, filename) {
   }
 }
 
-export function openNewRoomDialog(prefill = {}) {
+function updateNewRoomHint() {
+  const hint = $('newRoomHint');
+  if (!hint) return;
+  if (state.newRoomMode === 'project') {
+    const raw = $('newRoomInput').value.trim();
+    const slug = projectSlug(raw);
+    hint.textContent = slug
+      ? `将自动创建主房 ${slug}/main（可用 ${slug}/* 为该项目 Agent 授权）`
+      : '输入项目名称后自动生成 <project>/main 主房间';
+  } else {
+    const sub = $('newRoomSubInput').value.trim().toLowerCase();
+    hint.textContent = sub
+      ? `房间地址：${state.newRoomParentSlug}/${sub}（继承项目自主度与主心骨设置）`
+      : `子房间将挂在 ${state.newRoomParentProject} 下，完成后可用结项归档回写 main`;
+  }
+}
+
+export function openNewProjectDialog() {
+  state.newRoomMode = 'project';
+  state.newRoomParentProject = '';
+  state.newRoomParentSlug = '';
   $('newRoomForm').reset();
   $('newRoomErr').hidden = true;
-  if (prefill.project) $('newRoomProject').value = prefill.project;
-  if (prefill.slug) $('newRoomSlug').value = prefill.slug;
-  if (prefill.topic) $('newRoomTopic').value = prefill.topic;
-  if (prefill.tpl) {
-    const radio = document.querySelector(`input[name="roomTpl"][value="${prefill.tpl}"]`);
-    if (radio) radio.checked = true;
-  }
+  $('newRoomTitle').textContent = '新建项目';
+  $('newRoomNameLabel').textContent = '项目名称';
+  $('newRoomNameLabel').setAttribute('for', 'newRoomInput');
+  $('newRoomPrefixRow').hidden = true;
+  $('newRoomInput').hidden = false;
+  $('newRoomInput').required = true;
+  $('newRoomSubInput').required = false;
+  updateNewRoomHint();
   const dlg = $('newRoomDlg');
   if (!dlg.open) dlg.showModal();
-  const slugInp = $('newRoomSlug');
-  slugInp.focus();
-  if (prefill.slug && prefill.slug.endsWith('-')) {
-    slugInp.setSelectionRange(slugInp.value.length, slugInp.value.length);
-  }
+  $('newRoomInput').focus();
 }
 
-export function openNewSubroomDialog(project) {
-  const slug = projectSlug(project);
-  openNewRoomDialog({ project, slug: slug ? `${slug}-` : '', tpl: 'subroom' });
-}
-
-export function openConnectDialog() {
-  const origin = location.origin;
-  $('detectedServerUrl').textContent = origin;
-  const room = state.currentRoom || '';
-  $('joinPromptBox').textContent = buildJoinPrompt({ url: origin, room });
-  $('cfgCli').textContent = buildCliCommand({ url: origin, room });
-  $('tsCmd').textContent = `tailscale serve --bg ${location.port || '8765'}`;
-  const tokBtn = $('openTokensFromConnectBtn');
-  if (tokBtn) tokBtn.hidden = !caps().admin;
-  if (!$('connectDlg').open) $('connectDlg').showModal();
+export function openNewSubroomDialog(projSlug, projLabel = '') {
+  const cleanSlug = projectSlug(projSlug);
+  state.newRoomMode = 'subroom';
+  state.newRoomParentSlug = cleanSlug;
+  state.newRoomParentProject = (projLabel || projSlug || cleanSlug).trim();
+  $('newRoomForm').reset();
+  $('newRoomErr').hidden = true;
+  $('newRoomTitle').textContent = `在 ${state.newRoomParentProject} 下新建子房间`;
+  $('newRoomNameLabel').textContent = '子房间名';
+  $('newRoomNameLabel').setAttribute('for', 'newRoomSubInput');
+  $('newRoomPrefixTag').textContent = `${cleanSlug}/`;
+  $('newRoomPrefixRow').hidden = false;
+  $('newRoomInput').hidden = true;
+  $('newRoomInput').required = false;
+  $('newRoomSubInput').required = true;
+  updateNewRoomHint();
+  const dlg = $('newRoomDlg');
+  if (!dlg.open) dlg.showModal();
+  $('newRoomSubInput').focus();
 }
 
 export function openClearRoomDialog() {
   if (!state.currentRoom) return;
-  $('clearMsgsTitle').textContent = `管理房间 #${state.currentRoom}`;
-  $('clearMsgsDesc').innerHTML = `清理 <strong>#${state.currentRoom}</strong> 的消息后无法恢复，但<strong>共享白板</strong>会完整保留。请选择操作：`;
+  const label = formatRoomLabel(state.currentRoom, state.roomDetail?.project || '');
+  $('clearMsgsTitle').textContent = `管理房间 ${label}`;
+  $('clearMsgsDesc').innerHTML = `清理 <strong>${label}</strong> 的消息后无法恢复，但<strong>共享白板</strong>会完整保留。请选择操作：`;
   if (!$('clearMsgsDlg').open) $('clearMsgsDlg').showModal();
 }
 
 export function openCloseRoomDialog() {
   if (!state.currentRoom || !state.roomDetail) return;
   const room = state.currentRoom;
+  const sp = splitRoom(room);
   const summaryItem = state.rooms.find(r => r.name === room);
-  const parent = summaryItem?.parent || '';
-  $('closeRoomTitle').textContent = `结项并归档 #${room}`;
-  $('closeRoomDesc').textContent = '归档后该房间将变为只读并从活跃侧栏隐藏（零噪音），但全部文字历史仍可通过 Ctrl+K 搜索并随时恢复。';
+  const parent = summaryItem?.parent || (sp && sp.slug !== 'main' ? `${sp.project}/main` : '');
+  const label = formatRoomLabel(room, state.roomDetail.project || '');
+  $('closeRoomTitle').textContent = `结项并归档 ${label}`;
+  $('closeRoomDesc').textContent = '归档后该子房间变为只读并从活跃侧栏隐藏（零噪音），全部文字历史仍可通过 Ctrl+K 搜索并随时恢复。';
   $('closeRoomSummary').value = '';
   $('closeRoomErr').hidden = true;
   const sumWrap = $('closeRoomSummaryWrap');
   if (sumWrap) {
     sumWrap.hidden = !parent;
     if (parent && $('closeRoomTargetCode')) {
-      $('closeRoomTargetCode').textContent = `#${parent}`;
+      $('closeRoomTargetCode').textContent = formatRoomLabel(parent, state.roomDetail.project || '');
     }
   }
   const dlg = $('closeRoomDlg');
@@ -133,20 +155,19 @@ export function openCloseRoomDialog() {
 export async function reopenRoom(name) {
   if (!name) return;
   try {
-    const detail = await api(`/api/rooms/${encodeURIComponent(name)}/archive`, {
+    const res = await api(roomApi(name, '/close'), {
       method: 'POST',
-      json: { archived: false }
+      json: { reopen: true }
     });
-    applyRoomDetail(detail);
+    applyRoomDetail(res.room || res);
     await hooks.catchUpOpenRoom?.(false);
-    toast(`已恢复活跃房间 #${name}`);
+    toast(`已恢复活跃房间 ${formatRoomLabel(name)}`);
   } catch (err) {
     toast(`恢复失败：${err.message}`);
   }
 }
 
 function wireDialogs() {
-  // Confirm dialog resolution
   const cDlg = $('confirmDlg');
   if (cDlg) {
     const finish = (ok) => {
@@ -160,7 +181,6 @@ function wireDialogs() {
     cDlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(false); });
   }
 
-  // Generic close buttons & backdrop click
   document.querySelectorAll('[data-close-dlg]').forEach(btn => {
     btn.addEventListener('click', () => $(btn.dataset.closeDlg)?.close());
   });
@@ -171,7 +191,6 @@ function wireDialogs() {
     });
   });
 
-  // Lightbox & Preview download
   $('lightboxDownloadBtn').addEventListener('click', () => {
     if (state.lightboxFile) triggerDownloadBlob(state.lightboxFile.blob, state.lightboxFile.filename);
   });
@@ -179,42 +198,48 @@ function wireDialogs() {
     if (state.previewBlob) triggerDownloadBlob(state.previewBlob, state.previewFilename || 'file.txt');
   });
 
-  // Connect Guide buttons
-  $('openTokensFromConnectBtn').addEventListener('click', () => {
-    $('connectDlg').close();
-    hooks.openTokensDialog?.();
-  });
-  $('copyJoinPromptBtn').addEventListener('click', async () => {
-    const ok = await copyText($('joinPromptBox').textContent);
-    toast(ok ? '已复制拉人 Prompt，直接发给 Agent 即可接入' : '复制失败，请手动复制');
-  });
-  $('copyCfgBtn').addEventListener('click', async () => {
-    const ok = await copyText($('cfgCli').textContent);
-    toast(ok ? '已复制 CLI 接入命令' : '复制失败，请手动复制');
-  });
+  $('newRoomInput')?.addEventListener('input', updateNewRoomHint);
+  $('newRoomSubInput')?.addEventListener('input', updateNewRoomHint);
 
-  // New Room form
   $('newRoomForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const slug = $('newRoomSlug').value.trim().toLowerCase();
-    const project = ($('newRoomProject')?.value || '').trim();
-    const topic = $('newRoomTopic').value.trim();
-    const tplKey = document.querySelector('input[name="roomTpl"]:checked')?.value || 'subroom';
-    const tpl = TEMPLATES[tplKey] || TEMPLATES.subroom;
     const errEl = $('newRoomErr');
     errEl.hidden = true;
+    const topic = $('newRoomTopic').value.trim();
+
+    let name = '';
+    let project = '';
+    if (state.newRoomMode === 'project') {
+      const rawProj = $('newRoomInput').value.trim();
+      const slug = projectSlug(rawProj);
+      if (!slug) {
+        errEl.textContent = '请输入有效的项目名称（包含字母或数字）';
+        errEl.hidden = false;
+        return;
+      }
+      name = `${slug}/main`;
+      project = rawProj;
+    } else {
+      const sub = $('newRoomSubInput').value.trim().toLowerCase();
+      if (!sub || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(sub)) {
+        errEl.textContent = '子房间名仅支持小写字母、数字和 - _ .';
+        errEl.hidden = false;
+        return;
+      }
+      name = `${state.newRoomParentSlug}/${sub}`;
+      project = state.newRoomParentProject;
+    }
+
     const btn = $('createRoomSubmit');
     btn.disabled = true;
     try {
-      const body = { name: slug, topic };
+      const body = { name, topic };
       if (project) body.project = project;
-      if (caps().board) body.board = tpl.board;
-      if (caps().admin && tplKey !== 'subroom') body.autonomy = tpl.autonomy;
       const created = await api('/api/rooms', { method: 'POST', json: body });
       applyRoomDetail(created);
       $('newRoomDlg').close();
-      await hooks.selectRoom?.(slug);
-      toast(`已创建房间 #${slug}`);
+      await hooks.selectRoom?.(created.name || name);
+      toast(`已创建 ${formatRoomLabel(created.name || name, project)}`);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;
@@ -223,29 +248,28 @@ function wireDialogs() {
     }
   });
 
-  // Reopen button in archived composer banner
   $('reopenFromBannerBtn')?.addEventListener('click', () => reopenRoom(state.currentRoom));
 
-  // Close & Archive Room form
   $('closeRoomForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!state.currentRoom) return;
     const room = state.currentRoom;
+    const sp = splitRoom(room);
     const summaryItem = state.rooms.find(r => r.name === room);
-    const parent = summaryItem?.parent || '';
+    const parent = summaryItem?.parent || (sp && sp.slug !== 'main' ? `${sp.project}/main` : '');
     const summary = parent ? $('closeRoomSummary').value.trim() : '';
     const errEl = $('closeRoomErr');
     errEl.hidden = true;
     const btn = $('closeRoomSubmit');
     btn.disabled = true;
     try {
-      const res = await api(`/api/rooms/${encodeURIComponent(room)}/close`, {
+      const res = await api(roomApi(room, '/close'), {
         method: 'POST',
         json: { summary, to_room: parent }
       });
       applyRoomDetail(res.room);
       $('closeRoomDlg').close();
-      toast(res.summary_message ? `已归档 #${room}，并将决议摘要同步至 #${res.summary_message.room}` : `已归档 #${room}`);
+      toast(res.summary_message ? `已归档 ${formatRoomLabel(room)}，并将决议回写至 ${formatRoomLabel(res.summary_message.room)}` : `已归档 ${formatRoomLabel(room)}`);
       if (res.summary_message?.room) {
         await hooks.selectRoom?.(res.summary_message.room);
       } else if (parent && state.rooms.some(r => r.name === parent && !r.archived_at)) {
@@ -261,13 +285,12 @@ function wireDialogs() {
     }
   });
 
-  // Clear / Delete Room actions
   async function runClearRoom(keepDecisions) {
     if (!state.currentRoom) return;
     const room = state.currentRoom;
     const label = keepDecisions ? '保留决议并清理闲聊' : '清空全部消息';
     const ok = await confirmDialog({
-      title: `${label} (#${room})`,
+      title: `${label} (${formatRoomLabel(room)})`,
       body: keepDecisions
         ? '普通聊天和已过时讨论将被删除，白板与所有「决议」会完整保留。'
         : '本房间的所有消息记录将被永久清空，共享白板会保留。',
@@ -276,10 +299,10 @@ function wireDialogs() {
     });
     if (!ok) return;
     try {
-      const res = await api(`/api/rooms/${encodeURIComponent(room)}/messages${keepDecisions ? '?keep_decisions=1' : ''}`, { method: 'DELETE' });
+      const res = await api(`${roomApi(room, '/messages')}${keepDecisions ? '?keep_decisions=1' : ''}`, { method: 'DELETE' });
       $('clearMsgsDlg').close();
       await hooks.catchUpOpenRoom?.(true);
-      toast(`已清理 #${room} 中的 ${res.deleted || 0} 条消息`);
+      toast(`已清理 ${formatRoomLabel(room)} 中的 ${res.deleted || 0} 条消息`);
     } catch (err) {
       toast(`清理失败：${err.message}`);
     }
@@ -290,14 +313,14 @@ function wireDialogs() {
     if (!state.currentRoom) return;
     const room = state.currentRoom;
     const ok = await confirmDialog({
-      title: `永久删除 #${room}`,
-      body: `将永久删除房间 #${room} 及其全部消息、白板与附件，且无法恢复。`,
+      title: `永久删除 ${formatRoomLabel(room)}`,
+      body: `将永久删除房间 ${formatRoomLabel(room)} 及其全部消息、白板与附件，且无法恢复。`,
       confirmText: '永久删除',
       danger: true
     });
     if (!ok) return;
     try {
-      await api(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' });
+      await api(roomApi(room), { method: 'DELETE' });
       $('clearMsgsDlg').close();
       removeRoomFromState(room);
       state.currentRoom = null;
@@ -305,8 +328,9 @@ function wireDialogs() {
       state.messages = [];
       state.boardEditing = false;
       state.boardDirty = false;
-      toast(`已删除房间 #${room}`);
-      if (state.rooms.length > 0) await hooks.selectRoom?.(state.rooms[0].name);
+      toast(`已删除房间 ${formatRoomLabel(room)}`);
+      const nextActive = state.rooms.find(r => !r.archived_at);
+      if (nextActive) await hooks.selectRoom?.(nextActive.name);
       else await hooks.selectOverview?.();
     } catch (err) {
       toast(`删除房间失败：${err.message}`);

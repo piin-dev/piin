@@ -25,6 +25,11 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 	}
 	scope := strings.TrimSpace(q.Get("scope"))
 	mention := q.Get("mention") == "1" || strings.EqualFold(q.Get("mention"), "true")
+	mode := NormalizeWaitMode(q.Get("mode"), mention)
+	if mode == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid mode (expected smart | mention | all)")
+		return
+	}
 
 	timeoutSec := 25
 	if raw := strings.TrimSpace(q.Get("timeout")); raw != "" {
@@ -45,6 +50,7 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 
 	opts := WaitOptions{
 		Rooms:       resolvedRooms,
+		Mode:        mode,
 		MentionOnly: mention,
 		Timeout:     time.Duration(timeoutSec) * time.Second,
 	}
@@ -143,6 +149,9 @@ func (a *api) handleEvents(w http.ResponseWriter, r *http.Request, p *Principal)
 		for _, part := range strings.Split(raw, ",") {
 			part = strings.TrimSpace(part)
 			if part != "" {
+				if !strings.HasSuffix(part, "/*") && !strings.HasSuffix(part, "-*") {
+					part = a.store.ResolveRoomAlias(part)
+				}
 				if !p.CanSubscribeRoomPattern(part) {
 					writeJSONError(w, http.StatusForbidden, "forbidden room in events filter")
 					return

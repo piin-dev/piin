@@ -25,15 +25,23 @@ const (
 )
 
 const (
-	ServerVersion     = "0.6.0"
-	MaxMessageBytes   = 32 * 1024
-	MaxBoardBytes     = 64 * 1024
-	OverviewBoardMax  = 2048
-	DefaultMaxFile    = 10 * 1024 * 1024  // 10 MiB per file
-	DefaultMaxStorage = 512 * 1024 * 1024 // 512 MiB total attachments quota
-	MaxReadLimit      = 200
-	DefaultReadLim    = 50
-	PresenceTTL       = 10 * time.Minute
+	ServerVersion           = "0.7.0"
+	MaxMessageBytes         = 32 * 1024
+	MaxBoardBytes           = 64 * 1024
+	OverviewBoardMax        = 2048
+	DefaultMaxFile          = 10 * 1024 * 1024  // 10 MiB per file
+	DefaultMaxStorage       = 512 * 1024 * 1024 // 512 MiB total attachments quota
+	DefaultRetainAttachDays = 14                // auto-expire binary blobs after 14 days (text stays forever)
+	MaxReadLimit            = 200
+	DefaultReadLim          = 50
+	PresenceTTL             = 10 * time.Minute
+)
+
+// WaitMode controls which incoming messages wake a blocking `piin wait` call.
+const (
+	WaitModeSmart   = "smart"   // default: agent->agent requires @mention/@all; human without @ wakes lead_agent or writable room listeners
+	WaitModeMention = "mention" // strict: wake only on @self, @all, or (for humans) ask_human
+	WaitModeAll     = "all"     // firehose: wake on every message in watched rooms
 )
 
 var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})`)
@@ -108,10 +116,11 @@ type RoomDetail struct {
 	CreatedAt      string `json:"created_at"`
 }
 
-// CloseRoomResult reports the archived room and optional decision summary posted to its parent/target room.
+// CloseRoomResult reports the archived (or reopened) room and optional decision summary posted to its parent/target room.
 type CloseRoomResult struct {
-	Room           RoomDetail `json:"room"`
-	SummaryMessage *Message   `json:"summary_message,omitempty"`
+	Room            RoomDetail `json:"room"`
+	SummaryMessage  *Message   `json:"summary_message,omitempty"`
+	AlreadyArchived bool       `json:"already_archived,omitempty"`
 }
 
 // AttachmentMeta describes an uploaded file attached to a room/message.
@@ -130,17 +139,19 @@ type AttachmentMeta struct {
 
 // Message is a single append-only entry in a room timeline.
 type Message struct {
-	ID          int64            `json:"id"`
-	Room        string           `json:"room"`
-	Author      string           `json:"author"`
-	Kind        string           `json:"kind"`
-	Body        string           `json:"body"`
-	Mentions    []string         `json:"mentions,omitempty"`
-	Attachments []AttachmentMeta `json:"attachments,omitempty"`
-	ResolvedBy  string           `json:"resolved_by,omitempty"`
-	ResolvedAt  string           `json:"resolved_at,omitempty"`
-	EditedAt    string           `json:"edited_at,omitempty"`
-	CreatedAt   string           `json:"created_at"`
+	ID           int64            `json:"id"`
+	Room         string           `json:"room"`
+	Author       string           `json:"author"`
+	AuthorRole   string           `json:"author_role,omitempty"`
+	Kind         string           `json:"kind"`
+	Body         string           `json:"body"`
+	Mentions     []string         `json:"mentions,omitempty"`
+	Attachments  []AttachmentMeta `json:"attachments,omitempty"`
+	ResolvedBy   string           `json:"resolved_by,omitempty"`
+	ResolvedAt   string           `json:"resolved_at,omitempty"`
+	EditedAt     string           `json:"edited_at,omitempty"`
+	CreatedAt    string           `json:"created_at"`
+	DeliveryHint string           `json:"delivery_hint,omitempty"`
 }
 
 // ReadResult is returned by ReadRoom.
@@ -183,6 +194,7 @@ type PresenceEntry struct {
 type Event struct {
 	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "room_deleted" | "board" | "room" | "resolved" | "presence"
 	Room      string          `json:"room,omitempty"`
+	RoomLead  string          `json:"-"`
 	Message   *Message        `json:"message,omitempty"`
 	MessageID int64           `json:"message_id,omitempty"`
 	RoomInfo  *RoomDetail     `json:"room_info,omitempty"`
@@ -198,9 +210,10 @@ type Subscription struct {
 
 // WaitOptions configures server-owned blocking wait semantics.
 type WaitOptions struct {
-	Rooms       []string      // explicit room slugs or "<slug>-*" patterns
-	Scope       string        // optional default room to expand to project siblings + <root>-* + concrete :read rooms
-	MentionOnly bool          // wake only on @self, @all, or (for humans) ask_human; never skips unmentioned cursors
+	Rooms       []string      // explicit room addresses or "<project>/*" patterns
+	Scope       string        // optional default room to expand to project siblings (<project>/*) + concrete :read rooms
+	Mode        string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
+	MentionOnly bool          // legacy alias for Mode = WaitModeMention
 	Timeout     time.Duration // 0 = wait indefinitely until match or ctx cancellation
 }
 
@@ -287,6 +300,25 @@ func normalizeLeadAgent(raw string) (string, error) {
 		return "", fmt.Errorf("%w: invalid lead_agent %q", ErrInvalidInput, raw)
 	}
 	return v, nil
+}
+
+// NormalizeWaitMode canonicalizes wait mode strings, defaulting empty to WaitModeSmart.
+func NormalizeWaitMode(raw string, mentionOnly bool) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case WaitModeAll:
+		return WaitModeAll
+	case WaitModeMention, "mention-only":
+		return WaitModeMention
+	case WaitModeSmart:
+		return WaitModeSmart
+	case "":
+		if mentionOnly {
+			return WaitModeMention
+		}
+		return WaitModeSmart
+	default:
+		return ""
+	}
 }
 
 func normalizeProjectName(raw string) string {

@@ -151,7 +151,7 @@ func runReadCmd(args []string) error {
 		q.Set("kind", k)
 	}
 
-	status, raw, err := cli.doJSON(http.MethodGet, "/api/rooms/"+url.PathEscape(cli.Room)+"/messages?"+q.Encode(), nil, 20*time.Second)
+	status, raw, err := cli.doJSON(http.MethodGet, roomAPIPath(cli.Room, "/messages")+"?"+q.Encode(), nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func runPostCmd(args []string) error {
 	if *resolvesID > 0 {
 		payload["resolves_id"] = *resolvesID
 	}
-	status, raw, err := cli.doJSON(http.MethodPost, "/api/rooms/"+url.PathEscape(cli.Room)+"/messages", payload, 20*time.Second)
+	status, raw, err := cli.doJSON(http.MethodPost, roomAPIPath(cli.Room, "/messages"), payload, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -281,6 +281,9 @@ func runPostCmd(args []string) error {
 	var msg piin.Message
 	_ = json.Unmarshal(raw, &msg)
 	fmt.Printf("Posted #%d to #%s (%s)\n", msg.ID, msg.Room, msg.Kind)
+	if msg.DeliveryHint != "" {
+		fmt.Printf("Note: %s\n", msg.DeliveryHint)
+	}
 	return nil
 }
 
@@ -321,7 +324,7 @@ func runBoardCmd(args []string) error {
 		if *project != "" {
 			meta["project"] = *project
 		}
-		st, raw, err := cli.doJSON(http.MethodPatch, "/api/rooms/"+url.PathEscape(cli.Room), meta, 15*time.Second)
+		st, raw, err := cli.doJSON(http.MethodPatch, roomAPIPath(cli.Room, ""), meta, 15*time.Second)
 		if err != nil {
 			return err
 		}
@@ -337,7 +340,7 @@ func runBoardCmd(args []string) error {
 				return err
 			}
 		}
-		status, raw, err := cli.doJSON(http.MethodGet, "/api/rooms/"+url.PathEscape(cli.Room)+"/messages?latest=1&limit=1&advance=false", nil, 15*time.Second)
+		status, raw, err := cli.doJSON(http.MethodGet, roomAPIPath(cli.Room, "/messages")+"?latest=1&limit=1&advance=false", nil, 15*time.Second)
 		if err != nil {
 			return err
 		}
@@ -379,7 +382,7 @@ func runBoardCmd(args []string) error {
 		"content":      string(contentBytes),
 		"expected_rev": *expectedRev,
 	}
-	status, raw, err := cli.doJSON(http.MethodPut, "/api/rooms/"+url.PathEscape(cli.Room)+"/board", payload, 20*time.Second)
+	status, raw, err := cli.doJSON(http.MethodPut, roomAPIPath(cli.Room, "/board"), payload, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -583,7 +586,7 @@ func runArchiveCmd(args []string) error {
 	if cli.Room == "" {
 		return errors.New("room required: pass `piin archive <room>`")
 	}
-	status, raw, err := cli.doJSON(http.MethodPost, "/api/rooms/"+url.PathEscape(cli.Room)+"/archive", map[string]any{
+	status, raw, err := cli.doJSON(http.MethodPost, roomAPIPath(cli.Room, "/archive"), map[string]any{
 		"archived": !*reopen,
 	}, 20*time.Second)
 	if err != nil {
@@ -634,7 +637,7 @@ func runCloseCmd(args []string) error {
 		}
 		sumText = strings.TrimSpace(string(rawIn))
 	}
-	status, raw, err := cli.doJSON(http.MethodPost, "/api/rooms/"+url.PathEscape(cli.Room)+"/close", map[string]any{
+	status, raw, err := cli.doJSON(http.MethodPost, roomAPIPath(cli.Room, "/close"), map[string]any{
 		"summary": sumText,
 		"to_room": strings.TrimSpace(*toRoom),
 	}, 20*time.Second)
@@ -651,11 +654,49 @@ func runCloseCmd(args []string) error {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return err
 	}
-	if res.SummaryMessage != nil {
+	if res.AlreadyArchived {
+		fmt.Printf("Already closed & archived #%s\n", res.Room.Name)
+	} else if res.SummaryMessage != nil {
 		fmt.Printf("Closed & archived #%s -> posted decision #%d to #%s\n", res.Room.Name, res.SummaryMessage.ID, res.SummaryMessage.Room)
 	} else {
 		fmt.Printf("Closed & archived #%s\n", res.Room.Name)
 	}
+	return nil
+}
+
+// runReopenCmd reopens an archived room via POST .../close {"reopen":true}.
+func runReopenCmd(args []string) error {
+	fs := flag.NewFlagSet("reopen", flag.ContinueOnError)
+	var cf clientFlags
+	cf.bind(fs)
+	roomFlag := fs.String("room", "", "archived room to reopen (defaults to bound room)")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	targetRoom := *roomFlag
+	if targetRoom == "" && fs.NArg() > 0 {
+		targetRoom = fs.Arg(0)
+	}
+	cli, err := cf.resolve(targetRoom)
+	if err != nil {
+		return err
+	}
+	if cli.Room == "" {
+		return errors.New("room required: pass `piin reopen <room>`")
+	}
+	status, raw, err := cli.doJSON(http.MethodPost, roomAPIPath(cli.Room, "/close"), map[string]any{
+		"reopen": true,
+	}, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return parseAPIError(status, raw)
+	}
+	if cf.asJSON {
+		return printRawJSON(raw)
+	}
+	fmt.Printf("Reopened #%s\n", cli.Room)
 	return nil
 }
 

@@ -156,6 +156,15 @@ func printJSONValue(v any) error {
 	return printRawJSON(raw)
 }
 
+// roomAPIPath builds the canonical two-segment REST path for "<project>/<room>" rooms
+// (avoiding reverse-proxy %2F rejection) and falls back to single-segment paths for legacy slugs.
+func roomAPIPath(room, suffix string) string {
+	if proj, slug, ok := piin.SplitRoom(room); ok {
+		return "/api/rooms/" + url.PathEscape(proj) + "/" + url.PathEscape(slug) + suffix
+	}
+	return "/api/rooms/" + url.PathEscape(room) + suffix
+}
+
 func (c resolvedClient) uploadFile(room, localPath string) (piin.AttachmentMeta, error) {
 	f, err := os.Open(localPath)
 	if err != nil {
@@ -176,7 +185,7 @@ func (c resolvedClient) uploadFile(room, localPath string) (piin.AttachmentMeta,
 		return piin.AttachmentMeta{}, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, c.URL+"/api/rooms/"+url.PathEscape(room)+"/files", &buf)
+	req, err := http.NewRequest(http.MethodPost, c.URL+roomAPIPath(room, "/files"), &buf)
 	if err != nil {
 		return piin.AttachmentMeta{}, err
 	}

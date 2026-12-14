@@ -1,7 +1,10 @@
-// Inbox-first Overview dashboard: vertical project-grouped asks triage, live presence patched in place,
-// active workflow cards with unread & ask badges, recent decisions, and collapsible screenshots.
+// Inbox-first Overview dashboard: BoA-first project grouping, asks triage, live presence patched in place,
+// active workflow cards, recent decisions, and collapsible screenshots.
 
-import { $, AUTONOMY_INFO, state, caps, api, toast } from './state.js';
+import {
+  $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
+  projectSlug, splitRoom, isMainRoom, formatRoomLabel, api, toast
+} from './state.js';
 import { esc, icon, stripMd, colorFor, formatTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
@@ -34,7 +37,7 @@ function renderPresenceChipsHTML(presence) {
   }
   return presence.map(p => {
     const listen = p.status === 'listening';
-    const rTag = p.rooms?.length ? `#${p.rooms[0]}` : (listen ? '监听中' : formatTime(p.last_seen));
+    const rTag = p.rooms?.length ? formatRoomLabel(p.rooms[0]) : (listen ? '监听中' : formatTime(p.last_seen));
     return `
       <span class="ov-agent">
         <span class="avatar" style="background:${colorFor(p.name)}" aria-hidden="true">${esc(p.name.slice(0, 2))}</span>
@@ -46,7 +49,6 @@ function renderPresenceChipsHTML(presence) {
   }).join('');
 }
 
-// Patches ONLY the presence section inside Overview without rebuilding the entire dashboard!
 export function patchOverviewPresence() {
   if (state.view !== 'overview') return;
   const list = state.presence || [];
@@ -63,45 +65,65 @@ export function renderOverview() {
 
   const allRooms = data.rooms || [];
   const byName = new Map(allRooms.map(r => [r.name, r]));
-  const effectiveProj = (r) => {
-    const direct = (r?.project || '').trim();
-    if (direct) return direct;
-    if (r?.parent && byName.has(r.parent)) return (byName.get(r.parent).project || '').trim();
+  const roomProjSlug = (r) => {
+    if (!r) return '';
+    const sp = splitRoom(r.name);
+    if (sp) return sp.project;
+    if ((r.project || '').trim()) return projectSlug(r.project);
+    if (r.parent && byName.has(r.parent)) return roomProjSlug(byName.get(r.parent));
     return '';
   };
-  const projBuckets = [...new Set(allRooms.map(r => effectiveProj(r) || '__general__'))].sort((a, b) => {
+  const labelBySlug = new Map();
+  for (const r of allRooms) {
+    const s = roomProjSlug(r);
+    if (!s) continue;
+    if (s === DEFAULT_PROJECT_SLUG) {
+      labelBySlug.set(s, DEFAULT_PROJECT_NAME);
+    } else if (!labelBySlug.has(s) || (isMainRoom(r.name) && (r.project || '').trim())) {
+      labelBySlug.set(s, (r.project || '').trim() || s);
+    }
+  }
+
+  const projBuckets = [...new Set(allRooms.map(r => roomProjSlug(r) || '__general__'))].sort((a, b) => {
+    if (a === DEFAULT_PROJECT_SLUG) return -1;
+    if (b === DEFAULT_PROJECT_SLUG) return 1;
     if (a === '__general__') return 1;
     if (b === '__general__') return -1;
-    return a.localeCompare(b);
+    return (labelBySlug.get(a) || a).localeCompare(labelBySlug.get(b) || b);
   });
   if (state.overviewProject && !projBuckets.includes(state.overviewProject)) {
     state.overviewProject = '';
   }
-  const hasMultiProj = projBuckets.filter(b => b !== '__general__').length > 0 && projBuckets.length >= 2;
-  const roomProject = (roomName) => effectiveProj(byName.get(roomName)) || '__general__';
-  const matchRoom = (roomName) => !state.overviewProject || roomProject(roomName) === state.overviewProject;
-  const rooms = allRooms.filter(r => !state.overviewProject || (effectiveProj(r) || '__general__') === state.overviewProject);
+  const hasMultiProj = projBuckets.length >= 2;
+  const bucketForName = (roomName) => {
+    const r = byName.get(roomName);
+    if (r) return roomProjSlug(r) || '__general__';
+    const sp = splitRoom(roomName);
+    return sp ? sp.project : '__general__';
+  };
+  const matchRoom = (roomName) => !state.overviewProject || bucketForName(roomName) === state.overviewProject;
+  const rooms = allRooms.filter(r => !state.overviewProject || (roomProjSlug(r) || '__general__') === state.overviewProject);
 
-  const activeRealProj = (state.overviewProject && state.overviewProject !== '__general__') ? state.overviewProject : '';
+  const activeRealSlug = (state.overviewProject && state.overviewProject !== '__general__') ? state.overviewProject : '';
+  const activeRealLabel = activeRealSlug ? (labelBySlug.get(activeRealSlug) || activeRealSlug) : '';
   const projBarHTML = !hasMultiProj ? '' : `
     <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
       <div class="ov-proj-pills">
         <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
         ${projBuckets.map(b => {
-          const label = b === '__general__' ? '通用' : b;
-          const cnt = allRooms.filter(r => (effectiveProj(r) || '__general__') === b).length;
+          const label = b === '__general__' ? '通用' : (labelBySlug.get(b) || b);
+          const cnt = allRooms.filter(r => (roomProjSlug(r) || '__general__') === b).length;
           return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
         }).join('')}
       </div>
-      ${activeRealProj && caps().create ? `
+      ${activeRealSlug && caps().create ? `
         <div class="ov-proj-actions">
-          <button type="button" class="btn btn-sm" data-new-subroom="${esc(activeRealProj)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
+          <button type="button" class="btn btn-sm" data-new-subroom="${esc(activeRealSlug)}" data-new-subroom-label="${esc(activeRealLabel)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
         </div>
       ` : ''}
     </div>
   `;
 
-  // Vertical inbox grouped by project (P0-6 — replaces horizontal scroll carousel!)
   const asks = (data.open_questions || []).filter(q => matchRoom(q.room));
   let needsHTML = '';
   if (asks.length === 0) {
@@ -114,17 +136,23 @@ export function renderOverview() {
   } else {
     const askGroups = new Map();
     for (const q of asks) {
-      const pk = roomProject(q.room);
+      const pk = bucketForName(q.room);
       if (!askGroups.has(pk)) askGroups.set(pk, []);
       askGroups.get(pk).push(q);
     }
-    const gKeys = Array.from(askGroups.keys()).sort((a, b) => a === '__general__' ? 1 : (b === '__general__' ? -1 : a.localeCompare(b)));
+    const gKeys = Array.from(askGroups.keys()).sort((a, b) => {
+      if (a === DEFAULT_PROJECT_SLUG) return -1;
+      if (b === DEFAULT_PROJECT_SLUG) return 1;
+      if (a === '__general__') return 1;
+      if (b === '__general__') return -1;
+      return (labelBySlug.get(a) || a).localeCompare(labelBySlug.get(b) || b);
+    });
     needsHTML = `
       <section aria-label="待你拍板">
         <h2 class="ov-h">待你拍板 · ${asks.length}</h2>
         <div class="ov-inbox-list">
           ${gKeys.map(gk => {
-            const label = gk === '__general__' ? '通用' : gk;
+            const label = gk === '__general__' ? '通用' : (labelBySlug.get(gk) || gk);
             const list = askGroups.get(gk);
             return `
               ${gKeys.length > 1 ? `<div class="ov-inbox-group-label">${esc(label)}</div>` : ''}
@@ -132,7 +160,7 @@ export function renderOverview() {
                 <div class="ov-ask-row">
                   <button type="button" class="ov-ask-main" data-jump-room="${esc(q.room)}" data-jump-msg="${q.id}">
                     <div class="needs-meta">
-                      <span><strong>#${esc(q.room)}</strong> · ${esc(q.author)}</span>
+                      <span><strong>${esc(formatRoomLabel(q.room, byName.get(q.room)?.project || ''))}</strong> · ${esc(q.author)}</span>
                       <time datetime="${esc(q.created_at)}">${formatTime(q.created_at)}</time>
                     </div>
                     <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
@@ -159,7 +187,7 @@ export function renderOverview() {
   `;
 
   const cardsHTML = rooms.length === 0
-    ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个工作流房间。</div>`
+    ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个项目。</div>`
     : `<div class="ov-grid">${rooms.map(r => {
         const normAuto = r.autonomy === 'via-lead' ? 'ask-on-major' : r.autonomy;
         const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
@@ -169,14 +197,15 @@ export function renderOverview() {
         const agents = r.active_agents || [];
         const lastTs = r.last_message_at || r.board_updated_at || '';
         const idleDays = lastTs ? (Date.now() - new Date(lastTs).getTime()) / (24 * 3600 * 1000) : 0;
-        const canSuggestArchive = Boolean(r.parent) && r.open_questions === 0 && r.unread_count === 0 && idleDays >= 7;
+        const canSuggestArchive = !isMainRoom(r.name) && Boolean(r.parent) && r.open_questions === 0 && r.unread_count === 0 && idleDays >= 7;
+        const sp = splitRoom(r.name);
+        const titleHTML = sp
+          ? `<span class="room-crumb-proj">${esc(r.project || (sp.project === DEFAULT_PROJECT_SLUG ? DEFAULT_PROJECT_NAME : sp.project))}</span><span class="room-crumb-sep">/</span><span>${esc(sp.slug)}</span>`
+          : `<span><span class="room-hash">#</span>${esc(r.name)}</span>${r.project ? `<span class="token-tag">${esc(r.project)}</span>` : ''}`;
         return `
           <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
             <div class="ov-card-head">
-              <span class="ov-card-title">
-                <span><span class="room-hash">#</span>${esc(r.name)}</span>
-                ${r.project ? `<span class="token-tag">${esc(r.project)}</span>` : ''}
-              </span>
+              <span class="ov-card-title">${titleHTML}</span>
               <span class="room-badges">
                 ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
                 ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} 待拍板</span>` : ''}
@@ -215,7 +244,7 @@ export function renderOverview() {
     : `<ol class="ov-decisions">${decisions.map(d => `
         <li>
           <button type="button" class="ov-dec-btn" data-jump-room="${esc(d.room)}" data-jump-msg="${d.id}">
-            <div class="ov-dec-meta">#${esc(d.room)} · ${esc(d.author)} · <time class="msg-time" datetime="${esc(d.created_at)}">${formatTime(d.created_at)}</time></div>
+            <div class="ov-dec-meta">${esc(formatRoomLabel(d.room, byName.get(d.room)?.project || ''))} · ${esc(d.author)} · <time class="msg-time" datetime="${esc(d.created_at)}">${formatTime(d.created_at)}</time></div>
             <div class="ov-dec-body">${esc(stripMd(d.body))}</div>
           </button>
         </li>
@@ -229,7 +258,7 @@ export function renderOverview() {
       <div class="ov-shots">${shots.map(a => `
         <button type="button" class="att-img-btn" data-open-img="${esc(a.id)}" data-filename="${esc(a.filename)}">
           <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
-          <div class="att-img-cap">#${esc(a.room)} · ${esc(a.filename)}</div>
+          <div class="att-img-cap">${esc(formatRoomLabel(a.room))} · ${esc(a.filename)}</div>
         </button>
       `).join('')}</div>
     </details>
@@ -243,7 +272,7 @@ export function renderOverview() {
     const archTxt = data.archived_count > 0 ? ` · 已归档 ${data.archived_count} 个历史房（Ctrl+K 仍可检索）` : '';
     metaBarHTML = `
       <div class="ov-meta-bar" aria-label="存储与归档概览">
-        <span>活跃工作流 ${allRooms.length} 个${archTxt}</span>
+        <span>活跃房间 ${allRooms.length} 个${archTxt}</span>
         <span class="ov-storage" title="活跃附件 ${storage.active_attachments || 0} 个">
           <span>附件空间 ${formatSize(storage.attachment_bytes || 0)} / ${formatSize(storage.max_storage_bytes)}</span>
           <span class="ov-storage-track ${cls}" aria-hidden="true"><i style="width:${pct}%"></i></span>
@@ -259,7 +288,7 @@ export function renderOverview() {
       ${needsHTML}
       ${pulseHTML}
       <section aria-label="活跃房间">
-        <h2 class="ov-h">工作流 · ${rooms.length}</h2>
+        <h2 class="ov-h">房间 · ${rooms.length}</h2>
         ${cardsHTML}
       </section>
       <section aria-label="最近决议">
@@ -282,7 +311,7 @@ function wireOverview() {
     }
     const subBtn = e.target.closest('[data-new-subroom]');
     if (subBtn) {
-      openNewSubroomDialog(subBtn.dataset.newSubroom);
+      openNewSubroomDialog(subBtn.dataset.newSubroom, subBtn.dataset.newSubroomLabel || subBtn.dataset.newSubroom);
       return;
     }
     const resBtn = e.target.closest('[data-ov-resolve-id]');

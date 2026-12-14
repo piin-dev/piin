@@ -2,13 +2,13 @@
 // global shortcuts (Ctrl/Cmd+K, Esc, Ctrl/Cmd+S), drag-drop, and module orchestration.
 
 import {
-  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, state, caps,
-  isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
+  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps,
+  roomApi, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
   openSheet, closeSheet, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
 import { colorFor } from './markdown.js';
 import { onInvalidate, setRoomsData, applyRoomDetail, markRoomLocallyRead } from './store.js';
-import { initDialogs, confirmDialog, openConnectDialog } from './dialogs.js';
+import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
 import { initPanel, renderRoomPanel, cancelBoardEdit } from './panel.js';
@@ -20,7 +20,7 @@ import {
   initComposer, saveRoomDraft, restoreRoomDraft, primeAskReply,
   syncComposerAccess, uploadFiles, closeMentionMenu
 } from './composer.js';
-import { initAdmin, openTokensDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
+import { initAdmin, openMembersDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
 import { initSync, refreshRooms, refreshOverview, catchUpOpenRoom, scheduleMarkRead, startSSE, stopSSE } from './sync.js';
 
 // Single dirty-board guard used by ALL view transitions (selectRoom, selectOverview, logout).
@@ -123,7 +123,7 @@ async function selectRoom(name, opts = {}) {
   try {
     const prevSummary = state.rooms.find(r => r.name === name);
     const hadUnread = prevSummary ? prevSummary.unread_count : 0;
-    const data = await api(`/api/rooms/${encodeURIComponent(name)}/messages?latest=1&limit=50&advance=true`);
+    const data = await api(`${roomApi(name, '/messages')}?latest=1&limit=50&advance=true`);
     if (seq !== state.navSeq) return;
 
     state.roomMembers = data.members || [];
@@ -172,7 +172,7 @@ async function jumpToMessage(room, msgId) {
     }
     if (!state.hasMoreOlder || state.messages.length === 0) break;
     const oldestId = state.messages[0].id;
-    const data = await api(`/api/rooms/${encodeURIComponent(room)}/messages?before_id=${oldestId}&limit=50&advance=false`);
+    const data = await api(`${roomApi(room, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
     const existing = new Set(state.messages.map(m => m.id));
     const older = (data.messages || []).filter(m => !existing.has(m.id));
     state.messages = [...older, ...state.messages];
@@ -200,13 +200,10 @@ async function enterApp(me) {
   $('meAvatar').textContent = me.name.slice(0, 2);
   $('meAvatar').style.background = colorFor(me.name);
   $('meName').textContent = me.name;
-  $('kindAskWrap').hidden = me.role === 'human';
+  if ($('askToggleBtn')) $('askToggleBtn').hidden = me.role === 'human';
 
   const isAdmin = caps().admin;
-  $('meTokensBtn').hidden = !isAdmin;
-  $('meInviteBtn').hidden = !isAdmin;
   $('meCheckUpdateBtn').hidden = !isAdmin;
-  $('inviteFooterBtn').hidden = !isAdmin;
   if ($('meVersionLabel')) $('meVersionLabel').textContent = me.server_version ? `Piin v${me.server_version}` : 'Piin';
   renderUpdateBanner(me.update || null);
   syncDesktopPanelPref();
@@ -221,7 +218,9 @@ async function enterApp(me) {
     await selectRoom(target.room, { fromHash: true });
     if (target.msgId) await jumpToMessage(target.room, target.msgId);
   } else if (state.rooms.length > 0) {
-    const firstActive = state.rooms.find(r => !r.archived_at) || state.rooms[0];
+    const firstActive = state.rooms.find(r => r.name === DEFAULT_LOBBY_ROOM && !r.archived_at)
+      || state.rooms.find(r => !r.archived_at)
+      || state.rooms[0];
     await selectRoom(firstActive.name, { replace: true });
   } else {
     renderStageEmpty();
@@ -235,7 +234,7 @@ const sharedHooks = {
   selectOverview,
   jumpToMessage,
   primeAskReply,
-  openTokensDialog,
+  openMembersDialog,
   catchUpOpenRoom,
   scheduleMarkRead,
   startSSE,
@@ -306,9 +305,7 @@ $('meMenuPopover').addEventListener('click', async (e) => {
   if (!btn) return;
   $('meMenuPopover').hidePopover();
   const act = btn.dataset.meAct;
-  if (act === 'invite') { closeSheet(false); openTokensDialog(true); }
-  else if (act === 'tokens') { closeSheet(false); openTokensDialog(false); }
-  else if (act === 'connect') { closeSheet(false); openConnectDialog(); }
+  if (act === 'members') { closeSheet(false); openMembersDialog(false); }
   else if (act === 'update') { checkForUpdates(true); }
   else if (act === 'theme') { toggleTheme(); }
   else if (act === 'logout') {
@@ -323,11 +320,11 @@ $('meMenuPopover').addEventListener('click', async (e) => {
     showLogin();
   }
 });
-$('inviteFooterBtn').addEventListener('click', () => {
+$('membersFooterBtn').addEventListener('click', () => {
   closeSheet(false);
-  openTokensDialog(true);
+  openMembersDialog(false);
 });
-$('overviewSearchBtn').addEventListener('click', () => openQuickSwitcher('search'));
+$('overviewSearchBtn').addEventListener('click', () => openQuickSwitcher());
 
 // Manual sync & offline reconnect
 $('syncNowBtn').addEventListener('click', async () => {
@@ -391,7 +388,6 @@ function bindPopoverPosition(triggerId, popoverId, preferAbove = false) {
     pop.style.top = `${top}px`;
   });
 }
-bindPopoverPosition('nudgeBtn', 'nudgePopover', true);
 bindPopoverPosition('filterBtn', 'filterPopover', false);
 bindPopoverPosition('meMenuBtn', 'meMenuPopover', true);
 
@@ -422,7 +418,7 @@ document.addEventListener('keydown', (e) => {
     if (!state.me) return;
     e.preventDefault();
     if ($('quickSwitchDlg').open) $('quickSwitchDlg').close();
-    else openQuickSwitcher('rooms');
+    else openQuickSwitcher();
     return;
   }
   if (e.key === 'Escape') {
