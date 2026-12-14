@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.7.1"
+	ServerVersion           = "0.7.2"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -201,10 +201,13 @@ type Event struct {
 	Presence  []PresenceEntry `json:"presence,omitempty"`
 }
 
-// Subscription represents a live stream subscription whose Done channel closes if the client falls behind.
+// Subscription represents a live stream subscription.
+// Done closes on slow-consumer overflow (caller may catch up via DB check);
+// Reset closes on ACL, token, or namespace config change (caller MUST reconnect & re-authenticate without checking DB under stale credentials).
 type Subscription struct {
 	Events <-chan Event
 	Done   <-chan struct{}
+	Reset  <-chan struct{}
 	Cancel func()
 }
 
@@ -220,6 +223,7 @@ type WaitOptions struct {
 // WaitResult is returned by WaitForMessages / WaitForMessagesWithOptions.
 type WaitResult struct {
 	TimedOut bool      `json:"timed_out"`
+	Reset    bool      `json:"reset,omitempty"`
 	Messages []Message `json:"messages"`
 }
 

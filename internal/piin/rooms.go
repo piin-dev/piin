@@ -367,8 +367,8 @@ func (s *Store) ListRoomsWithOptions(p *Principal, includeArchived bool) ([]Room
 	}
 
 	allowedSet := make(map[string]struct{}, len(allowed))
-	args := make([]any, 0, len(allowed)+1)
-	args = append(args, p.Name)
+	args := make([]any, 0, len(allowed)+2)
+	args = append(args, p.Name, p.Name)
 	for _, r := range allowed {
 		allowedSet[r] = struct{}{}
 		args = append(args, r)
@@ -391,7 +391,7 @@ SELECT
 	r.archived_at,
 	COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) AS last_msg_id,
 	COALESCE((SELECT m.created_at FROM messages m WHERE m.room = r.name ORDER BY m.id DESC LIMIT 1), '') AS last_msg_at,
-	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0)), 0) AS unread_cnt,
+	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0) AND m.author != ?), 0) AS unread_cnt,
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.kind = 'ask_human' AND m.resolved_at = ''), 0) AS open_q
 FROM rooms r
 LEFT JOIN cursors c ON c.room = r.name AND c.principal = ?
@@ -560,9 +560,18 @@ LIMIT 24
 	return res, nil
 }
 
-// ArchiveRoom archives or reopens a room (reversible; requires board or admin permission).
-// Archived rooms become read-only and disappear from active lists/watchers while staying searchable via SearchMessages.
+// ArchiveRoom delegates archiving to the single CloseRoom lifecycle and reopening to ReopenRoom,
+// preserving backwards compatibility for legacy `/archive` callers and bookmarks without duplicating state logic.
 func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetail, error) {
+	if archived {
+		res, err := s.CloseRoom(p, room, "", "")
+		return res.Room, err
+	}
+	return s.ReopenRoom(p, room)
+}
+
+// ReopenRoom restores an archived room back to active writable status (requires board or admin permission).
+func (s *Store) ReopenRoom(p *Principal, room string) (RoomDetail, error) {
 	s.Touch(p)
 	room = strings.ToLower(strings.TrimSpace(room))
 	if !ValidRoomName(room) {
@@ -582,25 +591,7 @@ func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetai
 	if err != nil {
 		return RoomDetail{}, err
 	}
-	if archived {
-		if IsMainRoom(room) {
-			return RoomDetail{}, fmt.Errorf("%w: cannot close project main room #%s", ErrInvalidInput, room)
-		}
-		var openAsks int64
-		if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks); err != nil {
-			return RoomDetail{}, err
-		}
-		if openAsks > 0 {
-			return RoomDetail{}, fmt.Errorf("%w: room #%s has %d unresolved ask_human question(s); resolve them before archiving", ErrConflict, room, openAsks)
-		}
-		ts := nowUTC()
-		if detail.ArchivedAt == "" {
-			if _, err := tx.Exec(`UPDATE rooms SET archived_at = ? WHERE name = ?`, ts, room); err != nil {
-				return RoomDetail{}, err
-			}
-			detail.ArchivedAt = ts
-		}
-	} else if detail.ArchivedAt != "" {
+	if detail.ArchivedAt != "" {
 		if _, err := tx.Exec(`UPDATE rooms SET archived_at = '' WHERE name = ?`, room); err != nil {
 			return RoomDetail{}, err
 		}
@@ -715,9 +706,6 @@ VALUES (?, ?, ?, ?, ?, ?, '[]', ?)
 		if err != nil {
 			return CloseRoomResult{}, err
 		}
-		if err := advanceCursorTx(tx, p.Name, dest, msgID, now); err != nil {
-			return CloseRoomResult{}, err
-		}
 		summaryMsg = &Message{
 			ID:         msgID,
 			Room:       dest,
@@ -812,6 +800,9 @@ func (s *Store) DeleteRoom(p *Principal, room string) error {
 		_ = aRows.Close()
 	}
 	if _, err := tx.Exec(`DELETE FROM rooms WHERE name = ?`, room); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM room_aliases WHERE new_name = ? OR old_name = ?`, room, room); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

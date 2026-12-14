@@ -322,10 +322,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		return Message{}, err
 	}
 
-	if err := advanceCursorTx(tx, p.Name, in.Room, msgID, now); err != nil {
-		return Message{}, err
-	}
-
 	var resolvedMsg *Message
 	if in.ResolvesID > 0 {
 		updated, err := resolveMessageTx(tx, p, in.Room, in.ResolvesID, now)

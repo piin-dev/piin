@@ -129,7 +129,7 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	roomsCSV := fs.String("rooms", "", "comma-separated rooms to watch (defaults to bound project's rooms)")
+	roomsCSV := fs.String("rooms", "", "strictly watch only these rooms (omit for default: bound <project>/* + granted :read broadcasts like boa/main)")
 	watchAll := fs.Bool("all", false, "watch all accessible rooms")
 	mentionOnly := fs.Bool("mention-only", false, "strict @mention/@all wake-up only (even ignores unmentioned human input)")
 	allMessages := fs.Bool("all-messages", false, "firehose mode: wake on every peer message even without @mention")
@@ -264,6 +264,15 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 			continue
 		}
 		backoff = time.Second
+
+		// Server signaled ACL/token/namespace reset: reconnect immediately to re-authenticate and re-resolve rooms.
+		if res.Reset {
+			select {
+			case <-ctx.Done():
+			case <-time.After(200 * time.Millisecond):
+			}
+			continue
+		}
 
 		// Guard against premature server/proxy timeouts when waiting indefinitely or before deadline.
 		if (res.TimedOut || len(res.Messages) == 0) && (*timeoutSec == 0 || time.Now().Add(500*time.Millisecond).Before(deadline)) {

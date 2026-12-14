@@ -20,15 +20,51 @@ type presenceState struct {
 type subscriber struct {
 	id           int64
 	principal    *Principal
-	rooms        []string // empty = all allowed rooms; supports exact names or "<slug>-*" prefix globs
+	rooms        []string // empty = all allowed rooms; supports exact names or "<project>/*" / "<slug>-*" prefix globs
 	wantPresence bool
 	ch           chan Event
 	done         chan struct{}
 	doneOnce     sync.Once
+	reset        chan struct{}
+	resetOnce    sync.Once
 }
 
 func (sub *subscriber) signalOverflow() {
 	sub.doneOnce.Do(func() { close(sub.done) })
+}
+
+func (sub *subscriber) signalReset() {
+	sub.resetOnce.Do(func() { close(sub.reset) })
+}
+
+// InvalidateSubscribers forces active wait/SSE subscribers to terminate and reconnect/re-authenticate.
+// When principals is empty, all subscribers are invalidated (e.g., after online namespace migration);
+// otherwise only subscribers matching the named principal(s) are invalidated (e.g., token revoke/update/rotate).
+func (s *Store) InvalidateSubscribers(principals ...string) {
+	s.hubMu.Lock()
+	var targets []*subscriber
+	if len(principals) == 0 {
+		targets = make([]*subscriber, 0, len(s.subscribers))
+		for _, sub := range s.subscribers {
+			targets = append(targets, sub)
+		}
+	} else {
+		for _, sub := range s.subscribers {
+			if sub.principal == nil {
+				continue
+			}
+			for _, name := range principals {
+				if strings.EqualFold(sub.principal.Name, strings.TrimSpace(name)) {
+					targets = append(targets, sub)
+					break
+				}
+			}
+		}
+	}
+	s.hubMu.Unlock()
+	for _, sub := range targets {
+		sub.signalReset()
+	}
 }
 
 // Touch marks a principal as recently active in the in-memory presence map,
@@ -189,6 +225,7 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string, existingRoo
 func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPresence bool) Subscription {
 	ch := make(chan Event, 64)
 	done := make(chan struct{})
+	reset := make(chan struct{})
 	seenRooms := make(map[string]struct{}, len(rooms))
 	cleanRooms := make([]string, 0, len(rooms))
 	for _, r := range rooms {
@@ -210,6 +247,7 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 		wantPresence: wantPresence,
 		ch:           ch,
 		done:         done,
+		reset:        reset,
 	}
 	s.subscribers[id] = sub
 	if trackListening {
@@ -246,7 +284,7 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 			}
 		})
 	}
-	return Subscription{Events: ch, Done: done, Cancel: cancel}
+	return Subscription{Events: ch, Done: done, Reset: reset, Cancel: cancel}
 }
 
 func (s *Store) publish(ev Event) {
@@ -450,7 +488,8 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 	}
 
 	// Automatically include explicitly granted concrete read-only rooms (e.g. "boa/main:read")
-	// so owner @all broadcasts wake project-scoped agents without widening write access.
+	// and, for broad "*" principals, the default BoA lobby so project-scoped `piin wait`
+	// always receives owner `@all` workspace announcements without widening write access.
 	for _, entry := range p.Rooms {
 		pat, readOnly, ok := ParseRoomGrant(entry)
 		if !ok || !readOnly || pat == "*" || strings.Contains(pat, "*") {
@@ -459,6 +498,9 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 		if !slices.Contains(matched, pat) {
 			matched = append(matched, pat)
 		}
+	}
+	if p.HasWildcardRooms() && !slices.Contains(matched, DefaultLobbyRoom) {
+		matched = append(matched, DefaultLobbyRoom)
 	}
 	return matched, nil
 }
@@ -489,19 +531,32 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 	sub := s.Subscribe(p, watchRooms, true, false)
 	defer sub.Cancel()
 
-	selective := mode != WaitModeAll
+	// Single-responsibility wait cursor invariant (all modes: smart | mention | all):
+	// `wait` scans forward from MAX(last_read_id, last_notified_id) and advances ONLY `last_notified_id`.
+	// `last_read_id` is owned exclusively by explicit `read` / `mark-read` so dropped wait stdout never hides unread history.
 	checkUnread := func() (WaitResult, bool, error) {
-		msgs, skippedByRoom, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, watchRooms, mode)
+		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, watchRooms, mode)
 		if err != nil {
 			return WaitResult{}, false, err
 		}
 		if len(msgs) == 0 {
-			if selective && completedScan && len(scannedMax) > 0 {
+			if completedScan && len(scannedMax) > 0 {
 				_ = s.advanceNotifiedByRoom(p.Name, scannedMax)
 			}
 			return WaitResult{}, false, nil
 		}
-		s.advanceWaitCursors(p.Name, msgs, selective, skippedByRoom, scannedMax)
+		notified := make(map[string]int64, len(scannedMax)+len(msgs))
+		for room, id := range scannedMax {
+			if id > notified[room] {
+				notified[room] = id
+			}
+		}
+		for _, m := range msgs {
+			if m.ID > notified[m.Room] {
+				notified[m.Room] = m.ID
+			}
+		}
+		_ = s.advanceNotifiedByRoom(p.Name, notified)
 		return WaitResult{TimedOut: false, Messages: msgs}, true, nil
 	}
 
@@ -522,7 +577,12 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 		select {
 		case <-ctx.Done():
 			return WaitResult{TimedOut: false, Messages: []Message{}}, ctx.Err()
+		case <-sub.Reset:
+			// ACL or namespace configuration changed: NEVER query DB with stale principal/watchRooms.
+			// Signal client to reconnect and re-authenticate immediately.
+			return WaitResult{Reset: true, TimedOut: false, Messages: []Message{}}, nil
 		case <-sub.Done:
+			// Slow consumer overflow: catch up from DB under current subscription.
 			if res, ok, err := checkUnread(); err != nil {
 				return WaitResult{TimedOut: false, Messages: []Message{}}, err
 			} else if ok {
@@ -536,63 +596,11 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 				isReadOnly := !p.HasRoomPerm(ev.Message.Room, PermPost)
 				if messageMatchesWait(*ev.Message, ev.RoomLead, isReadOnly, p, mode) {
 					delivered := []Message{*ev.Message}
-					if !selective {
-						_ = s.advanceCursorsForMessages(p.Name, delivered)
-					} else {
-						_ = s.advanceNotifiedForMessages(p.Name, delivered)
-						if !s.hasUnreadBefore(p.Name, ev.Message.Room, ev.Message.ID) {
-							_ = s.advanceCursorsForMessages(p.Name, delivered)
-						}
-					}
+					_ = s.advanceNotifiedForMessages(p.Name, delivered)
 					return WaitResult{TimedOut: false, Messages: delivered}, nil
 				}
 			}
 		}
-	}
-}
-
-func (s *Store) hasUnreadBefore(principal, room string, msgID int64) bool {
-	var cnt int64
-	_ = s.db.QueryRow(`
-SELECT COUNT(1)
-FROM messages m
-LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
-WHERE m.room = ? AND m.id > COALESCE(c.last_read_id, 0) AND m.id < ? AND m.author != ?
-`, principal, room, msgID, principal).Scan(&cnt)
-	return cnt > 0
-}
-
-func (s *Store) advanceWaitCursors(principal string, msgs []Message, selective bool, skippedByRoom map[string]bool, scannedMax map[string]int64) {
-	if !selective {
-		_ = s.advanceCursorsForMessages(principal, msgs)
-		return
-	}
-	notified := make(map[string]int64, len(scannedMax)+len(msgs))
-	for room, id := range scannedMax {
-		if id > notified[room] {
-			notified[room] = id
-		}
-	}
-	for _, m := range msgs {
-		if m.ID > notified[m.Room] {
-			notified[m.Room] = m.ID
-		}
-	}
-	_ = s.advanceNotifiedByRoom(principal, notified)
-	minByRoom := make(map[string]int64)
-	for _, m := range msgs {
-		if cur, ok := minByRoom[m.Room]; !ok || m.ID < cur {
-			minByRoom[m.Room] = m.ID
-		}
-	}
-	eligible := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
-		if !skippedByRoom[m.Room] && !s.hasUnreadBefore(principal, m.Room, minByRoom[m.Room]) {
-			eligible = append(eligible, m)
-		}
-	}
-	if len(eligible) > 0 {
-		_ = s.advanceCursorsForMessages(principal, eligible)
 	}
 }
 
@@ -630,42 +638,17 @@ func (s *Store) advanceNotifiedByRoom(principal string, maxByRoom map[string]int
 	return tx.Commit()
 }
 
-func (s *Store) advanceCursorsForMessages(principal string, msgs []Message) error {
-	if len(msgs) == 0 {
-		return nil
-	}
-	maxByRoom := make(map[string]int64)
-	for _, m := range msgs {
-		if m.ID > maxByRoom[m.Room] {
-			maxByRoom[m.Room] = m.ID
-		}
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	now := nowUTC()
-	for room, maxID := range maxByRoom {
-		if err := advanceCursorTx(tx, principal, room, maxID, now); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// fetchUnreadForWait queries unread messages strictly filtered by ACL in SQL.
-// In selective modes (smart / mention), scans forward across all unread pages using
-// MAX(last_read_id, last_notified_id) until matches are found or the room tips are reached,
-// recording both skipped rooms (so last_read_id never jumps past unread unmentioned context)
-// and per-room max scanned IDs (so future selective waits never rescan old skipped backlogs).
-func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, filterRooms []string, mode string) ([]Message, map[string]bool, map[string]int64, bool, error) {
+// fetchUnreadForWait queries unnotified messages strictly filtered by ACL in SQL.
+// All modes (smart | mention | all) share the same notification frontier MAX(last_read_id, last_notified_id):
+// switching from smart to all continues forward from the current notification frontier without replaying
+// already-evaluated messages; reading unread history always uses ReadRoom (strictly from last_read_id).
+func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, filterRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
 	allowed, err := s.allowedActiveRooms(p, filterRooms)
 	if err != nil {
-		return nil, nil, nil, false, err
+		return nil, nil, false, err
 	}
 	if len(allowed) == 0 {
-		return nil, nil, nil, true, nil
+		return nil, nil, true, nil
 	}
 
 	ph := sqlInPlaceholders(len(allowed))
@@ -680,17 +663,17 @@ func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, filterRoom
 SELECT m.id, m.room, m.author, m.author_role, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.edited_at, m.created_at
 FROM messages m
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
-WHERE m.room IN (%s) AND m.id > COALESCE(c.last_read_id, 0) AND m.author != ?
+WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0)) AND m.author != ?
 ORDER BY m.id ASC
 LIMIT 50
 `, ph)
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, false, err
 		}
 		defer rows.Close()
 		msgs, err := s.scanMessages(rows, p)
-		return msgs, nil, nil, len(msgs) < 50, err
+		return msgs, nil, len(msgs) < 50, err
 	}
 
 	roomLeads := make(map[string]string, len(allowed))
@@ -705,14 +688,13 @@ LIMIT 50
 	}
 
 	const scanBatchSize = 500
-	skipped := make(map[string]bool)
 	scannedMax := make(map[string]int64)
 	var matched []Message
 	var afterID int64
 	completedScan := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, false, err
 		}
 		args := make([]any, 0, len(allowed)+2)
 		args = append(args, p.Name)
@@ -730,12 +712,12 @@ LIMIT %d
 `, ph, scanBatchSize)
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, false, err
 		}
 		batch, err := s.scanMessages(rows, p)
 		_ = rows.Close()
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, false, err
 		}
 		if len(batch) == 0 {
 			completedScan = true
@@ -750,10 +732,8 @@ LIMIT %d
 			if messageMatchesWait(m, roomLeads[m.Room], isReadOnly, p, mode) {
 				matched = append(matched, m)
 				if len(matched) >= 50 {
-					return matched, skipped, scannedMax, false, nil
+					return matched, scannedMax, false, nil
 				}
-			} else if m.Author != p.Name {
-				skipped[m.Room] = true
 			}
 		}
 		if len(batch) < scanBatchSize {
@@ -761,5 +741,5 @@ LIMIT %d
 			break
 		}
 	}
-	return matched, skipped, scannedMax, completedScan, nil
+	return matched, scannedMax, completedScan, nil
 }

@@ -196,6 +196,8 @@ func (a *api) handleEvents(w http.ResponseWriter, r *http.Request, p *Principal)
 		select {
 		case <-r.Context().Done():
 			return
+		case <-sub.Reset:
+			return
 		case <-sub.Done:
 			return
 		case <-ticker.C:

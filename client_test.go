@@ -316,12 +316,24 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		t.Fatal("timed out waiting for piin watch to wake on piik-bod message")
 	}
 
-	// After watch wakes & advances cursor, check --quiet must be clean again.
+	// v0.7.2: watch/wait advances ONLY last_notified_id (never last_read_id), so check --quiet
+	// still reports unread until explicit `piin read` consumes the room.
+	checkBeforeRead, err := captureStdout(t, func() error {
+		return runCheckCmd([]string{"--as", "codex", "--quiet"})
+	})
+	if err != nil || !strings.Contains(checkBeforeRead, "#piik-bod (1 unread)") {
+		t.Fatalf("expected check --quiet to keep #piik-bod unread after watch until explicit read, got err=%v out=%q", err, checkBeforeRead)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runReadCmd([]string{"--as", "codex", "piik-bod"})
+	}); err != nil {
+		t.Fatalf("explicit read piik-bod: %v", err)
+	}
 	checkAfter, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
 	})
 	if err != nil || checkAfter != "" {
-		t.Fatalf("expected 0 bytes from check --quiet after watch cursor advance, got err=%v out=%q", err, checkAfter)
+		t.Fatalf("expected 0 bytes from check --quiet after explicit read, got err=%v out=%q", err, checkAfter)
 	}
 
 	// 5. `--mention-only` ignores unmentioned messages and preserves unread state for later `piin read`.

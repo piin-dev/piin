@@ -777,3 +777,432 @@ func TestV07OnlineAdminMigrateEndpoint(t *testing.T) {
 		t.Fatalf("unexpected hot-reloaded agent permissions: %+v", p.Rooms)
 	}
 }
+
+func TestV072LiveWaitResetAcrossOnlineMigration(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "piin.db")
+	tokensPath := filepath.Join(dir, "tokens.json")
+
+	store, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	now := nowUTC()
+	for _, r := range []struct{ name, project string }{
+		{"piin", "Piin"},
+		{"notices", ""},
+	} {
+		if _, err := store.db.Exec(
+			`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, archived_at, created_at) VALUES (?, ?, '', 'ask-on-major', '', '', 0, '', ?)`,
+			r.name, r.project, now,
+		); err != nil {
+			t.Fatalf("seed legacy room %s: %v", r.name, err)
+		}
+	}
+
+	ownerTok := "piin_v072_mig_owner_123456"
+	agentTok := "piin_v072_mig_agent_123456"
+	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
+		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+		{Name: "piin-agent", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piin", "piin-*", "notices:read"}, Perms: []string{PermRead, PermPost, PermBoard}},
+	}}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	// 1. Agent opens blocking /api/wait on legacy flat room `scope=piin` BEFORE migration.
+	waitDone := make(chan WaitResult, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piin&timeout=10", nil)
+		req.Header.Set("Authorization", "Bearer "+agentTok)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			waitDone <- WaitResult{}
+			return
+		}
+		defer resp.Body.Close()
+		var res WaitResult
+		_ = json.NewDecoder(resp.Body).Decode(&res)
+		waitDone <- res
+	}()
+
+	// Wait until agent is actively listening in legacy `piin`.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !store.IsListeningInRoom("piin-agent", "piin") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !store.IsListeningInRoom("piin-agent", "piin") {
+		t.Fatal("expected piin-agent to be listening in legacy piin before migration")
+	}
+
+	// 2. Admin runs online migration -> MUST immediately signal Reset on open /api/wait!
+	migReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/migrate-v07", strings.NewReader(`{"dry_run":false}`))
+	migReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	migReq.Header.Set("Content-Type", "application/json")
+	migResp, err := ts.Client().Do(migReq)
+	if err != nil || migResp.StatusCode != http.StatusOK {
+		t.Fatalf("online migrate-v07 failed: err=%v resp=%v", err, migResp)
+	}
+	_ = migResp.Body.Close()
+
+	select {
+	case res := <-waitDone:
+		if !res.Reset || res.TimedOut || len(res.Messages) != 0 {
+			t.Fatalf("expected open wait to exit immediately with Reset=true and 0 msgs, got %+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("open wait hung across online migration instead of resetting")
+	}
+
+	// 3. Reconnecting with the SAME legacy `scope=piin` resolves to `piin/main` + `boa/main` and wakes on @mention & @all!
+	reconnDone := make(chan WaitResult, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piin&timeout=5", nil)
+		req.Header.Set("Authorization", "Bearer "+agentTok)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			reconnDone <- WaitResult{}
+			return
+		}
+		defer resp.Body.Close()
+		var res WaitResult
+		_ = json.NewDecoder(resp.Body).Decode(&res)
+		reconnDone <- res
+	}()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !store.IsListeningInRoom("piin-agent", "piin/main") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !store.IsListeningInRoom("piin-agent", "piin/main") || !store.IsListeningInRoom("piin-agent", DefaultLobbyRoom) {
+		t.Fatal("expected reconnected piin-agent to listen in both piin/main and boa/main")
+	}
+
+	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piin/main/messages", strings.NewReader(`{"body":"@piin-agent migrated ping"}`))
+	postReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	postReq.Header.Set("Content-Type", "application/json")
+	postResp, err := ts.Client().Do(postReq)
+	if err != nil || postResp.StatusCode != http.StatusCreated {
+		t.Fatalf("post to piin/main failed: err=%v resp=%v", err, postResp)
+	}
+	_ = postResp.Body.Close()
+
+	select {
+	case res := <-reconnDone:
+		if res.TimedOut || len(res.Messages) != 1 || res.Messages[0].Room != "piin/main" {
+			t.Fatalf("expected reconnected wait to deliver piin/main mention, got %+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconnected wait missed mention in migrated piin/main")
+	}
+}
+
+func TestV072RevokedTokenSubscriberResetNoLeak(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "piin.db")
+	tokensPath := filepath.Join(dir, "tokens.json")
+
+	store, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	ownerP := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	if _, err := store.CreateOrUpdateRoom(ownerP, RoomUpsertInput{Name: "piik/main"}); err != nil {
+		t.Fatalf("create piik/main: %v", err)
+	}
+
+	ownerTok := "piin_v072_rev_owner_123456"
+	agentTok := "piin_v072_rev_agent_123456"
+	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
+		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+		{Name: "temp-agent", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost}},
+	}}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	waitDone := make(chan WaitResult, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piik/main&timeout=10", nil)
+		req.Header.Set("Authorization", "Bearer "+agentTok)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			waitDone <- WaitResult{}
+			return
+		}
+		defer resp.Body.Close()
+		var res WaitResult
+		_ = json.NewDecoder(resp.Body).Decode(&res)
+		waitDone <- res
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !store.IsListeningInRoom("temp-agent", "piik/main") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !store.IsListeningInRoom("temp-agent", "piik/main") {
+		t.Fatal("expected temp-agent listening before revoke")
+	}
+
+	// Revoke token -> open wait MUST reset immediately with 0 messages (never leak via checkUnread).
+	revReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/admin/tokens/temp-agent", nil)
+	revReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	revResp, err := ts.Client().Do(revReq)
+	if err != nil || revResp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke temp-agent failed: err=%v resp=%v", err, revResp)
+	}
+	_ = revResp.Body.Close()
+
+	select {
+	case res := <-waitDone:
+		if !res.Reset || len(res.Messages) != 0 {
+			t.Fatalf("revoked subscriber must return Reset=true with 0 messages, got %+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("revoked subscriber did not terminate")
+	}
+
+	// Reconnecting immediately gets 401 Unauthorized.
+	reReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piik/main&timeout=1", nil)
+	reReq.Header.Set("Authorization", "Bearer "+agentTok)
+	reResp, err := ts.Client().Do(reReq)
+	if err != nil {
+		t.Fatalf("reconnect after revoke: %v", err)
+	}
+	_ = reResp.Body.Close()
+	if reResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after token revoke, got %d", reResp.StatusCode)
+	}
+}
+
+func TestV072WaitNeverAdvancesLastReadIDAndSmartToAll(t *testing.T) {
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	claude := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	codex := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "piik/main"}); err != nil {
+		t.Fatalf("create piik/main: %v", err)
+	}
+
+	// 1. Clean room with NO prior backlog: direct @codex mention arrives.
+	m1, err := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "@codex direct ping with zero backlog"})
+	if err != nil {
+		t.Fatalf("post m1: %v", err)
+	}
+
+	// 2. Smart wait returns m1 and advances ONLY last_notified_id — last_read_id MUST remain 0!
+	w1, err := store.WaitForMessagesWithOptions(context.Background(), codex, WaitOptions{
+		Rooms:   []string{"piik/main"},
+		Mode:    WaitModeSmart,
+		Timeout: time.Second,
+	})
+	if err != nil || w1.TimedOut || len(w1.Messages) != 1 || w1.Messages[0].ID != m1.ID {
+		t.Fatalf("expected m1 on first wait, got err=%v res=%+v", err, w1)
+	}
+	var lastRead, lastNotified int64
+	_ = store.db.QueryRow(`SELECT last_read_id, last_notified_id FROM cursors WHERE room='piik/main' AND principal='codex'`).Scan(&lastRead, &lastNotified)
+	if lastRead != 0 || lastNotified != m1.ID {
+		t.Fatalf("wait must never advance last_read_id even with zero backlog; got read=%d notified=%d", lastRead, lastNotified)
+	}
+
+	// 3. Re-calling wait (smart or all) MUST NOT replay m1, while explicit ReadRoom returns m1 and advances last_read_id!
+	w1Again, err := store.WaitForMessagesWithOptions(context.Background(), codex, WaitOptions{
+		Rooms:   []string{"piik/main"},
+		Mode:    WaitModeAll,
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil || !w1Again.TimedOut || len(w1Again.Messages) != 0 {
+		t.Fatalf("mode=all must not replay already-notified m1, got err=%v res=%+v", err, w1Again)
+	}
+	rr1, err := store.ReadRoom(codex, "piik/main", ReadOptions{Limit: 50, AdvanceCursor: true})
+	if err != nil || len(rr1.Messages) != 1 || rr1.Messages[0].ID != m1.ID || rr1.Cursor != m1.ID {
+		t.Fatalf("ReadRoom must return m1 and advance last_read_id to %d, got err=%v rr=%+v", m1.ID, err, rr1)
+	}
+
+	// 4. Unmentioned chatter m2 skipped by smart wait (advances last_notified_id=m2, keeps last_read_id=m1).
+	// Switching smart -> all continues forward from notification frontier (no replay of m2), wakes on m3,
+	// while explicit ReadRoom recovers both m2 and m3!
+	m2, _ := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "unmentioned note"})
+	wSkip, _ := store.WaitForMessagesWithOptions(context.Background(), codex, WaitOptions{
+		Rooms:   []string{"piik/main"},
+		Mode:    WaitModeSmart,
+		Timeout: 100 * time.Millisecond,
+	})
+	if !wSkip.TimedOut {
+		t.Fatalf("expected smart wait to skip m2, got %+v", wSkip)
+	}
+	m3, _ := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "follow-up chatter"})
+	wAll, err := store.WaitForMessagesWithOptions(context.Background(), codex, WaitOptions{
+		Rooms:   []string{"piik/main"},
+		Mode:    WaitModeAll,
+		Timeout: time.Second,
+	})
+	if err != nil || wAll.TimedOut || len(wAll.Messages) != 1 || wAll.Messages[0].ID != m3.ID {
+		t.Fatalf("expected mode=all after smart to deliver only m3 (%d), got err=%v res=%+v", m3.ID, err, wAll)
+	}
+	rr2, err := store.ReadRoom(codex, "piik/main", ReadOptions{Limit: 50, AdvanceCursor: true})
+	if err != nil || len(rr2.Messages) != 2 || rr2.Messages[0].ID != m2.ID || rr2.Messages[1].ID != m3.ID {
+		t.Fatalf("ReadRoom must recover both unread m2 and m3, got err=%v msgs=%+v", err, rr2.Messages)
+	}
+}
+
+func TestV072WildcardScopeIncludesBoaMainAndDeleteRoomCleansAlias(t *testing.T) {
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	globalAgent := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	if _, err := store.CreateOrUpdateRoom(globalAgent, RoomUpsertInput{Name: "piin/main"}); err != nil {
+		t.Fatalf("create piin/main: %v", err)
+	}
+	if _, err := store.CreateOrUpdateRoom(globalAgent, RoomUpsertInput{Name: DefaultLobbyRoom}); err != nil {
+		t.Fatalf("create boa/main: %v", err)
+	}
+
+	// Default project scope for "*" principal includes boa/main so @all announcements are never missed.
+	scoped, err := store.ResolveWaitPatterns(globalAgent, nil, "piin/main")
+	if err != nil || !slices.Contains(scoped, "piin/*") || !slices.Contains(scoped, DefaultLobbyRoom) {
+		t.Fatalf("expected wildcard scope to include piin/* and %s, got err=%v pats=%+v", DefaultLobbyRoom, err, scoped)
+	}
+	// Explicit rooms remain strictly limited to caller's selection.
+	strict, err := store.ResolveWaitPatterns(globalAgent, []string{"piin/main"}, "")
+	if err != nil || !slices.Equal(strict, []string{"piin/main"}) {
+		t.Fatalf("expected explicit rooms to stay strictly [piin/main], got err=%v pats=%+v", err, strict)
+	}
+
+	// DeleteRoom cleans up dangling room_aliases rows.
+	if _, err := store.db.Exec(`INSERT INTO room_aliases (old_name, new_name, created_at) VALUES ('piin', 'piin/main', ?)`, nowUTC()); err != nil {
+		t.Fatalf("insert alias: %v", err)
+	}
+	if err := store.DeleteRoom(globalAgent, "piin/main"); err != nil {
+		t.Fatalf("DeleteRoom: %v", err)
+	}
+	if resolved := store.ResolveRoomAlias("piin"); resolved != "piin" {
+		t.Fatalf("expected deleted room's alias to be removed, still resolved to %q", resolved)
+	}
+}
+
+func TestV072PostAndCloseNeverSkipConcurrentUnread(t *testing.T) {
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	claude := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	codex := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "piik/main"}); err != nil {
+		t.Fatalf("create piik/main: %v", err)
+	}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "piik/sub"}); err != nil {
+		t.Fatalf("create piik/sub: %v", err)
+	}
+
+	// Case 1: Codex reads #1, Claude posts #2 concurrently, Codex replies #3 without reading #2.
+	// PostMessage MUST NOT jump Codex's last_read_id to 3, and unread_count excludes Codex's own #3 (unread=1).
+	m1, err := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "msg 1"})
+	if err != nil {
+		t.Fatalf("post m1: %v", err)
+	}
+	rr0, err := store.ReadRoom(codex, "piik/main", ReadOptions{Limit: 50, AdvanceCursor: true})
+	if err != nil || rr0.Cursor != m1.ID {
+		t.Fatalf("read m1: err=%v rr=%+v", err, rr0)
+	}
+	m2, err := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "concurrent peer msg 2"})
+	if err != nil {
+		t.Fatalf("post m2: %v", err)
+	}
+	m3, err := store.PostMessage(codex, PostInput{Room: "piik/main", Body: "codex reply 3"})
+	if err != nil {
+		t.Fatalf("post m3: %v", err)
+	}
+
+	// Verify own post does not count as unread AND #2 is still counted (unread=1) and returned by ReadRoom.
+	roomsList, err := store.ListRooms(codex)
+	if err != nil {
+		t.Fatalf("ListRooms: %v", err)
+	}
+	var mainUnread int64 = -1
+	for _, r := range roomsList {
+		if r.Name == "piik/main" {
+			mainUnread = r.UnreadCount
+		}
+	}
+	if mainUnread != 1 {
+		t.Fatalf("expected piik/main unread_count=1 (m2 only, excluding own m3), got %d", mainUnread)
+	}
+	rr1, err := store.ReadRoom(codex, "piik/main", ReadOptions{Limit: 50, AdvanceCursor: true})
+	if err != nil || len(rr1.Messages) != 2 || rr1.Messages[0].ID != m2.ID || rr1.Messages[1].ID != m3.ID {
+		t.Fatalf("PostMessage must not skip concurrent m2; expected [m2, m3], got err=%v msgs=%+v", err, rr1.Messages)
+	}
+
+	// Posting when caught up must keep unread_count=0 (never self-unread).
+	if _, err := store.PostMessage(codex, PostInput{Room: "piik/main", Body: "codex solo note"}); err != nil {
+		t.Fatalf("post solo note: %v", err)
+	}
+	roomsAfterSolo, _ := store.ListRooms(codex)
+	for _, r := range roomsAfterSolo {
+		if r.Name == "piik/main" && r.UnreadCount != 0 {
+			t.Fatalf("own post must not create self-unread badge, got unread=%d", r.UnreadCount)
+		}
+	}
+
+	// Case 2: Claude posts #5 in piik/main while Codex works in piik/sub and runs CloseRoom with summary (#6 -> piik/main).
+	// CloseRoom MUST NOT jump Codex's last_read_id on piik/main past #5!
+	m5, err := store.PostMessage(claude, PostInput{Room: "piik/main", Body: "concurrent main msg 5"})
+	if err != nil {
+		t.Fatalf("post m5: %v", err)
+	}
+	if _, err := store.PostMessage(codex, PostInput{Room: "piik/sub", Body: "subroom work"}); err != nil {
+		t.Fatalf("post sub: %v", err)
+	}
+	closeRes, err := store.CloseRoom(codex, "piik/sub", "subroom closed cleanly", "")
+	if err != nil || closeRes.SummaryMessage == nil {
+		t.Fatalf("CloseRoom: err=%v res=%+v", err, closeRes)
+	}
+	roomsAfterClose, _ := store.ListRooms(codex)
+	mainUnread = -1
+	for _, r := range roomsAfterClose {
+		if r.Name == "piik/main" {
+			mainUnread = r.UnreadCount
+		}
+	}
+	if mainUnread != 1 {
+		t.Fatalf("expected piik/main unread_count=1 after CloseRoom (m5 only, excluding own summary), got %d", mainUnread)
+	}
+	rr2, err := store.ReadRoom(codex, "piik/main", ReadOptions{Limit: 50, AdvanceCursor: true})
+	if err != nil {
+		t.Fatalf("ReadRoom after CloseRoom: %v", err)
+	}
+	foundM5 := false
+	for _, m := range rr2.Messages {
+		if m.ID == m5.ID {
+			foundM5 = true
+		}
+	}
+	if !foundM5 {
+		t.Fatalf("CloseRoom skipped concurrent unread m5 (%d) in piik/main; got msgs=%+v", m5.ID, rr2.Messages)
+	}
+}

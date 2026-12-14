@@ -164,7 +164,7 @@ func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Princip
 		}
 	}
 	if req.Reopen {
-		detail, err := a.store.ArchiveRoom(p, room, false)
+		detail, err := a.store.ReopenRoom(p, room)
 		if err != nil {
 			handleStoreError(w, err)
 			return

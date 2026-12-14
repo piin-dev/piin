@@ -29,6 +29,9 @@ func (a *api) handleGrantRoom(w http.ResponseWriter, r *http.Request, _ *Princip
 		handleStoreError(w, err)
 		return
 	}
+	if updated > 0 {
+		a.store.InvalidateSubscribers(req.Principals...)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"updated": updated,
@@ -75,6 +78,7 @@ func (a *api) handleUpdateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 		handleStoreError(w, err)
 		return
 	}
+	a.store.InvalidateSubscribers(principal.Name)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"principal": principal,
 	})
@@ -87,6 +91,7 @@ func (a *api) handleRotateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 		handleStoreError(w, err)
 		return
 	}
+	a.store.InvalidateSubscribers(principal.Name)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"principal": principal,
 		"token":     rawTok,
@@ -99,9 +104,11 @@ func (a *api) handleRevokeToken(w http.ResponseWriter, r *http.Request, p *Princ
 		handleStoreError(w, err)
 		return
 	}
+	revoked := strings.ToLower(strings.TrimSpace(name))
+	a.store.InvalidateSubscribers(revoked)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"revoked": strings.ToLower(strings.TrimSpace(name)),
+		"revoked": revoked,
 	})
 }
 
@@ -234,6 +241,7 @@ func (a *api) handleMigrateV07(w http.ResponseWriter, r *http.Request, _ *Princi
 			_ = a.auth.reloadIfNeeded(true)
 		}
 		a.store.publish(Event{Type: "room"})
+		a.store.InvalidateSubscribers()
 	}
 	writeJSON(w, http.StatusOK, rep)
 }
