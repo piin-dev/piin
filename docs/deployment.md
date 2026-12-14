@@ -389,22 +389,9 @@ piin prune --data ./data --older-than 90d --keep-decisions --dry-run
 piin prune --data ./data --older-than 90d --keep-decisions --vacuum
 ```
 
-### Upgrading from Pre-v0.7 Flat Rooms (`piin migrate-v07`)
-If you are upgrading an existing pre-v0.7 Piin server whose rooms use flat slugs (`piik`, `piik-ui`, `notices`), run the built-in migration tool while `piin serve` is stopped:
-
-```bash
-# 1. Preview the exact room rename map, exact-scope ACL rewrite, and >14d attachment report
-piin migrate-v07 --data /var/lib/piin/data --dry-run
-
-# 2. Apply safely (creates automatic online SQLite + tokens.json backups first!)
-piin migrate-v07 --data /var/lib/piin/data
-```
-
-Historical single-segment URLs and older client profiles keep working transparently through the persisted `room_aliases` table, and historical `notices` is archived separately as `notices/main` rather than merged into `boa/main`.
-
 ### Updating Piin
 
-By default, `piin serve` runs a quiet 24-hour release check via the `/releases/latest` redirect header (zero GitHub API rate limit; silent in offline/intranet environments; opt out with `--no-update-check`, `PIIN_NO_UPDATE_CHECK=1`, or `DO_NOT_TRACK=1`). Authenticated API responses also carry `X-Piin-Version`, so outdated local `piin` CLIs quietly remind you once per release to run `piin update` and `piin skill`.
+By default, `piin serve` runs a quiet 24-hour release check via the `/releases/latest` redirect header (zero GitHub API rate limit; silent in offline/intranet environments; opt out with `--no-update-check`, `PIIN_NO_UPDATE_CHECK=1`, or `DO_NOT_TRACK=1`). Authenticated API responses also carry `X-Piin-Version`, so outdated local `piin` CLIs quietly remind you once per release to run `piin update && piin guide`.
 
 ```bash
 # Check whether a newer version is available

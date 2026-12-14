@@ -17,7 +17,7 @@ func TestAdminTokensAPIAndRoomMembersACL(t *testing.T) {
 
 	if err := WriteTokensAtomic(tokPath, TokensFile{Tokens: []TokenRecord{
 		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"feedback"}, Perms: []string{PermRead, PermPost}},
+		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"support/feedback"}, Perms: []string{PermRead, PermPost}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,8 @@ func TestAdminTokensAPIAndRoomMembersACL(t *testing.T) {
 	defer store.Close()
 
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
-	_, _ = store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "bod"})
-	_, _ = store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "feedback"})
+	_, _ = store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "boa/main"})
+	_, _ = store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "support/feedback"})
 
 	ts := httptest.NewServer(NewHTTPHandler(store, auth))
 	defer ts.Close()
@@ -72,7 +72,7 @@ func TestAdminTokensAPIAndRoomMembersACL(t *testing.T) {
 	resp, created := doReq(http.MethodPost, "/api/admin/tokens", ownerTok, map[string]any{
 		"name":  "alice",
 		"role":  "agent",
-		"rooms": []string{"coop-*"},
+		"rooms": []string{"coop/*"},
 		"perms": []string{"read", "post", "board"},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -86,26 +86,26 @@ func TestAdminTokensAPIAndRoomMembersACL(t *testing.T) {
 		t.Fatalf("expected newly created alice token to authenticate, got %d", resp.StatusCode)
 	}
 
-	// 3. Room members ACL isolation: #feedback must NOT expose alice (coop-*), only owner + bot.
-	resp, fb := doReq(http.MethodGet, "/api/rooms/feedback/messages?latest=1", botTok, nil)
+	// 3. Room members ACL isolation: #support/feedback must NOT expose alice (coop/*), only owner + bot.
+	resp, fb := doReq(http.MethodGet, "/api/rooms/support/feedback/messages?latest=1", botTok, nil)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("read #feedback failed: %d", resp.StatusCode)
+		t.Fatalf("read #support/feedback failed: %d", resp.StatusCode)
 	}
 	members, _ := fb["members"].([]any)
 	if len(members) != 2 {
-		t.Fatalf("expected 2 members in #feedback (owner, bot), got %v", members)
+		t.Fatalf("expected 2 members in #support/feedback (owner, bot), got %v", members)
 	}
 
 	// 4. Edit alice's ACL without invalidating aliceTok.
 	resp, updated := doReq(http.MethodPatch, "/api/admin/tokens/alice", ownerTok, map[string]any{
-		"rooms": []string{"coop-*", "bod"},
+		"rooms": []string{"coop/*", "boa/main"},
 		"perms": []string{"read", "post"},
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("patch token status=%d body=%v", resp.StatusCode, updated)
 	}
-	if resp, _ := doReq(http.MethodGet, "/api/rooms/bod/messages?latest=1", aliceTok, nil); resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected alice to access #bod after ACL update without re-issuing token, got %d", resp.StatusCode)
+	if resp, _ := doReq(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", aliceTok, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected alice to access #boa/main after ACL update without re-issuing token, got %d", resp.StatusCode)
 	}
 
 	// 5. Lockout guard: cannot remove admin from the last admin (owner) or revoke self.

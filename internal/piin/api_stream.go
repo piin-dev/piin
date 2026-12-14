@@ -24,9 +24,7 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 		}
 	}
 	scope := strings.TrimSpace(q.Get("scope"))
-	strict := q.Get("strict") == "1" || strings.EqualFold(q.Get("strict"), "true")
-	mention := q.Get("mention") == "1" || strings.EqualFold(q.Get("mention"), "true")
-	mode := NormalizeWaitMode(q.Get("mode"), mention)
+	mode := NormalizeWaitMode(q.Get("mode"))
 	if mode == "" {
 		writeJSONError(w, http.StatusBadRequest, "invalid mode (expected smart | mention | all)")
 		return
@@ -50,11 +48,9 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 	}
 
 	opts := WaitOptions{
-		Rooms:       resolvedRooms,
-		Strict:      strict,
-		Mode:        mode,
-		MentionOnly: mention,
-		Timeout:     time.Duration(timeoutSec) * time.Second,
+		Rooms:   resolvedRooms,
+		Mode:    mode,
+		Timeout: time.Duration(timeoutSec) * time.Second,
 	}
 
 	// Short waits (<= 15s) return a standard buffered JSON response.
@@ -149,11 +145,8 @@ func (a *api) handleEvents(w http.ResponseWriter, r *http.Request, p *Principal)
 	var rooms []string
 	if raw := strings.TrimSpace(r.URL.Query().Get("rooms")); raw != "" {
 		for _, part := range strings.Split(raw, ",") {
-			part = strings.TrimSpace(part)
+			part = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(part, "#")))
 			if part != "" {
-				if !strings.HasSuffix(part, "/*") && !strings.HasSuffix(part, "-*") {
-					part = a.store.ResolveRoomAlias(part)
-				}
 				if !p.CanSubscribeRoomPattern(part) {
 					writeJSONError(w, http.StatusForbidden, "forbidden room in events filter")
 					return

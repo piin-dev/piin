@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.8.0"
+	ServerVersion           = "0.8.1"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -212,16 +212,13 @@ type Subscription struct {
 }
 
 // WaitOptions configures server-owned blocking wait semantics (Slack model):
-//   - By default (Strict=false), @<self>, @all, and (for humans) ask_human ALWAYS wake across all
-//     accessible rooms, while Rooms/Scope sets the focus room(s) for unmentioned human / mode=all messages.
-//   - Set Strict=true to restrict even @mentions strictly to Rooms/Scope.
+//   - @<self>, @all, and (for humans) ask_human ALWAYS wake across all accessible rooms.
+//   - Rooms/Scope sets optional focus room(s) for unmentioned human messages (smart) or all messages (all).
 type WaitOptions struct {
-	Rooms       []string      // optional focus room addresses or "<project>/*" patterns
-	Scope       string        // optional default focus room to expand to project siblings (<project>/*)
-	Strict      bool          // when true, restrict even @mentions strictly to focus Rooms/Scope
-	Mode        string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
-	MentionOnly bool          // legacy alias for Mode = WaitModeMention
-	Timeout     time.Duration // 0 = wait indefinitely until match or ctx cancellation
+	Rooms   []string      // optional focus room addresses or "<project>/*" patterns
+	Scope   string        // optional default focus room to expand to project siblings (<project>/*)
+	Mode    string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
+	Timeout time.Duration // 0 = wait indefinitely until match or ctx cancellation
 }
 
 // WaitResult is returned by WaitForMessages / WaitForMessagesWithOptions.
@@ -311,18 +308,13 @@ func normalizeLeadAgent(raw string) (string, error) {
 }
 
 // NormalizeWaitMode canonicalizes wait mode strings, defaulting empty to WaitModeSmart.
-func NormalizeWaitMode(raw string, mentionOnly bool) string {
+func NormalizeWaitMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case WaitModeAll:
 		return WaitModeAll
 	case WaitModeMention, "mention-only":
 		return WaitModeMention
-	case WaitModeSmart:
-		return WaitModeSmart
-	case "":
-		if mentionOnly {
-			return WaitModeMention
-		}
+	case WaitModeSmart, "":
 		return WaitModeSmart
 	default:
 		return ""

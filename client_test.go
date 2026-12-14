@@ -52,8 +52,8 @@ func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 	tokensPath := filepath.Join(dataDir, "tokens.json")
 	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
 		Tokens: []piin.TokenRecord{
-			{Name: "piik-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(piikTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
-			{Name: "uav-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(uavTok), Rooms: []string{"uav", "uav-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "piik-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(piikTok), Rooms: []string{"piik/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "uav-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(uavTok), Rooms: []string{"uav/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -81,12 +81,12 @@ func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 
 	// Bind each project directory with its own scoped token (verifying URL-before-flags order AND /mcp stripping!).
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL + "/mcp", "--token", piikTok, "--room", "piik", "--dir", piikDir})
+		return runJoin([]string{ts.URL + "/mcp", "--token", piikTok, "--project", "piik", "--dir", piikDir})
 	}); err != nil {
 		t.Fatalf("join piik: %v", err)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", uavTok, "--room", "uav", "--dir", uavDir})
+		return runJoin([]string{ts.URL, "--token", uavTok, "--project", "uav", "--dir", uavDir})
 	}); err != nil {
 		t.Fatalf("join uav: %v", err)
 	}
@@ -166,8 +166,8 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 	tokensPath := filepath.Join(dataDir, "tokens.json")
 	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
 		Tokens: []piin.TokenRecord{
-			{Name: "piik-claude", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(claudeTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
-			{Name: "piik-codex", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(codexTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "piik-claude", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(claudeTok), Rooms: []string{"piik/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "piik-codex", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(codexTok), Rooms: []string{"piik/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -194,12 +194,12 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 
 	// 1. Bind TWO distinct agent identities to the EXACT SAME directory using --as.
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", claudeTok, "--room", "piik", "--as", "claude"})
+		return runJoin([]string{ts.URL, "--token", claudeTok, "--project", "piik", "--as", "claude"})
 	}); err != nil {
 		t.Fatalf("join claude: %v", err)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", codexTok, "--room", "piik", "--as", "codex"})
+		return runJoin([]string{ts.URL, "--token", codexTok, "--project", "piik", "--as", "codex"})
 	}); err != nil {
 		t.Fatalf("join codex: %v", err)
 	}
@@ -234,14 +234,14 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 	checkUnread, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
 	})
-	if err != nil || !strings.Contains(checkUnread, "[Piin] Unread updates: #piik (1 unread)") {
+	if err != nil || !strings.Contains(checkUnread, "[Piin] Unread updates: #piik/main (1 unread)") {
 		t.Fatalf("expected unread check notice for codex, got err=%v out=%q", err, checkUnread)
 	}
 	// Advance codex cursor via read; check --quiet must emit 0 bytes.
 	if _, err := captureStdout(t, func() error {
-		return runReadCmd([]string{"--as", "codex", "piik", "--no-board"})
+		return runReadCmd([]string{"--as", "codex", "piik/main", "--no-board"})
 	}); err != nil {
-		t.Fatalf("read piik: %v", err)
+		t.Fatalf("read piik/main: %v", err)
 	}
 	checkIdle, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
@@ -250,14 +250,14 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		t.Fatalf("expected 0 bytes from check --quiet when idle, got err=%v out=%q", err, checkIdle)
 	}
 
-	// 4. `piin watch` connects over SSE (?listen=1), reports live listening presence, and wakes immediately on a sibling sub-room message!
+	// 4. `piin wait` connects via /api/wait, reports live listening presence, and wakes immediately on a sibling sub-room message!
 	watchDone := make(chan struct {
 		out string
 		err error
 	}, 1)
 	go func() {
 		out, wErr := captureStdout(t, func() error {
-			return runWatchCmd([]string{"--as", "codex", "--timeout", "5"})
+			return runWaitCmd([]string{"--as", "codex", "--timeout", "5"})
 		})
 		watchDone <- struct {
 			out string
@@ -265,7 +265,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		}{out: out, err: wErr}
 	}()
 
-	// Poll /api/rooms until piik-codex shows up as `listening` in #piik's active_agents (and ?include=presence).
+	// Poll /api/rooms until piik-codex shows up as `listening` in #piik/main's active_agents (and ?include=presence).
 	sawListening := false
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -294,40 +294,40 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if !sawListening {
-		t.Fatalf("expected piin watch to register live listening presence via /api/wait")
+		t.Fatalf("expected piin wait to register live listening presence via /api/wait")
 	}
 
-	// Claude posts into a brand-new sibling sub-room `piik-bod` — Codex's project-scoped watch MUST wake immediately!
-	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik-bod/messages", strings.NewReader(`{"body":"@piik-codex review subroom"}`))
+	// Claude posts into a brand-new sibling sub-room `piik/bod` — Codex's project-scoped wait MUST wake immediately!
+	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/bod/messages", strings.NewReader(`{"body":"@piik-codex review subroom"}`))
 	postReq.Header.Set("Authorization", "Bearer "+claudeTok)
 	postReq.Header.Set("Content-Type", "application/json")
 	postResp, err := ts.Client().Do(postReq)
 	if err != nil || postResp.StatusCode != http.StatusCreated {
-		t.Fatalf("claude post to piik-bod failed: err=%v resp=%v", err, postResp)
+		t.Fatalf("claude post to piik/bod failed: err=%v resp=%v", err, postResp)
 	}
 	_ = postResp.Body.Close()
 
 	select {
 	case res := <-watchDone:
-		if res.err != nil || !strings.Contains(res.out, "[#piik-bod]") || !strings.Contains(res.out, "review subroom") {
-			t.Fatalf("expected piin watch to wake with piik-bod message, got err=%v out=%q", res.err, res.out)
+		if res.err != nil || !strings.Contains(res.out, "[#piik/bod]") || !strings.Contains(res.out, "review subroom") {
+			t.Fatalf("expected piin wait to wake with piik/bod message, got err=%v out=%q", res.err, res.out)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for piin watch to wake on piik-bod message")
+		t.Fatal("timed out waiting for piin wait to wake on piik/bod message")
 	}
 
-	// v0.7.2: watch/wait advances ONLY last_notified_id (never last_read_id), so check --quiet
+	// wait advances ONLY last_notified_id (never last_read_id), so check --quiet
 	// still reports unread until explicit `piin read` consumes the room.
 	checkBeforeRead, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
 	})
-	if err != nil || !strings.Contains(checkBeforeRead, "#piik-bod (1 unread)") {
-		t.Fatalf("expected check --quiet to keep #piik-bod unread after watch until explicit read, got err=%v out=%q", err, checkBeforeRead)
+	if err != nil || !strings.Contains(checkBeforeRead, "#piik/bod (1 unread)") {
+		t.Fatalf("expected check --quiet to keep #piik/bod unread after wait until explicit read, got err=%v out=%q", err, checkBeforeRead)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runReadCmd([]string{"--as", "codex", "piik-bod"})
+		return runReadCmd([]string{"--as", "codex", "bod"})
 	}); err != nil {
-		t.Fatalf("explicit read piik-bod: %v", err)
+		t.Fatalf("explicit read piik/bod: %v", err)
 	}
 	checkAfter, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
@@ -337,7 +337,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 	}
 
 	// 5. `--mention-only` ignores unmentioned messages and preserves unread state for later `piin read`.
-	postReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"casual note without mention"}`))
+	postReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/main/messages", strings.NewReader(`{"body":"casual note without mention"}`))
 	postReq2.Header.Set("Authorization", "Bearer "+claudeTok)
 	postReq2.Header.Set("Content-Type", "application/json")
 	postResp2, _ := ts.Client().Do(postReq2)
@@ -345,7 +345,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		_ = postResp2.Body.Close()
 	}
 	watchSkip, err := captureStdout(t, func() error {
-		return runWatchCmd([]string{"--as", "codex", "--mention-only", "--timeout", "1"})
+		return runWaitCmd([]string{"--as", "codex", "--mention-only", "--timeout", "1"})
 	})
 	var ec exitCodeError
 	if !errors.As(err, &ec) || ec.code != 124 || !strings.Contains(watchSkip, "timed out") {
@@ -354,13 +354,13 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 	checkStillUnread, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "codex", "--quiet"})
 	})
-	if err != nil || !strings.Contains(checkStillUnread, "#piik (1 unread)") {
+	if err != nil || !strings.Contains(checkStillUnread, "#piik/main (1 unread)") {
 		t.Fatalf("expected --mention-only NOT to swallow unread cursor, got err=%v out=%q", err, checkStillUnread)
 	}
 
-	// 6. Codex repro #35.1: watch --mention-only must page past >50 unread messages via HasMore to find mention #51+.
+	// 6. Codex repro #35.1: wait --mention-only must page past >50 unread messages to find mention #51+.
 	for i := 0; i < 55; i++ {
-		reqN, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"noise message"}`))
+		reqN, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/main/messages", strings.NewReader(`{"body":"noise message"}`))
 		reqN.Header.Set("Authorization", "Bearer "+claudeTok)
 		reqN.Header.Set("Content-Type", "application/json")
 		respN, _ := ts.Client().Do(reqN)
@@ -368,7 +368,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 			_ = respN.Body.Close()
 		}
 	}
-	reqPing, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/messages", strings.NewReader(`{"body":"@piik-codex buried on page two"}`))
+	reqPing, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piik/main/messages", strings.NewReader(`{"body":"@piik-codex buried on page two"}`))
 	reqPing.Header.Set("Authorization", "Bearer "+claudeTok)
 	reqPing.Header.Set("Content-Type", "application/json")
 	respPing, _ := ts.Client().Do(reqPing)
@@ -376,15 +376,15 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 		_ = respPing.Body.Close()
 	}
 	watchPage2, err := captureStdout(t, func() error {
-		return runWatchCmd([]string{"--as", "codex", "--mention-only", "--timeout", "2"})
+		return runWaitCmd([]string{"--as", "codex", "--mention-only", "--timeout", "2"})
 	})
 	if err != nil || !strings.Contains(watchPage2, "buried on page two") {
-		t.Fatalf("expected watch --mention-only to page across HasMore and find #57 mention, got err=%v out=%q", err, watchPage2)
+		t.Fatalf("expected wait --mention-only to find #57 mention, got err=%v out=%q", err, watchPage2)
 	}
 
 	// 7. Codex repro #35.2: unknown --longflag fails loudly; literal `-- --foo` succeeds; leave without --as only removes default.
 	if _, err := captureStdout(t, func() error {
-		return runPostCmd([]string{"--as", "claude", "--rooom", "piik", "typo flag"})
+		return runPostCmd([]string{"--as", "claude", "--rooom", "piik/main", "typo flag"})
 	}); err == nil {
 		t.Fatalf("expected unknown --rooom flag to fail loudly")
 	}
@@ -396,7 +396,7 @@ func TestClientMultiAgentSharedDirFlagQuotingWatchAndCheck(t *testing.T) {
 
 	// Add a default (unnamed) binding alongside --as claude and --as codex.
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", claudeTok, "--room", "piik"})
+		return runJoin([]string{ts.URL, "--token", claudeTok, "--project", "piik"})
 	}); err != nil {
 		t.Fatalf("join default: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Seed two visible projects: #demo and #other.
+	// Seed two visible projects: #demo/main and #other/main.
 	post := func(room, body string) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/"+room+"/messages", strings.NewReader(`{"body":`+mustJSONString(body)+`}`))
@@ -474,27 +474,27 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	}
-	post("demo", "initial demo msg")
-	post("other", "initial other msg")
+	post("demo/main", "initial demo msg")
+	post("other/main", "initial other msg")
 
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", multiTok, "--room", "demo"})
+		return runJoin([]string{ts.URL, "--token", multiTok, "--project", "demo"})
 	}); err != nil {
 		t.Fatalf("join demo: %v", err)
 	}
-	// Mark existing #demo read so watch starts clean.
-	if _, err := captureStdout(t, func() error { return runReadCmd([]string{"demo", "--no-board"}) }); err != nil {
-		t.Fatalf("read demo: %v", err)
+	// Mark existing #demo/main read so wait starts clean.
+	if _, err := captureStdout(t, func() error { return runReadCmd([]string{"demo/main", "--no-board"}) }); err != nil {
+		t.Fatalf("read demo/main: %v", err)
 	}
 
-	// Codex repro #39: watch defaults to demo (with unrelated #other also visible).
+	// Codex repro #39: wait defaults to demo (with unrelated #other/main also visible).
 	watchDone := make(chan struct {
 		out string
 		err error
 	}, 1)
 	go func() {
 		out, wErr := captureStdout(t, func() error {
-			return runWatchCmd([]string{"--timeout", "5"})
+			return runWaitCmd([]string{"--timeout", "5"})
 		})
 		watchDone <- struct {
 			out string
@@ -502,7 +502,7 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		}{out: out, err: wErr}
 	}()
 
-	// Wait until watcher shows listening presence in #demo's active_agents.
+	// Wait until watcher shows listening presence in #demo/main's active_agents.
 	sawListening := false
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -533,27 +533,26 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		t.Fatal("watcher never entered listening state")
 	}
 
-	// Post unmentioned chatter to unrelated #other first — must NOT wake the #demo watcher.
-	// (Explicit @watcher in an accessible room wakes globally in v0.8 Slack model unless --strict is passed.)
-	post("other", "unrelated project noise")
+	// Post unmentioned chatter to unrelated #other/main first — must NOT wake the #demo watcher.
+	post("other/main", "unrelated project noise")
 	time.Sleep(120 * time.Millisecond)
 
-	// Now dynamically create #demo-bod AFTER watch started — MUST wake immediately!
-	post("demo-bod", "@watcher dynamic subroom created mid-watch")
+	// Now dynamically create #demo/bod AFTER wait started — MUST wake immediately!
+	post("demo/bod", "@watcher dynamic subroom created mid-watch")
 
 	select {
 	case res := <-watchDone:
 		if res.err != nil {
-			t.Fatalf("watch error: %v", res.err)
+			t.Fatalf("wait error: %v", res.err)
 		}
 		if strings.Contains(res.out, "unrelated project noise") {
-			t.Fatalf("watch leaked unrelated #other message: %q", res.out)
+			t.Fatalf("wait leaked unrelated #other/main message: %q", res.out)
 		}
-		if !strings.Contains(res.out, "[#demo-bod]") || !strings.Contains(res.out, "dynamic subroom created mid-watch") {
-			t.Fatalf("expected watch to wake on dynamically created #demo-bod, got: %q", res.out)
+		if !strings.Contains(res.out, "[#demo/bod]") || !strings.Contains(res.out, "dynamic subroom created mid-watch") {
+			t.Fatalf("expected wait to wake on dynamically created #demo/bod, got: %q", res.out)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for watch to wake on dynamically created #demo-bod")
+		t.Fatal("timed out waiting for wait to wake on dynamically created #demo/bod")
 	}
 }
 
@@ -562,22 +561,27 @@ func mustJSONString(s string) string {
 	return string(b)
 }
 
-func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.T) {
-	// 1. `piin skill` prints and writes the bundled SKILL.md cleanly.
+func TestClientWaitGlobalReadOnlyBroadcastAndThinSkillGuide(t *testing.T) {
+	// 1. `piin skill` prints and writes the 10-line thin adapter pointing to `piin guide`,
+	//    and `piin guide` prints the offline version-matched collaboration guide cleanly.
 	skillOut, err := captureStdout(t, func() error { return runSkillCmd(nil) })
-	if err != nil || !strings.Contains(skillOut, "name: piin-collab") || !strings.Contains(skillOut, "piin wait") {
-		t.Fatalf("piin skill output unexpected: err=%v len=%d", err, len(skillOut))
+	if err != nil || !strings.Contains(skillOut, "name: piin-collab") || !strings.Contains(skillOut, "piin guide") {
+		t.Fatalf("piin skill output unexpected: err=%v out=%q", err, skillOut)
 	}
 	skillFile := filepath.Join(t.TempDir(), "nested", "SKILL.md")
 	if _, err := captureStdout(t, func() error { return runSkillCmd([]string{"-o", skillFile}) }); err != nil {
 		t.Fatalf("piin skill -o failed: %v", err)
 	}
 	written, err := os.ReadFile(skillFile)
-	if err != nil || !strings.Contains(string(written), "name: piin-collab") {
+	if err != nil || string(written) != bundledSkillMD {
 		t.Fatalf("written skill file invalid: err=%v", err)
 	}
+	guideOut, err := captureStdout(t, func() error { return runGuideCmd(nil) })
+	if err != nil || !strings.Contains(guideOut, "Piin Guide (cli v"+piin.ServerVersion+")") || !strings.Contains(guideOut, "piin wait") {
+		t.Fatalf("piin guide output unexpected: err=%v out=%q", err, guideOut)
+	}
 
-	// 2. A project-scoped agent granted `notices:read` automatically wakes on @all in #notices while watching its project!
+	// 2. A project-scoped agent granted `boa/main:read` automatically wakes on @all in #boa/main while focusing its project!
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "server-data")
 	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
@@ -592,7 +596,7 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
 		Tokens: []piin.TokenRecord{
 			{Name: "owner", Role: piin.RoleHuman, TokenSHA256: piin.HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}},
-			{Name: "piik-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(piikTok), Rooms: []string{"piik", "piik-*", "notices:read"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "piik-agent", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(piikTok), Rooms: []string{"piik/*", "boa/main:read"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -612,7 +616,7 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 	_ = os.Chdir(piikDir)
 
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", piikTok, "--room", "piik"})
+		return runJoin([]string{ts.URL, "--token", piikTok, "--project", "piik"})
 	}); err != nil {
 		t.Fatalf("join piik: %v", err)
 	}
@@ -623,7 +627,7 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 	}, 1)
 	go func() {
 		out, wErr := captureStdout(t, func() error {
-			return runWatchCmd([]string{"--mention-only", "--timeout", "5"})
+			return runWaitCmd([]string{"--mention-only", "--timeout", "5"})
 		})
 		watchDone <- struct {
 			out string
@@ -633,8 +637,8 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 
 	time.Sleep(150 * time.Millisecond)
 
-	// Owner broadcasts @all in #notices — piik-agent watching default #piik project MUST wake immediately!
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/notices/messages", strings.NewReader(`{"body":"@all Upgrade CLI via piin update"}`))
+	// Owner broadcasts @all in #boa/main — piik-agent focusing #piik MUST wake immediately!
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/boa/main/messages", strings.NewReader(`{"body":"@all Upgrade CLI via piin update"}`))
 	req.Header.Set("Authorization", "Bearer "+ownerTok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := ts.Client().Do(req)
@@ -645,11 +649,11 @@ func TestClientWatchAutoIncludesReadOnlyBroadcastRoomAndBundledSkill(t *testing.
 
 	select {
 	case res := <-watchDone:
-		if res.err != nil || !strings.Contains(res.out, "[#notices]") || !strings.Contains(res.out, "@all Upgrade CLI") {
-			t.Fatalf("expected watch --mention-only to wake on @all in notices:read, got err=%v out=%q", res.err, res.out)
+		if res.err != nil || !strings.Contains(res.out, "[#boa/main]") || !strings.Contains(res.out, "@all Upgrade CLI") {
+			t.Fatalf("expected wait --mention-only to wake on @all in boa/main:read, got err=%v out=%q", res.err, res.out)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for watch to wake on @all in notices:read")
+		t.Fatal("timed out waiting for wait to wake on @all in boa/main:read")
 	}
 }
 
@@ -669,8 +673,8 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
 		Tokens: []piin.TokenRecord{
 			{Name: "owner", Role: piin.RoleHuman, TokenSHA256: piin.HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}},
-			{Name: "alpha", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(agentTok), Rooms: []string{"proj", "proj-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
-			{Name: "beta", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(peerTok), Rooms: []string{"proj", "proj-*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "alpha", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(agentTok), Rooms: []string{"proj/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
+			{Name: "beta", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(peerTok), Rooms: []string{"proj/*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -708,12 +712,12 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 
 	// Bind two aliased profiles to the same directory.
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", agentTok, "--room", "proj", "--as", "alpha"})
+		return runJoin([]string{ts.URL, "--token", agentTok, "--project", "proj", "--as", "alpha"})
 	}); err != nil {
 		t.Fatalf("join alpha: %v", err)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runJoin([]string{ts.URL, "--token", peerTok, "--room", "proj", "--as", "beta"})
+		return runJoin([]string{ts.URL, "--token", peerTok, "--project", "proj", "--as", "beta"})
 	}); err != nil {
 		t.Fatalf("join beta: %v", err)
 	}
@@ -730,7 +734,7 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 		t.Fatalf("post ask-human: %v", err)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runReadCmd([]string{"--as", "beta", "proj"})
+		return runReadCmd([]string{"--as", "beta", "proj/main"})
 	}); err != nil {
 		t.Fatalf("beta read: %v", err)
 	}
@@ -742,7 +746,7 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	}
 	// Human owner with 0 unread DOES still see the open ask_human in `check --quiet`.
 	if _, err := captureStdout(t, func() error {
-		return runReadCmd([]string{"--url", ts.URL, "--token", ownerTok, "proj"})
+		return runReadCmd([]string{"--url", ts.URL, "--token", ownerTok, "proj/main"})
 	}); err != nil {
 		t.Fatalf("owner read: %v", err)
 	}
@@ -768,11 +772,11 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	}); err != nil {
 		t.Fatalf("board set: %v", err)
 	}
-	r1, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj"}) })
+	r1, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj/main"}) })
 	if err != nil || !strings.Contains(r1, "Unique Board Marker XYZ") {
 		t.Fatalf("expected first read after board change to print board, got err=%v out=%q", err, r1)
 	}
-	r2, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj"}) })
+	r2, err := captureStdout(t, func() error { return runReadCmd([]string{"--as", "beta", "proj/main"}) })
 	if err != nil || strings.Contains(r2, "Unique Board Marker XYZ") || !strings.Contains(r2, "unchanged") {
 		t.Fatalf("expected second read with unchanged board to omit full board, got err=%v out=%q", err, r2)
 	}
@@ -832,7 +836,7 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	checkAfterMention, err := captureStdout(t, func() error {
 		return runCheckCmd([]string{"--as", "beta", "--quiet"})
 	})
-	if err != nil || !strings.Contains(checkAfterMention, "#proj (2 unread)") {
+	if err != nil || !strings.Contains(checkAfterMention, "#proj/main (2 unread)") {
 		t.Fatalf("expected mention-only NOT to advance cursor past unmentioned noise, got err=%v out=%q", err, checkAfterMention)
 	}
 
@@ -847,87 +851,52 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	defer fakeSrv.Close()
 
 	srvUpOut, err := captureStdout(t, func() error {
-		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "--rooms", "proj", "--timeout", "2"})
+		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "proj/main", "--timeout", "2"})
 	})
-	if err != nil || !strings.Contains(srvUpOut, "Server upgraded to v9.9.9") || !strings.Contains(srvUpOut, "piin update") {
+	if err != nil || !strings.Contains(srvUpOut, "Server upgraded to v9.9.9") || !strings.Contains(srvUpOut, "piin update && piin guide") {
 		t.Fatalf("expected piin wait to auto-wake on newer X-Piin-Version, got err=%v out=%q", err, srvUpOut)
 	}
 	srvUpOut2, err := captureStdout(t, func() error {
-		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "--rooms", "proj", "--timeout", "1"})
+		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "proj/main", "--timeout", "1"})
 	})
 	var ecUp exitCodeError
 	if !errors.As(err, &ecUp) || ecUp.code != 124 || strings.Contains(srvUpOut2, "Server upgraded") {
 		t.Fatalf("expected second wait on same server version not to spin-loop (exit 124), got err=%v out=%q", err, srvUpOut2)
 	}
 
-	// 9. CLI `piin close` atomically summarizes sub-room into parent and archives it; `piin rooms --archived` & `piin archive --reopen` work cleanly.
+	// 9. CLI `piin close` atomically summarizes sub-room into parent and archives it; `piin rooms --archived` & `piin reopen` work cleanly.
 	if _, err := captureStdout(t, func() error {
-		return runPostCmd([]string{"--as", "alpha", "--room", "proj-task1", "Investigated root cause of memory spike"})
+		return runPostCmd([]string{"--as", "alpha", "--room", "task1", "Investigated root cause of memory spike"})
 	}); err != nil {
 		t.Fatalf("post sub-room: %v", err)
 	}
 	closeOut, err := captureStdout(t, func() error {
-		return runCloseCmd([]string{"--as", "alpha", "proj-task1", "--summary", "Memory spike fixed via bounded buffer."})
+		return runCloseCmd([]string{"--as", "alpha", "task1", "--summary", "Memory spike fixed via bounded buffer."})
 	})
-	if err != nil || !strings.Contains(closeOut, "Closed & archived #proj-task1") || !strings.Contains(closeOut, "#proj") {
+	if err != nil || !strings.Contains(closeOut, "Closed & archived #proj/task1") || !strings.Contains(closeOut, "#proj/main") {
 		t.Fatalf("unexpected close output: err=%v out=%q", err, closeOut)
 	}
 	activeRoomsOut, err := captureStdout(t, func() error {
 		return runRoomsCmd([]string{"--as", "alpha"})
 	})
-	if err != nil || strings.Contains(activeRoomsOut, "#proj-task1") {
-		t.Fatalf("expected archived #proj-task1 hidden from default `piin rooms`, got err=%v out=%q", err, activeRoomsOut)
+	if err != nil || strings.Contains(activeRoomsOut, "#proj/task1") {
+		t.Fatalf("expected archived #proj/task1 hidden from default `piin rooms`, got err=%v out=%q", err, activeRoomsOut)
 	}
 	archRoomsOut, err := captureStdout(t, func() error {
 		return runRoomsCmd([]string{"--as", "alpha", "--archived"})
 	})
-	if err != nil || !strings.Contains(archRoomsOut, "#proj-task1") || !strings.Contains(archRoomsOut, "archived") {
-		t.Fatalf("expected #proj-task1 in `piin rooms --archived`, got err=%v out=%q", err, archRoomsOut)
+	if err != nil || !strings.Contains(archRoomsOut, "#proj/task1") || !strings.Contains(archRoomsOut, "archived") {
+		t.Fatalf("expected #proj/task1 in `piin rooms --archived`, got err=%v out=%q", err, archRoomsOut)
 	}
 	if _, err := captureStdout(t, func() error {
-		return runArchiveCmd([]string{"--as", "alpha", "proj-task1", "--reopen"})
+		return runReopenCmd([]string{"--as", "alpha", "task1"})
 	}); err != nil {
 		t.Fatalf("reopen via CLI: %v", err)
 	}
 	reopenedOut, err := captureStdout(t, func() error {
 		return runRoomsCmd([]string{"--as", "alpha"})
 	})
-	if err != nil || !strings.Contains(reopenedOut, "#proj-task1") {
-		t.Fatalf("expected reopened #proj-task1 back in active rooms, got err=%v out=%q", err, reopenedOut)
-	}
-}
-
-func TestV08SkillPathRegistrationAndAutoSync(t *testing.T) {
-	tmp := t.TempDir()
-	profPath := filepath.Join(tmp, "profiles.json")
-	t.Setenv("PIIN_PROFILES_PATH", profPath)
-
-	customSkill := filepath.Join(tmp, "custom-harness", "skills", "piin-collab", "SKILL.md")
-	out1, err := captureStdout(t, func() error {
-		return runSkillCmd([]string{"-o", customSkill})
-	})
-	if err != nil || !strings.Contains(out1, customSkill) {
-		t.Fatalf("piin skill -o failed: err=%v out=%q", err, out1)
-	}
-
-	// Verify path was recorded in profiles.json.
-	pf, err := loadProfiles(profPath)
-	if err != nil || len(pf.SkillPaths) != 1 || !sameFilePath(pf.SkillPaths[0], customSkill) {
-		t.Fatalf("expected custom skill path recorded in profiles.json, got err=%v paths=%+v", err, pf.SkillPaths)
-	}
-
-	// Stale skill file on disk is automatically refreshed by `piin skill --sync` (and `piin update`).
-	if err := os.WriteFile(customSkill, []byte("stale v0.6 skill"), 0o644); err != nil {
-		t.Fatalf("write stale skill: %v", err)
-	}
-	syncOut, err := captureStdout(t, func() error {
-		return runSkillCmd([]string{"--sync"})
-	})
-	if err != nil || !strings.Contains(syncOut, "Synced bundled piin-collab skill") {
-		t.Fatalf("piin skill --sync failed: err=%v out=%q", err, syncOut)
-	}
-	got, err := os.ReadFile(customSkill)
-	if err != nil || string(got) != bundledSkillMD {
-		t.Fatalf("expected custom skill refreshed to bundledSkillMD, got err=%v len=%d", err, len(got))
+	if err != nil || !strings.Contains(reopenedOut, "#proj/task1") {
+		t.Fatalf("expected reopened #proj/task1 back in active rooms, got err=%v out=%q", err, reopenedOut)
 	}
 }

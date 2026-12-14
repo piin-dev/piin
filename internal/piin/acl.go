@@ -78,13 +78,9 @@ func RoomParent(name string) string {
 	return proj + "/" + MainRoomSlug
 }
 
-// ValidRoomName checks whether a room address is valid: canonical "<project>/<room>"
-// (preferred in v0.7+) or legacy single-segment slug (accepted for pre-migration data).
+// ValidRoomName checks whether name is a canonical "<project>/<room>" address.
 func ValidRoomName(name string) bool {
-	if IsCanonicalRoomName(name) {
-		return true
-	}
-	return validSlugRe.MatchString(name)
+	return IsCanonicalRoomName(name)
 }
 
 // ValidPrincipalName checks whether a principal handle is safe and canonical.
@@ -102,16 +98,13 @@ func ValidPerm(perm string) bool {
 	}
 }
 
-// ValidRoomPattern checks whether pat is a valid room address or project/sub-room wildcard:
-// "<project>/<room>", "<project>/*", legacy "<slug>", or legacy "<slug>-*".
+// ValidRoomPattern checks whether pat is a canonical room address ("<project>/<room>")
+// or project wildcard ("<project>/*").
 func ValidRoomPattern(pat string) bool {
 	if strings.HasSuffix(pat, "/*") {
 		return validProjectRe.MatchString(strings.TrimSuffix(pat, "/*"))
 	}
-	if strings.HasSuffix(pat, "-*") {
-		return validSlugRe.MatchString(strings.TrimSuffix(pat, "-*"))
-	}
-	return ValidRoomName(pat)
+	return IsCanonicalRoomName(pat)
 }
 
 // Principal represents an authenticated caller bound strictly to its Bearer token.
@@ -216,16 +209,16 @@ func (p *Principal) HasPerm(perm string) bool {
 	return slices.Contains(p.Perms, perm)
 }
 
-// CanSubscribeRoomPattern reports whether p is permitted to subscribe to an exact room,
-// "<project>/*", or legacy "<slug>-*" pattern using structural subsumption.
+// CanSubscribeRoomPattern reports whether p is permitted to subscribe to a canonical room
+// or "<project>/*" pattern using structural subsumption.
 func (p *Principal) CanSubscribeRoomPattern(pat string) bool {
 	if !ValidRoomPattern(pat) {
 		return false
 	}
-	if !strings.HasSuffix(pat, "/*") && !strings.HasSuffix(pat, "-*") {
+	if !strings.HasSuffix(pat, "/*") {
 		return p.CanAccessRoom(pat)
 	}
-	prefix := strings.TrimSuffix(pat, "*") // e.g. "piik/" or "piik-"
+	prefix := strings.TrimSuffix(pat, "*") // e.g. "piik/"
 	for _, entry := range p.Rooms {
 		grantPat, _, ok := ParseRoomGrant(entry)
 		if !ok {

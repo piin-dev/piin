@@ -127,29 +127,6 @@ func (a *api) handleUpdateRoom(w http.ResponseWriter, r *http.Request, p *Princi
 	writeJSON(w, http.StatusOK, detail)
 }
 
-func (a *api) handleArchiveRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
-	room := a.roomParam(r)
-	req := struct {
-		Archived *bool `json:"archived"`
-	}{}
-	if r.Body != nil && r.ContentLength != 0 {
-		if err := decodeJSONBody(r, &req, 4096); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	archived := true
-	if req.Archived != nil {
-		archived = *req.Archived
-	}
-	detail, err := a.store.ArchiveRoom(p, room, archived)
-	if err != nil {
-		handleStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, detail)
-}
-
 func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Principal) {
 	room := a.roomParam(r)
 	var req struct {

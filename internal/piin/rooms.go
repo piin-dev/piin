@@ -9,10 +9,18 @@ import (
 	"strings"
 )
 
+func titleCaseProject(slug string) string {
+	if slug == DefaultProjectSlug {
+		return DefaultProjectName
+	}
+	if slug == "" {
+		return ""
+	}
+	return strings.ToUpper(slug[:1]) + slug[1:]
+}
+
 // inferSubroomDefaultsTx inherits project, autonomy, and lead_agent at creation time from
-// "<project>/main" (for canonical "<project>/<room>" rooms) or from the longest existing '-'
-// ancestor (for legacy flat room slugs). Inheriting autonomy & lead_agent ensures sub-rooms
-// cannot weaken the project's human-escalation boundary.
+// "<project>/main" so sub-rooms cannot weaken the project's human-escalation boundary.
 func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAgent string) {
 	autonomy = AutonomyAskOnMajor
 	if proj, slug, ok := SplitRoom(name); ok {
@@ -31,44 +39,18 @@ func inferSubroomDefaultsTx(tx *sql.Tx, name string) (project, autonomy, leadAge
 		}
 		return titleCaseProject(proj), autonomy, ""
 	}
-	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
-		prefix := name[:idx]
-		var p, a, l string
-		if err := tx.QueryRow(`SELECT project, autonomy, lead_agent FROM rooms WHERE name = ?`, prefix).Scan(&p, &a, &l); err == nil {
-			a = NormalizeAutonomy(a)
-			if !ValidAutonomy(a) {
-				a = AutonomyAskOnMajor
-			}
-			return p, a, l
-		}
-	}
 	return "", autonomy, ""
 }
 
-// findLegacyParent returns the longest existing '-' ancestor slug for pre-v0.7 flat names.
-func findLegacyParent(name string, existing map[string]struct{}) string {
-	for idx := strings.LastIndexByte(name, '-'); idx > 0; idx = strings.LastIndexByte(name[:idx], '-') {
-		prefix := name[:idx]
-		if _, ok := existing[prefix]; ok {
-			return prefix
+// findRoomParent returns "<project>/main" for canonical sub-rooms when present in existing.
+func findRoomParent(name string, existing map[string]struct{}) string {
+	p := RoomParent(name)
+	if p != "" {
+		if _, ok := existing[p]; ok {
+			return p
 		}
 	}
 	return ""
-}
-
-// findRoomParent returns "<project>/main" for canonical sub-rooms (when present in existing),
-// or falls back to longest existing '-' ancestor for pre-v0.7 flat slugs.
-func findRoomParent(name string, existing map[string]struct{}) string {
-	if IsCanonicalRoomName(name) {
-		p := RoomParent(name)
-		if p != "" {
-			if _, ok := existing[p]; ok {
-				return p
-			}
-		}
-		return ""
-	}
-	return findLegacyParent(name, existing)
 }
 
 func (s *Store) ensureRoomTx(tx *sql.Tx, name string) error {
@@ -560,16 +542,6 @@ LIMIT 24
 	return res, nil
 }
 
-// ArchiveRoom delegates archiving to the single CloseRoom lifecycle and reopening to ReopenRoom,
-// preserving backwards compatibility for legacy `/archive` callers and bookmarks without duplicating state logic.
-func (s *Store) ArchiveRoom(p *Principal, room string, archived bool) (RoomDetail, error) {
-	if archived {
-		res, err := s.CloseRoom(p, room, "", "")
-		return res.Room, err
-	}
-	return s.ReopenRoom(p, room)
-}
-
 // ReopenRoom restores an archived room back to active writable status (requires board or admin permission).
 func (s *Store) ReopenRoom(p *Principal, room string) (RoomDetail, error) {
 	s.Touch(p)
@@ -624,11 +596,8 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 		return CloseRoomResult{}, fmt.Errorf("%w: summary exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
 	}
 	dest := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(targetRoom, "#")))
-	if dest != "" {
-		dest = s.ResolveRoomAlias(dest)
-		if !ValidRoomName(dest) {
-			return CloseRoomResult{}, fmt.Errorf("%w: invalid target room %q", ErrInvalidInput, targetRoom)
-		}
+	if dest != "" && !ValidRoomName(dest) {
+		return CloseRoomResult{}, fmt.Errorf("%w: invalid target room %q", ErrInvalidInput, targetRoom)
 	}
 
 	tx, err := s.db.Begin()
@@ -660,23 +629,7 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 	)
 	if cleanSummary != "" {
 		if dest == "" {
-			if IsCanonicalRoomName(room) {
-				dest = RoomParent(room)
-			} else {
-				rRows, err := tx.Query(`SELECT name FROM rooms`)
-				if err != nil {
-					return CloseRoomResult{}, err
-				}
-				existing := make(map[string]struct{})
-				for rRows.Next() {
-					var rn string
-					if rRows.Scan(&rn) == nil {
-						existing[rn] = struct{}{}
-					}
-				}
-				_ = rRows.Close()
-				dest = findLegacyParent(room, existing)
-			}
+			dest = RoomParent(room)
 		}
 		if dest == "" || dest == room {
 			return CloseRoomResult{}, fmt.Errorf("%w: target room required when posting a closing summary from root room #%s", ErrInvalidInput, room)
@@ -800,9 +753,6 @@ func (s *Store) DeleteRoom(p *Principal, room string) error {
 		_ = aRows.Close()
 	}
 	if _, err := tx.Exec(`DELETE FROM rooms WHERE name = ?`, room); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM room_aliases WHERE new_name = ? OR old_name = ?`, room, room); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

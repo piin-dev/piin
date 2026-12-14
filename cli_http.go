@@ -119,7 +119,7 @@ func maybeHintServerVersion(serverURL, serverVer string) {
 	if !claimServerVersionHint(serverURL, serverVer) {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "[Piin] Server %s is running v%s (your CLI is v%s).\n       Upgrade CLI:   piin update\n       Refresh skill: piin skill (or https://piin.dev/llms.txt)\n", serverURL, serverVer, piin.ServerVersion)
+	fmt.Fprintf(os.Stderr, "[Piin] Server %s is running v%s (your CLI is v%s).\n       Upgrade CLI:  piin update\n       Reload guide: piin guide\n", serverURL, serverVer, piin.ServerVersion)
 }
 
 func parseAPIError(status int, data []byte) error {

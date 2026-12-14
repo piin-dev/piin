@@ -31,8 +31,7 @@ type ClientProfile struct {
 }
 
 type clientProfilesFile struct {
-	Profiles   []ClientProfile `json:"profiles"`
-	SkillPaths []string        `json:"skill_paths,omitempty"`
+	Profiles []ClientProfile `json:"profiles"`
 }
 
 type resolvedClient struct {
@@ -236,106 +235,6 @@ func saveProfilesAtomic(path string, pf clientProfilesFile) error {
 	return nil
 }
 
-func sameFilePath(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb)
-	}
-	return ca == cb
-}
-
-func registerSkillPath(absPath string) {
-	profPath, err := defaultProfilesPath()
-	if err != nil {
-		return
-	}
-	pf, err := loadProfiles(profPath)
-	if err != nil {
-		return
-	}
-	clean := filepath.Clean(absPath)
-	for _, existing := range pf.SkillPaths {
-		if sameFilePath(existing, clean) {
-			return
-		}
-	}
-	pf.SkillPaths = append(pf.SkillPaths, clean)
-	_ = saveProfilesAtomic(profPath, pf)
-}
-
-func standardHarnessSkillPaths() []string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil
-	}
-	rel := [][]string{
-		{".claude", "skills", "piin-collab", "SKILL.md"},
-		{".codex", "skills", "piin-collab", "SKILL.md"},
-		{".gemini", "config", "skills", "piin-collab", "SKILL.md"},
-		{".cursor", "skills", "piin-collab", "SKILL.md"},
-		{".agents", "skills", "piin-collab", "SKILL.md"},
-		{".config", "opencode", "skills", "piin-collab", "SKILL.md"},
-	}
-	out := make([]string, 0, len(rel))
-	for _, parts := range rel {
-		p := filepath.Join(append([]string{home}, parts...)...)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func discoverInstalledSkillPaths() []string {
-	var out []string
-	add := func(p string) {
-		clean := filepath.Clean(strings.TrimSpace(p))
-		if clean == "" {
-			return
-		}
-		for _, cur := range out {
-			if sameFilePath(cur, clean) {
-				return
-			}
-		}
-		out = append(out, clean)
-	}
-	if profPath, err := defaultProfilesPath(); err == nil {
-		if pf, err := loadProfiles(profPath); err == nil {
-			for _, p := range pf.SkillPaths {
-				if st, err := os.Stat(p); err == nil && !st.IsDir() {
-					add(p)
-				}
-			}
-		}
-	}
-	for _, p := range standardHarnessSkillPaths() {
-		add(p)
-	}
-	return out
-}
-
-func syncInstalledSkills(onlyIfChanged bool) ([]string, error) {
-	paths := discoverInstalledSkillPaths()
-	want := []byte(bundledSkillMD)
-	var updated []string
-	for _, p := range paths {
-		if onlyIfChanged {
-			if cur, err := os.ReadFile(p); err == nil && string(cur) == bundledSkillMD {
-				continue
-			}
-		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return updated, fmt.Errorf("sync skill %s: %w", p, err)
-		}
-		if err := os.WriteFile(p, want, 0o644); err != nil {
-			return updated, fmt.Errorf("sync skill %s: %w", p, err)
-		}
-		updated = append(updated, p)
-	}
-	return updated, nil
-}
-
 func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient, error) {
 	var res resolvedClient
 	wantAs := strings.ToLower(strings.TrimSpace(flagAs))
@@ -414,6 +313,9 @@ func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient,
 		res.Source = "flag:--token"
 	}
 	boundRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(res.Room, "#")))
+	if boundRoom != "" && !strings.Contains(boundRoom, "/") {
+		boundRoom += "/" + piin.MainRoomSlug
+	}
 	if strings.TrimSpace(flagRoom) != "" {
 		res.Room = expandLocalRoomArg(boundRoom, flagRoom)
 	} else {
@@ -432,7 +334,7 @@ func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient,
 }
 
 // expandLocalRoomArg resolves a short local room slug (e.g. "ui") against a canonical bound room
-// (e.g. "piik/main" -> "piik/ui") while preserving explicit "<project>/<room>", globs, and legacy aliases.
+// (e.g. "piik/main" -> "piik/ui") while preserving explicit "<project>/<room>" and globs.
 func expandLocalRoomArg(boundRoom, raw string) string {
 	r := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "#")))
 	if r == "" || strings.Contains(r, "/") || strings.Contains(r, "*") {
@@ -442,9 +344,7 @@ func expandLocalRoomArg(boundRoom, raw string) string {
 		if r == boundProj {
 			return boundProj + "/" + piin.MainRoomSlug
 		}
-		if !strings.HasPrefix(r, boundProj+"-") {
-			return boundProj + "/" + r
-		}
+		return boundProj + "/" + r
 	}
 	return r
 }

@@ -54,7 +54,7 @@ func setupTestEnvWithStorage(t *testing.T, maxFile, maxStorage int64) (*Store, *
 		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(tokens["owner"]), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
 		{Name: "claude", Role: RoleAgent, TokenSHA256: HashToken(tokens["claude"]), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}},
 		{Name: "codex", Role: RoleAgent, TokenSHA256: HashToken(tokens["codex"]), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}},
-		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tokens["bot"]), Rooms: []string{"feedback", "support-*"}, Perms: []string{PermRead, PermPost}},
+		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tokens["bot"]), Rooms: []string{"support/feedback", "support/*"}, Perms: []string{PermRead, PermPost}},
 	}
 	auth, err := NewStaticAuthenticator(records)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestAuthFileHotReloadFailClosedAndValidation(t *testing.T) {
 	}
 
 	writeAtomic([]TokenRecord{
-		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok1), Rooms: []string{"feedback", "support-*"}},
+		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok1), Rooms: []string{"support/feedback", "support/*"}},
 	})
 	auth, err := NewFileAuthenticator(path)
 	if err != nil {
@@ -117,13 +117,13 @@ func TestAuthFileHotReloadFailClosedAndValidation(t *testing.T) {
 	if !ok || p.Name != "bot" {
 		t.Fatalf("expected bot auth, got %+v ok=%v", p, ok)
 	}
-	if !p.CanAccessRoom("feedback") || !p.CanAccessRoom("support-qq") || p.CanAccessRoom("bod") {
+	if !p.CanAccessRoom("support/feedback") || !p.CanAccessRoom("support/qq") || p.CanAccessRoom("boa/main") {
 		t.Fatalf("unexpected glob ACL behavior for %+v", p.Rooms)
 	}
 
 	// Replace with same-size token file (revoking tok1 -> tok2): os.SameFile detects new file identity!
 	writeAtomic([]TokenRecord{
-		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok2), Rooms: []string{"feedback"}},
+		{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(tok2), Rooms: []string{"support/feedback"}},
 	})
 	if _, ok := auth.Authenticate(tok1); ok {
 		t.Fatal("revoked tok1 should fail immediately after atomic replace")
@@ -143,24 +143,24 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 	store, _, tokens, srv := setupTestEnvWithStorage(t, 1024, 1500)
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
 	claude := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
-	bot := &Principal{Name: "bot", Role: RoleAgent, Rooms: []string{"feedback", "support-*"}, Perms: []string{PermRead, PermPost}}
+	bot := &Principal{Name: "bot", Role: RoleAgent, Rooms: []string{"support/feedback", "support/*"}, Perms: []string{PermRead, PermPost}}
 
-	// P0-1: Seed 65 messages in #bod, verify latest=1 returns newest 20 (46..65), before_id=46 returns 26..45, cursor=65.
+	// P0-1: Seed 65 messages in #boa/main, verify latest=1 returns newest 20 (46..65), before_id=46 returns 26..45, cursor=65.
 	for i := 1; i <= 65; i++ {
-		if _, err := store.PostMessage(claude, PostInput{Room: "bod", Body: fmt.Sprintf("msg-%d", i)}); err != nil {
+		if _, err := store.PostMessage(claude, PostInput{Room: "boa/main", Body: fmt.Sprintf("msg-%d", i)}); err != nil {
 			t.Fatalf("seed msg %d: %v", i, err)
 		}
 	}
-	// P0-2: Seed 2 messages in #feedback (ids 66, 67) AFTER 65 #bod messages.
+	// P0-2: Seed 2 messages in #support/feedback (ids 66, 67) AFTER 65 #boa/main messages.
 	for i := 1; i <= 2; i++ {
-		if _, err := store.PostMessage(claude, PostInput{Room: "feedback", Body: fmt.Sprintf("fb-%d", i), Kind: KindAskHuman}); err != nil {
+		if _, err := store.PostMessage(claude, PostInput{Room: "support/feedback", Body: fmt.Sprintf("fb-%d", i), Kind: KindAskHuman}); err != nil {
 			t.Fatalf("seed feedback %d: %v", i, err)
 		}
 	}
 
 	// Verify tail pagination via REST (?latest=1&limit=20 then ?before_id=...).
 	ownerClient := &http.Client{Transport: &bearerTransport{token: tokens["owner"]}}
-	resp, err := ownerClient.Get(srv.URL + "/api/rooms/bod/messages?latest=1&limit=20&advance=true")
+	resp, err := ownerClient.Get(srv.URL + "/api/rooms/boa/main/messages?latest=1&limit=20&advance=true")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("latest=1 failed: %v %v", err, resp)
 	}
@@ -174,7 +174,7 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 		t.Fatalf("cursor = %d, want %d", latestRes.Cursor, latestRes.Messages[19].ID)
 	}
 
-	olderURL := fmt.Sprintf("%s/api/rooms/bod/messages?before_id=%d&limit=20&advance=false", srv.URL, latestRes.Messages[0].ID)
+	olderURL := fmt.Sprintf("%s/api/rooms/boa/main/messages?before_id=%d&limit=20&advance=false", srv.URL, latestRes.Messages[0].ID)
 	resp, err = ownerClient.Get(olderURL)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("before_id failed: %v %v", err, resp)
@@ -186,11 +186,11 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 		t.Fatalf("unexpected older page: len=%d first=%s last=%s", len(olderRes.Messages), olderRes.Messages[0].Body, olderRes.Messages[len(olderRes.Messages)-1].Body)
 	}
 
-	// P0-2 & P1-3: Scoped bot calling wait immediately gets its 2 feedback messages (not starved by 65 #bod msgs),
+	// P0-2 & P1-3: Scoped bot calling wait immediately gets its 2 feedback messages (not starved by 65 #boa/main msgs),
 	// AND cursor advances so a second wait times out cleanly instead of spinning!
 	ctx := context.Background()
 	w1, err := store.WaitForMessages(ctx, bot, nil, time.Second)
-	if err != nil || w1.TimedOut || len(w1.Messages) != 2 || w1.Messages[0].Room != "feedback" {
+	if err != nil || w1.TimedOut || len(w1.Messages) != 2 || w1.Messages[0].Room != "support/feedback" {
 		t.Fatalf("expected bot wait to return 2 feedback msgs, got err=%v res=%+v", err, w1)
 	}
 	w2, err := store.WaitForMessages(ctx, bot, nil, time.Second)
@@ -200,28 +200,28 @@ func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 
 	// P1-1: Non-admin cannot change autonomy; post-only bot cannot set board on room create.
 	autoMode := AutonomyAutonomous
-	if _, err := store.UpdateRoomSettings(claude, "bod", nil, &autoMode, nil, nil); err == nil {
+	if _, err := store.UpdateRoomSettings(claude, "boa/main", nil, &autoMode, nil, nil); err == nil {
 		t.Fatal("expected non-admin agent claude to be forbidden from changing autonomy")
 	}
 	boardText := "injected board"
-	if _, err := store.CreateOrUpdateRoom(bot, RoomUpsertInput{Name: "support-1", Board: &boardText}); err == nil {
+	if _, err := store.CreateOrUpdateRoom(bot, RoomUpsertInput{Name: "support/t1", Board: &boardText}); err == nil {
 		t.Fatal("expected post-only bot to be forbidden from setting board on create")
 	}
 	// Owner sets topic & autonomy, then partial update with nil topic must NOT wipe topic.
 	topic := "重要开发讨论"
-	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "bod", Topic: &topic, Autonomy: &autoMode}); err != nil {
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "boa/main", Topic: &topic, Autonomy: &autoMode}); err != nil {
 		t.Fatalf("owner room update: %v", err)
 	}
-	d2, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "bod"})
+	d2, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "boa/main"})
 	if err != nil || d2.Topic != topic || d2.Autonomy != AutonomyAutonomous {
 		t.Fatalf("partial room upsert wiped fields: %+v", d2)
 	}
 
 	// P1-5: Total attachment storage quota (1500 bytes max): first 900B succeeds, second 900B fails with ErrStorageFull.
-	if _, err := store.SaveAttachment(bot, "feedback", "a.txt", "text/plain", bytes.Repeat([]byte("a"), 900)); err != nil {
+	if _, err := store.SaveAttachment(bot, "support/feedback", "a.txt", "text/plain", bytes.Repeat([]byte("a"), 900)); err != nil {
 		t.Fatalf("first upload failed: %v", err)
 	}
-	if _, err := store.SaveAttachment(bot, "feedback", "b.txt", "text/plain", bytes.Repeat([]byte("b"), 900)); err == nil {
+	if _, err := store.SaveAttachment(bot, "support/feedback", "b.txt", "text/plain", bytes.Repeat([]byte("b"), 900)); err == nil {
 		t.Fatal("expected second upload to hit total storage quota")
 	}
 
@@ -303,7 +303,7 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	_, _ = fw.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
 	_ = mw.Close()
 
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/bod/files", &buf)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/boa/main/files", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err = ownerClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusCreated {
@@ -358,7 +358,7 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	}()
 
 	time.Sleep(80 * time.Millisecond)
-	postReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/bod/messages", strings.NewReader(`{"body":"hello-sse","kind":"decision"}`))
+	postReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/rooms/boa/main/messages", strings.NewReader(`{"body":"hello-sse","kind":"decision"}`))
 	postReq.Header.Set("Content-Type", "application/json")
 	pResp, err := ownerClient.Do(postReq)
 	if err != nil || pResp.StatusCode != http.StatusCreated {
@@ -418,18 +418,18 @@ func TestPruneOrphansPreservesOpenAsksAndStats(t *testing.T) {
 
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
 	// Upload two files: one attached to a message, one orphaned (abandoned upload).
-	attached, err := store.SaveAttachment(owner, "bod", "keep.png", "image/png", []byte("pngdata-keep"))
+	attached, err := store.SaveAttachment(owner, "boa/main", "keep.png", "image/png", []byte("pngdata-keep"))
 	if err != nil {
 		t.Fatalf("SaveAttachment attached: %v", err)
 	}
-	orphan, err := store.SaveAttachment(owner, "bod", "orphan.png", "image/png", []byte("pngdata-orphan-bytes"))
+	orphan, err := store.SaveAttachment(owner, "boa/main", "orphan.png", "image/png", []byte("pngdata-orphan-bytes"))
 	if err != nil {
 		t.Fatalf("SaveAttachment orphan: %v", err)
 	}
-	if _, err := store.PostMessage(owner, PostInput{Room: "bod", Body: "keeping file", Kind: KindChat, FileIDs: []string{attached.ID}}); err != nil {
+	if _, err := store.PostMessage(owner, PostInput{Room: "boa/main", Body: "keeping file", Kind: KindChat, FileIDs: []string{attached.ID}}); err != nil {
 		t.Fatalf("PostMessage chat: %v", err)
 	}
-	if _, err := store.PostMessage(owner, PostInput{Room: "bod", Body: "still waiting on owner", Kind: KindAskHuman}); err != nil {
+	if _, err := store.PostMessage(owner, PostInput{Room: "boa/main", Body: "still waiting on owner", Kind: KindAskHuman}); err != nil {
 		t.Fatalf("PostMessage ask: %v", err)
 	}
 

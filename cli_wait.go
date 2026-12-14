@@ -25,7 +25,6 @@ func runCheckCmd(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	roomsCSV := fs.String("rooms", "", "comma-separated rooms to check (defaults to bound project's rooms)")
 	watchAll := fs.Bool("all", false, "check all accessible rooms")
 	quiet := fs.Bool("quiet", false, "print nothing when there are no unread messages (and stay silent on network errors)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
@@ -43,10 +42,10 @@ func runCheckCmd(args []string) error {
 		cli.SilentHints = true
 	}
 
-	explicit := splitCSV(*roomsCSV)
+	var explicit []string
 	for _, a := range fs.Args() {
-		if a = strings.TrimSpace(strings.TrimPrefix(a, "#")); a != "" {
-			explicit = append(explicit, a)
+		if norm := expandLocalRoomArg(cli.Room, a); norm != "" {
+			explicit = append(explicit, norm)
 		}
 	}
 
@@ -115,26 +114,15 @@ func runCheckCmd(args []string) error {
 	return nil
 }
 
-// runWatchCmd is a backwards-compatible alias for `piin wait` defaulting to --timeout 0 (wait indefinitely).
-func runWatchCmd(args []string) error {
-	return runBlockingWait("watch", 0, args)
-}
-
 // runWaitCmd blocks on the server-owned /api/wait endpoint until a matching new message arrives.
 func runWaitCmd(args []string) error {
-	return runBlockingWait("wait", 0, args)
-}
-
-func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
-	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
+	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	roomsCSV := fs.String("rooms", "", "focus specific room(s) while still waking on @self/@all across all accessible rooms")
 	watchAll := fs.Bool("all", false, "focus all accessible rooms (instead of only the bound project)")
-	strictRooms := fs.Bool("strict", false, "strictly restrict even @mentions to the focused room(s)")
 	mentionOnly := fs.Bool("mention-only", false, "wake strictly on @self, @all, or (for humans) ask_human across all accessible rooms")
 	allMessages := fs.Bool("all-messages", false, "wake on every peer message in focused room(s) (plus global @self/@all)")
-	timeoutSec := fs.Int("timeout", defaultTimeout, "max seconds to wait (0 = wait indefinitely; exits 124 on timeout)")
+	timeoutSec := fs.Int("timeout", 0, "max seconds to wait (0 = wait indefinitely; exits 124 on timeout)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}
@@ -148,11 +136,6 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 	}
 
 	var explicit []string
-	for _, r := range splitCSV(*roomsCSV) {
-		if norm := expandLocalRoomArg(cli.Room, r); norm != "" {
-			explicit = append(explicit, norm)
-		}
-	}
 	for _, a := range fs.Args() {
 		if norm := expandLocalRoomArg(cli.Room, a); norm != "" {
 			explicit = append(explicit, norm)
@@ -203,7 +186,6 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 		}
 		if *mentionOnly {
 			q.Set("mode", piin.WaitModeMention)
-			q.Set("mention", "1")
 		} else if *allMessages {
 			q.Set("mode", piin.WaitModeAll)
 		} else {
@@ -216,9 +198,6 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 				q.Set("scope", cli.Room)
 			}
 		}
-		if *strictRooms {
-			q.Set("strict", "1")
-		}
 
 		status, raw, upgradedVer, err := readWaitWithWatchdog(ctx, cli, "/api/wait?"+q.Encode())
 		if upgradedVer != "" {
@@ -230,7 +209,7 @@ func runBlockingWait(cmdName string, defaultTimeout int, args []string) error {
 					"messages":        []piin.Message{},
 				})
 			}
-			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update` (auto-refreshes local skill), then re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
+			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update && piin guide`, then re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
 			return nil
 		}
 		if err != nil {

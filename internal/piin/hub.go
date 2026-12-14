@@ -164,7 +164,7 @@ func (s *Store) presenceLocked(viewer *Principal, filterRoom string, existingRoo
 		roomSet := make(map[string]struct{})
 		for _, rooms := range st.listeners {
 			for _, r := range rooms {
-				if strings.HasSuffix(r, "/*") || strings.HasSuffix(r, "-*") {
+				if strings.HasSuffix(r, "/*") {
 					continue
 				}
 				if viewer == nil || viewer.CanAccessRoom(r) {
@@ -378,8 +378,8 @@ func messageMatchesWait(m Message, roomLead string, isReadOnly, inFocus bool, p 
 	return false
 }
 
-// ResolveWaitPatterns validates explicit room filters or expands a project scope room
-// to its project wildcard ("<project>/*" or legacy "<root>-*"), sibling rooms, and granted ":read" rooms.
+// ResolveWaitPatterns validates explicit room filters or expands a canonical project scope room
+// ("<project>/<room>") to its project wildcard ("<project>/*") and existing sibling rooms.
 func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope string) ([]string, error) {
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
@@ -390,9 +390,6 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 			r = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(r, "#")))
 			if r == "" {
 				continue
-			}
-			if !strings.HasSuffix(r, "/*") && !strings.HasSuffix(r, "-*") {
-				r = s.ResolveRoomAlias(r)
 			}
 			if !ValidRoomPattern(r) {
 				return nil, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, r)
@@ -407,11 +404,12 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 		return out, nil
 	}
 
-	scope = s.ResolveRoomAlias(scope)
+	scope = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(scope, "#")))
 	if scope == "" {
 		return nil, nil // all accessible rooms
 	}
-	if !ValidRoomName(scope) {
+	proj, _, ok := SplitRoom(scope)
+	if !ok {
 		return nil, fmt.Errorf("%w: invalid scope room %q", ErrInvalidInput, scope)
 	}
 	if !p.CanAccessRoom(scope) {
@@ -419,89 +417,21 @@ func (s *Store) ResolveWaitPatterns(p *Principal, explicit []string, scope strin
 	}
 
 	matched := []string{scope}
-	if proj, _, ok := SplitRoom(scope); ok {
-		projGlob := proj + "/*"
-		if p.CanSubscribeRoomPattern(projGlob) {
-			matched = append(matched, projGlob)
-		}
-		rows, err := s.db.Query(`SELECT name FROM rooms WHERE archived_at = '' AND name LIKE ?`, proj+"/%")
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var rn string
-			if rows.Scan(&rn) == nil && p.CanAccessRoom(rn) && !slices.Contains(matched, rn) {
-				matched = append(matched, rn)
-			}
-		}
-		_ = rows.Close()
-	} else {
-		// Legacy flat-slug expansion for pre-v0.7 data directories.
-		rows, err := s.db.Query(`SELECT name, project FROM rooms WHERE archived_at = ''`)
-		if err != nil {
-			return nil, err
-		}
-		type roomTag struct {
-			name    string
-			project string
-		}
-		var accessible []roomTag
-		var scopeProject string
-		for rows.Next() {
-			var rt roomTag
-			if err := rows.Scan(&rt.name, &rt.project); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			if !p.CanAccessRoom(rt.name) {
-				continue
-			}
-			if rt.name == scope {
-				scopeProject = strings.TrimSpace(rt.project)
-			}
-			accessible = append(accessible, rt)
-		}
-		_ = rows.Close()
-
-		prefix := scope + "-"
-		rootSlug := scope
-		for _, rt := range accessible {
-			if len(rt.name) < len(rootSlug) && strings.HasPrefix(scope, rt.name+"-") {
-				rootSlug = rt.name
-			}
-		}
-		rootPrefix := rootSlug + "-"
-		for _, rt := range accessible {
-			same := rt.name == scope || rt.name == rootSlug ||
-				strings.HasPrefix(rt.name, prefix) ||
-				strings.HasPrefix(rt.name, rootPrefix) ||
-				(scopeProject != "" && strings.EqualFold(strings.TrimSpace(rt.project), scopeProject))
-			if same && !slices.Contains(matched, rt.name) {
-				matched = append(matched, rt.name)
-			}
-		}
-		for _, cand := range []string{rootSlug + "-*", scope + "-*"} {
-			if !slices.Contains(matched, cand) && p.CanSubscribeRoomPattern(cand) {
-				matched = append(matched, cand)
-			}
+	projGlob := proj + "/*"
+	if p.CanSubscribeRoomPattern(projGlob) {
+		matched = append(matched, projGlob)
+	}
+	rows, err := s.db.Query(`SELECT name FROM rooms WHERE archived_at = '' AND name LIKE ?`, proj+"/%")
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var rn string
+		if rows.Scan(&rn) == nil && p.CanAccessRoom(rn) && !slices.Contains(matched, rn) {
+			matched = append(matched, rn)
 		}
 	}
-
-	// Automatically include explicitly granted concrete read-only rooms (e.g. "boa/main:read")
-	// and, for broad "*" principals, the default BoA lobby so project-scoped `piin wait`
-	// always receives owner `@all` workspace announcements without widening write access.
-	for _, entry := range p.Rooms {
-		pat, readOnly, ok := ParseRoomGrant(entry)
-		if !ok || !readOnly || pat == "*" || strings.Contains(pat, "*") {
-			continue
-		}
-		if !slices.Contains(matched, pat) {
-			matched = append(matched, pat)
-		}
-	}
-	if p.HasWildcardRooms() && !slices.Contains(matched, DefaultLobbyRoom) {
-		matched = append(matched, DefaultLobbyRoom)
-	}
+	_ = rows.Close()
 	return matched, nil
 }
 
@@ -513,12 +443,13 @@ func (s *Store) WaitForMessages(ctx context.Context, p *Principal, rooms []strin
 	return s.WaitForMessagesWithOptions(ctx, p, WaitOptions{Rooms: rooms, Mode: WaitModeAll, Timeout: timeout})
 }
 
-// WaitForMessagesWithOptions is the single server-owned blocking wait primitive.
-// Supports project scope expansion, smart @-first wake-up (default) without skipping unmentioned cursors,
-// and uncapped timeouts (Timeout == 0 waits indefinitely until a matching message or ctx cancellation).
+// WaitForMessagesWithOptions is the single server-owned blocking wait primitive (Slack model):
+//   - Subscribes across ALL rooms p can access so @<self>, @all, and (for humans) ask_human NEVER drop.
+//   - focusRooms scopes unmentioned human messages (smart) or all messages (all).
+//   - Uncapped timeouts (Timeout == 0 waits indefinitely until a matching message or ctx cancellation).
 func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, opts WaitOptions) (WaitResult, error) {
 	s.Touch(p)
-	mode := NormalizeWaitMode(opts.Mode, opts.MentionOnly)
+	mode := NormalizeWaitMode(opts.Mode)
 	if mode == "" {
 		return WaitResult{}, fmt.Errorf("%w: invalid wait mode %q (expected smart|mention|all)", ErrInvalidInput, opts.Mode)
 	}
@@ -526,27 +457,19 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 	if err != nil {
 		return WaitResult{}, err
 	}
-
-	// Slack model: by default (Strict=false), subscribe across ALL rooms the principal can access
-	// so @<self>, @all, and (for humans) ask_human NEVER get dropped across rooms, while focusRooms
-	// scopes unmentioned human messages (smart mode) or firehose messages (mode=all).
-	subRooms := focusRooms
-	if !opts.Strict {
-		subRooms = nil
-	}
 	inFocus := func(room string) bool {
 		return len(focusRooms) == 0 || RoomMatchesPatterns(focusRooms, room)
 	}
 
 	// Subscribe BEFORE checking DB so no concurrent post slips between check and wait.
-	sub := s.Subscribe(p, subRooms, true, false)
+	sub := s.Subscribe(p, nil, true, false)
 	defer sub.Cancel()
 
 	// Single-responsibility wait cursor invariant (all modes: smart | mention | all):
 	// `wait` scans forward from MAX(last_read_id, last_notified_id) and advances ONLY `last_notified_id`.
 	// `last_read_id` is owned exclusively by explicit `read` / `mark-read` so dropped wait stdout never hides unread history.
 	checkUnread := func() (WaitResult, bool, error) {
-		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, subRooms, focusRooms, mode)
+		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, focusRooms, mode)
 		if err != nil {
 			return WaitResult{}, false, err
 		}
@@ -653,8 +576,8 @@ func (s *Store) advanceNotifiedByRoom(principal string, maxByRoom map[string]int
 // All modes (smart | mention | all) share the same notification frontier MAX(last_read_id, last_notified_id):
 // switching from smart to all continues forward from the current notification frontier without replaying
 // already-evaluated messages; reading unread history always uses ReadRoom (strictly from last_read_id).
-func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, scanRooms, focusRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
-	allowed, err := s.allowedActiveRooms(p, scanRooms)
+func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, focusRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
+	allowed, err := s.allowedActiveRooms(p, nil)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -663,8 +586,7 @@ func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, scanRooms,
 	}
 
 	ph := sqlInPlaceholders(len(allowed))
-	allInFocus := len(focusRooms) == 0 || len(scanRooms) > 0
-	if mode == WaitModeAll && allInFocus {
+	if mode == WaitModeAll && len(focusRooms) == 0 {
 		args := make([]any, 0, len(allowed)+2)
 		args = append(args, p.Name)
 		for _, r := range allowed {

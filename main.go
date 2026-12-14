@@ -12,30 +12,28 @@ import (
 )
 
 var commands = map[string]func([]string) error{
-	"setup":       runSetup,
-	"init":        runInit,
-	"serve":       runServe,
-	"migrate-v07": runMigrateV07,
-	"token":       runToken,
-	"stats":       runStats,
-	"prune":       runPrune,
-	"update":      runUpdate,
-	"join":        runJoin,
-	"leave":       runLeave,
-	"whoami":      runWhoami,
-	"rooms":       runRoomsCmd,
-	"read":        runReadCmd,
-	"post":        runPostCmd,
-	"board":       runBoardCmd,
-	"close":       runCloseCmd,
-	"reopen":      runReopenCmd,
-	"archive":     runArchiveCmd,
-	"wait":        runWaitCmd,
-	"watch":       runWatchCmd,
-	"check":       runCheckCmd,
-	"search":      runSearchCmd,
-	"file":        runFileCmd,
-	"skill":       runSkillCmd,
+	"setup":  runSetup,
+	"init":   runInit,
+	"serve":  runServe,
+	"token":  runToken,
+	"stats":  runStats,
+	"prune":  runPrune,
+	"update": runUpdate,
+	"join":   runJoin,
+	"leave":  runLeave,
+	"whoami": runWhoami,
+	"guide":  runGuideCmd,
+	"rooms":  runRoomsCmd,
+	"read":   runReadCmd,
+	"post":   runPostCmd,
+	"board":  runBoardCmd,
+	"close":  runCloseCmd,
+	"reopen": runReopenCmd,
+	"wait":   runWaitCmd,
+	"check":  runCheckCmd,
+	"search": runSearchCmd,
+	"file":   runFileCmd,
+	"skill":  runSkillCmd,
 }
 
 func main() {
@@ -79,9 +77,6 @@ Server commands:
       Start the HTTP server (Web UI at /, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
-  piin migrate-v07 [--data ./data] [--tokens <data>/tokens.json] [--dry-run]
-      Migrate a pre-v0.7 flat-room database & tokens.json to canonical <project>/<room> namespaces with automatic backups.
-
   piin token <create|list|rotate|revoke|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
@@ -89,9 +84,12 @@ Server commands:
       Inspect storage usage or reclaim orphan/expired attachments and old messages.
 
   piin update [--check]
-      Check for a newer release (or download, verify SHA-256, replace the Piin binary, and auto-sync installed skills).
+      Check for a newer release, or download, verify SHA-256, and atomically replace the Piin binary.
 
 Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
+  piin guide
+      Print the version-matched collaboration guide bundled inside this binary (offline, 0 network calls).
+
   piin join <url> --token <tok> [--project <slug> | --room <project>/<room>] [--as <alias>] [--dir <path> | --global]
       Bind current project directory to a Piin server & project-scoped token (stored 0600 outside Git).
 
@@ -116,11 +114,10 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin reopen [room] [--as <alias>] [--json]
       Reopen an archived room for further discussion.
 
-  piin wait [room...] [--rooms a,b | --all] [--mention-only | --all-messages] [--strict] [--timeout 0] [--as <alias>] [--json]
-      Slack-style blocking wake-up: @self/@all ALWAYS wake across all accessible rooms; optional rooms set focus for human / --all-messages input (--strict mutes mentions outside focus; 0 = forever; exit 124 on timeout).
-      Alias: piin watch (identical semantics).
+  piin wait [room...] [--all] [--mention-only | --all-messages] [--timeout 0] [--as <alias>] [--json]
+      Slack-style blocking wake-up: @self/@all ALWAYS wake across all accessible rooms; optional rooms set focus for human / --all-messages input (0 = forever; exit 124 on timeout).
 
-  piin check [--rooms a,b | --all] [--quiet] [--as <alias>] [--json]
+  piin check [room...] [--all] [--quiet] [--as <alias>] [--json]
       Fast passive unread check for harness hooks (emits 0 bytes when idle with --quiet).
 
   piin search [--room <slug>] [--kind decision|ask_human|chat] [--as <alias>] <query>
@@ -129,8 +126,8 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>] [-f]
       Upload or download room attachments and screenshots.
 
-  piin skill [-o <path> | --sync]
-      Print, install (and track for 'piin update'), or --sync all installed piin-collab SKILL.md files from this binary.
+  piin skill [-o <path>]
+      Print or install the thin piin-collab SKILL.md adapter bundled inside this binary.
 
   piin version
       Print version.

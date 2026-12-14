@@ -242,11 +242,7 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request, p *Principal)
 		}
 		limit = v
 	}
-	searchRoom := q.Get("room")
-	if strings.TrimSpace(searchRoom) != "" {
-		searchRoom = a.store.ResolveRoomAlias(searchRoom)
-	}
-	msgs, err := a.store.SearchMessages(p, q.Get("q"), searchRoom, q.Get("kind"), limit)
+	msgs, err := a.store.SearchMessages(p, q.Get("q"), q.Get("room"), q.Get("kind"), limit)
 	if err != nil {
 		handleStoreError(w, err)
 		return

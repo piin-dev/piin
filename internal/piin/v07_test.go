@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -340,14 +338,10 @@ func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *t
 		t.Fatalf("expected piik/ui to inherit from piik/main, got %+v", sub)
 	}
 
-	// 2. Closing or archiving piik/main MUST be rejected with 400!
+	// 2. Closing piik/main MUST be rejected with 400!
 	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/main/close", ownerTok, map[string]any{})
 	if code != http.StatusBadRequest {
 		t.Fatalf("expected 400 closing piik/main, got %d", code)
-	}
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/main/archive", ownerTok, map[string]any{"archived": true})
-	if code != http.StatusBadRequest {
-		t.Fatalf("expected 400 archiving piik/main, got %d", code)
 	}
 
 	// 3. Close piik/ui with summary -> atomically posts decision to piik/main + archives piik/ui.
@@ -402,157 +396,6 @@ func TestV07CanonicalNamespaceCloseIdempotentMainGuardAndPruneKeepDecisions(t *t
 	}
 	if rep.PrunedMessages != 1 {
 		t.Fatalf("expected exactly 1 old chat pruned (keeping decision + open ask_human), got %+v", rep)
-	}
-}
-
-// TestV07MigrationLongestRootExactScopeACLAndAliasLookup exercises the full pre-v0.7 -> v0.7 migration:
-//   - Longest-root mapping (`pi`, `pi-v2`, `pi-v2-ui` -> `pi/main`, `pi-v2/main`, `pi-v2/ui`).
-//   - Historical `notices` archived separately as `notices/main` (not merged into `boa/main`).
-//   - Exact-scope ACL translation (zero privilege widening for `bot` locked to `feedback`).
-//   - Pre-migration DB + tokens backups, >14d attachment report, preserved message IDs & dual cursors.
-//   - Legacy single-segment REST URL `/api/rooms/pi-v2-ui/messages` resolving via `room_aliases`.
-func TestV07MigrationLongestRootExactScopeACLAndAliasLookup(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "piin.db")
-	tokensPath := filepath.Join(dir, "tokens.json")
-	filesDir := filepath.Join(dir, "files")
-
-	store, err := OpenStore(StoreOptions{DBPath: dbPath, FilesDir: filesDir})
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
-	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
-	for _, spec := range []struct{ name, proj string }{
-		{"pi", ""},
-		{"pi-v2", ""},
-		{"pi-v2-ui", ""},
-		{"piik", "Piik"},
-		{"piik-ui", "Piik"},
-		{"notices", ""},
-		{"feedback", ""},
-	} {
-		p := spec.proj
-		if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: spec.name, Project: &p}); err != nil {
-			t.Fatalf("seed %s: %v", spec.name, err)
-		}
-	}
-	mLegacy, err := store.PostMessage(owner, PostInput{Room: "pi-v2-ui", Body: "Preserved v0.6 message", Kind: KindDecision})
-	if err != nil {
-		t.Fatalf("post pi-v2-ui: %v", err)
-	}
-	if _, err := store.PostMessage(owner, PostInput{Room: "notices", Body: "Legacy notice stays in notices/main"}); err != nil {
-		t.Fatalf("post notices: %v", err)
-	}
-	att, err := store.SaveAttachment(owner, "pi-v2-ui", "old.txt", "text/plain", []byte("old attachment payload"))
-	if err != nil {
-		t.Fatalf("save attachment: %v", err)
-	}
-	old20d := time.Now().UTC().Add(-20 * 24 * time.Hour).Format(time.RFC3339)
-	if _, err := store.db.Exec(`UPDATE attachments SET created_at = ? WHERE id = ?`, old20d, att.ID); err != nil {
-		t.Fatalf("backdate attachment: %v", err)
-	}
-	_ = store.Close()
-
-	ownerTok := "piin_mig_owner_secret_123456"
-	piV2Tok := "piin_mig_piv2_secret_123456"
-	botTok := "piin_mig_bot_secret_123456"
-	if err := WriteTokensAtomic(tokensPath, TokensFile{
-		Tokens: []TokenRecord{
-			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-			{Name: "piv2-agent", Role: RoleAgent, TokenSHA256: HashToken(piV2Tok), Rooms: []string{"pi-v2", "pi-v2-*", "notices:read"}, Perms: []string{PermRead, PermPost, PermBoard}},
-			{Name: "bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"feedback"}, Perms: []string{PermRead, PermPost}},
-		},
-	}); err != nil {
-		t.Fatalf("WriteTokensAtomic: %v", err)
-	}
-
-	// 1. Dry-run reports plan + >14d attachment footprint without modifying DB or tokens.json.
-	dryRep, err := PlanAndApplyV07Migration(dbPath, tokensPath, true)
-	if err != nil {
-		t.Fatalf("dry-run migrate: %v", err)
-	}
-	if !dryRep.DryRun || !dryRep.SeededLobby || dryRep.OldAttachments14d != 1 || dryRep.OldAttachBytes14d != att.SizeBytes {
-		t.Fatalf("unexpected dry-run report: %+v", dryRep)
-	}
-	if dryRep.DBBackup != "" || dryRep.TokensBackup != "" {
-		t.Fatalf("dry-run should not create backup files: %+v", dryRep)
-	}
-
-	// 2. Apply migration with automatic pre-migration backups.
-	rep, err := PlanAndApplyV07Migration(dbPath, tokensPath, false)
-	if err != nil {
-		t.Fatalf("apply migrate: %v", err)
-	}
-	if _, err := os.Stat(rep.DBBackup); err != nil {
-		t.Fatalf("expected DB backup at %s: %v", rep.DBBackup, err)
-	}
-	if _, err := os.Stat(rep.TokensBackup); err != nil {
-		t.Fatalf("expected tokens backup at %s: %v", rep.TokensBackup, err)
-	}
-
-	renameMap := make(map[string]RoomMigrationEntry)
-	for _, r := range rep.Rooms {
-		renameMap[r.OldName] = r
-	}
-	if renameMap["pi"].NewName != "pi/main" || renameMap["pi-v2"].NewName != "pi-v2/main" || renameMap["pi-v2-ui"].NewName != "pi-v2/ui" {
-		t.Fatalf("longest-root migration failed: %+v", renameMap)
-	}
-	if renameMap["notices"].NewName != "notices/main" || !renameMap["notices"].WillArchive {
-		t.Fatalf("expected notices -> archived notices/main, got %+v", renameMap["notices"])
-	}
-
-	// 3. Verify exact-scope ACL translation: bot stays strictly locked to feedback/main (NO feedback/* widening!).
-	auth, err := NewFileAuthenticator(tokensPath)
-	if err != nil {
-		t.Fatalf("load migrated tokens: %v", err)
-	}
-	botP, ok := auth.Authenticate(botTok)
-	if !ok {
-		t.Fatal("bot token failed after migration")
-	}
-	if !slices.Equal(botP.Rooms, []string{"feedback/main"}) || botP.CanAccessRoom("feedback/other") {
-		t.Fatalf("bot ACL must stay strictly scoped to feedback/main without widening, got %+v", botP.Rooms)
-	}
-	piV2P, ok := auth.Authenticate(piV2Tok)
-	if !ok {
-		t.Fatal("piv2-agent token failed after migration")
-	}
-	if !piV2P.CanAccessRoom("pi-v2/main") || !piV2P.CanAccessRoom("pi-v2/ui") || piV2P.CanAccessRoom("pi/main") {
-		t.Fatalf("unexpected piv2-agent room scope after migration: %+v", piV2P.Rooms)
-	}
-	if !piV2P.HasRoomPerm(DefaultLobbyRoom, PermRead) || piV2P.HasRoomPerm(DefaultLobbyRoom, PermPost) {
-		t.Fatalf("notices:read subscriber should carry forward read-only %s:read, got %+v", DefaultLobbyRoom, piV2P.Rooms)
-	}
-	if botP.CanAccessRoom(DefaultLobbyRoom) {
-		t.Fatalf("bot without notices grant must not gain %s access, got %+v", DefaultLobbyRoom, botP.Rooms)
-	}
-
-	// 4. Verify migrated DB via HTTP: legacy single-segment URL resolves via room_aliases + preserves exact message ID!
-	store2, err := OpenStore(StoreOptions{DBPath: dbPath, FilesDir: filesDir})
-	if err != nil {
-		t.Fatalf("reopen migrated store: %v", err)
-	}
-	defer store2.Close()
-	ts := httptest.NewServer(NewHTTPHandler(store2, auth))
-	defer ts.Close()
-
-	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/rooms/pi-v2-ui/messages", nil)
-	req.Header.Set("Authorization", "Bearer "+piV2Tok)
-	resp, err := ts.Client().Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("legacy alias GET /api/rooms/pi-v2-ui/messages failed: err=%v status=%v", err, resp)
-	}
-	var rr ReadResult
-	_ = json.NewDecoder(resp.Body).Decode(&rr)
-	_ = resp.Body.Close()
-	if rr.Room.Name != "pi-v2/ui" || len(rr.Messages) != 1 || rr.Messages[0].ID != mLegacy.ID {
-		t.Fatalf("expected alias lookup to return pi-v2/ui with preserved msg ID %d, got %+v", mLegacy.ID, rr)
-	}
-
-	// Re-running migration on an already-migrated DB is a clean no-op!
-	rep2, err := PlanAndApplyV07Migration(dbPath, tokensPath, false)
-	if err != nil || !rep2.AlreadyV07 {
-		t.Fatalf("expected second migration run to report AlreadyV07, got err=%v rep=%+v", err, rep2)
 	}
 }
 
@@ -644,263 +487,6 @@ func TestV07WaitLargeBacklogBeyond10000(t *testing.T) {
 	}
 	if carolRead != 0 || carolNotified != id10001 {
 		t.Fatalf("carol cursor expected (last_read_id=0, last_notified_id=%d), got (%d, %d)", id10001, carolRead, carolNotified)
-	}
-}
-
-func TestV07MigrateRejectsInvalidLongSlugAndConflicts(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "piin.db")
-	tokensPath := filepath.Join(dir, "tokens.json")
-
-	store, err := OpenStore(StoreOptions{DBPath: dbPath})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	longSlug := strings.Repeat("a", 33) // valid legacy single-segment slug (<=64), invalid as v0.7 project slug (>32)
-	if !ValidRoomName(longSlug) {
-		t.Fatalf("expected 33-char flat slug to be valid legacy room name")
-	}
-	now := nowUTC()
-	if _, err := store.db.Exec(
-		`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, archived_at, created_at) VALUES (?, '', 'long flat room', 'ask-on-major', '', '', 0, '', ?)`,
-		longSlug, now,
-	); err != nil {
-		t.Fatalf("insert long legacy room: %v", err)
-	}
-	_ = store.Close()
-
-	ownerTok, _ := GenerateToken()
-	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
-		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-	}}); err != nil {
-		t.Fatalf("write tokens: %v", err)
-	}
-
-	// Both dry-run and apply MUST reject the invalid >32-char derived project slug cleanly with ErrConflict and zero mutation.
-	for _, dryRun := range []bool{true, false} {
-		rep, err := PlanAndApplyV07Migration(dbPath, tokensPath, dryRun)
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("dryRun=%v expected ErrConflict for 33-char unprojected room, got err=%v rep=%+v", dryRun, err, rep)
-		}
-		if len(rep.Conflicts) == 0 || !strings.Contains(rep.Conflicts[0], longSlug+"/main") {
-			t.Fatalf("dryRun=%v expected conflict detailing %s/main, got %+v", dryRun, longSlug, rep.Conflicts)
-		}
-		if rep.DBBackup != "" || rep.TokensBackup != "" {
-			t.Fatalf("dryRun=%v must not create backups or mutate files when conflicts exist, got %+v", dryRun, rep)
-		}
-	}
-}
-
-func TestV07OnlineAdminMigrateEndpoint(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "piin.db")
-	tokensPath := filepath.Join(dir, "tokens.json")
-
-	store, err := OpenStore(StoreOptions{DBPath: dbPath})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer store.Close()
-
-	now := nowUTC()
-	for _, r := range []struct{ name, project string }{
-		{"piin", "Piin"},
-		{"piin-website", "Piin"},
-		{"notices", ""},
-	} {
-		if _, err := store.db.Exec(
-			`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, archived_at, created_at) VALUES (?, ?, '', 'ask-on-major', '', '', 0, '', ?)`,
-			r.name, r.project, now,
-		); err != nil {
-			t.Fatalf("seed legacy room %s: %v", r.name, err)
-		}
-	}
-
-	ownerTok := "piin_online_owner_secret_123456"
-	agentTok := "piin_online_agent_secret_123456"
-	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
-		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-		{Name: "piin-agent", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piin", "piin-*", "notices:read"}, Perms: []string{PermRead, PermPost, PermBoard}},
-	}}); err != nil {
-		t.Fatalf("WriteTokensAtomic: %v", err)
-	}
-	auth, err := NewFileAuthenticator(tokensPath)
-	if err != nil {
-		t.Fatalf("NewFileAuthenticator: %v", err)
-	}
-	ts := httptest.NewServer(NewHTTPHandler(store, auth))
-	defer ts.Close()
-
-	postMig := func(tok, body string) *http.Response {
-		t.Helper()
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/migrate-v07", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := ts.Client().Do(req)
-		if err != nil {
-			t.Fatalf("POST /api/admin/migrate-v07: %v", err)
-		}
-		return resp
-	}
-
-	// Non-admin rejected (403).
-	resp := postMig(agentTok, `{"dry_run":true}`)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-admin migrate-v07, got %d", resp.StatusCode)
-	}
-
-	// Dry-run succeeds with plan and zero backup files.
-	resp = postMig(ownerTok, `{"dry_run":true}`)
-	var dryRep V07MigrationReport
-	_ = json.NewDecoder(resp.Body).Decode(&dryRep)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !dryRep.DryRun || !dryRep.SeededLobby || dryRep.DBBackup != "" {
-		t.Fatalf("unexpected dry-run response: status=%d rep=%+v", resp.StatusCode, dryRep)
-	}
-
-	// Online apply succeeds, creates backups, migrates rooms, and hot-reloads tokens immediately!
-	resp = postMig(ownerTok, `{"dry_run":false}`)
-	var applyRep V07MigrationReport
-	_ = json.NewDecoder(resp.Body).Decode(&applyRep)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || applyRep.DryRun || applyRep.DBBackup == "" || applyRep.TokensBackup == "" {
-		t.Fatalf("unexpected apply response: status=%d rep=%+v", resp.StatusCode, applyRep)
-	}
-
-	// Agent immediately has read-only access to boa/main and write access to piin/website via hot-reloaded auth!
-	p, ok := auth.Authenticate(agentTok)
-	if !ok {
-		t.Fatal("agent token invalid after hot reload")
-	}
-	if !p.HasRoomPerm("piin/website", PermPost) || !p.HasRoomPerm(DefaultLobbyRoom, PermRead) || p.HasRoomPerm(DefaultLobbyRoom, PermPost) {
-		t.Fatalf("unexpected hot-reloaded agent permissions: %+v", p.Rooms)
-	}
-}
-
-func TestV072LiveWaitResetAcrossOnlineMigration(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "piin.db")
-	tokensPath := filepath.Join(dir, "tokens.json")
-
-	store, err := OpenStore(StoreOptions{DBPath: dbPath})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer store.Close()
-
-	now := nowUTC()
-	for _, r := range []struct{ name, project string }{
-		{"piin", "Piin"},
-		{"notices", ""},
-	} {
-		if _, err := store.db.Exec(
-			`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, archived_at, created_at) VALUES (?, ?, '', 'ask-on-major', '', '', 0, '', ?)`,
-			r.name, r.project, now,
-		); err != nil {
-			t.Fatalf("seed legacy room %s: %v", r.name, err)
-		}
-	}
-
-	ownerTok := "piin_v072_mig_owner_123456"
-	agentTok := "piin_v072_mig_agent_123456"
-	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
-		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-		{Name: "piin-agent", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piin", "piin-*", "notices:read"}, Perms: []string{PermRead, PermPost, PermBoard}},
-	}}); err != nil {
-		t.Fatalf("WriteTokensAtomic: %v", err)
-	}
-	auth, err := NewFileAuthenticator(tokensPath)
-	if err != nil {
-		t.Fatalf("NewFileAuthenticator: %v", err)
-	}
-	ts := httptest.NewServer(NewHTTPHandler(store, auth))
-	defer ts.Close()
-
-	// 1. Agent opens blocking /api/wait on legacy flat room `scope=piin` BEFORE migration.
-	waitDone := make(chan WaitResult, 1)
-	go func() {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piin&timeout=10", nil)
-		req.Header.Set("Authorization", "Bearer "+agentTok)
-		resp, err := ts.Client().Do(req)
-		if err != nil {
-			waitDone <- WaitResult{}
-			return
-		}
-		defer resp.Body.Close()
-		var res WaitResult
-		_ = json.NewDecoder(resp.Body).Decode(&res)
-		waitDone <- res
-	}()
-
-	// Wait until agent is actively listening in legacy `piin`.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !store.IsListeningInRoom("piin-agent", "piin") {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !store.IsListeningInRoom("piin-agent", "piin") {
-		t.Fatal("expected piin-agent to be listening in legacy piin before migration")
-	}
-
-	// 2. Admin runs online migration -> MUST immediately signal Reset on open /api/wait!
-	migReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/migrate-v07", strings.NewReader(`{"dry_run":false}`))
-	migReq.Header.Set("Authorization", "Bearer "+ownerTok)
-	migReq.Header.Set("Content-Type", "application/json")
-	migResp, err := ts.Client().Do(migReq)
-	if err != nil || migResp.StatusCode != http.StatusOK {
-		t.Fatalf("online migrate-v07 failed: err=%v resp=%v", err, migResp)
-	}
-	_ = migResp.Body.Close()
-
-	select {
-	case res := <-waitDone:
-		if !res.Reset || res.TimedOut || len(res.Messages) != 0 {
-			t.Fatalf("expected open wait to exit immediately with Reset=true and 0 msgs, got %+v", res)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("open wait hung across online migration instead of resetting")
-	}
-
-	// 3. Reconnecting with the SAME legacy `scope=piin` resolves to `piin/main` + `boa/main` and wakes on @mention & @all!
-	reconnDone := make(chan WaitResult, 1)
-	go func() {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/wait?scope=piin&timeout=5", nil)
-		req.Header.Set("Authorization", "Bearer "+agentTok)
-		resp, err := ts.Client().Do(req)
-		if err != nil {
-			reconnDone <- WaitResult{}
-			return
-		}
-		defer resp.Body.Close()
-		var res WaitResult
-		_ = json.NewDecoder(resp.Body).Decode(&res)
-		reconnDone <- res
-	}()
-
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !store.IsListeningInRoom("piin-agent", "piin/main") {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !store.IsListeningInRoom("piin-agent", "piin/main") || !store.IsListeningInRoom("piin-agent", DefaultLobbyRoom) {
-		t.Fatal("expected reconnected piin-agent to listen in both piin/main and boa/main")
-	}
-
-	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/rooms/piin/main/messages", strings.NewReader(`{"body":"@piin-agent migrated ping"}`))
-	postReq.Header.Set("Authorization", "Bearer "+ownerTok)
-	postReq.Header.Set("Content-Type", "application/json")
-	postResp, err := ts.Client().Do(postReq)
-	if err != nil || postResp.StatusCode != http.StatusCreated {
-		t.Fatalf("post to piin/main failed: err=%v resp=%v", err, postResp)
-	}
-	_ = postResp.Body.Close()
-
-	select {
-	case res := <-reconnDone:
-		if res.TimedOut || len(res.Messages) != 1 || res.Messages[0].Room != "piin/main" {
-			t.Fatalf("expected reconnected wait to deliver piin/main mention, got %+v", res)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("reconnected wait missed mention in migrated piin/main")
 	}
 }
 
@@ -1065,44 +651,6 @@ func TestV072WaitNeverAdvancesLastReadIDAndSmartToAll(t *testing.T) {
 	}
 }
 
-func TestV072WildcardScopeIncludesBoaMainAndDeleteRoomCleansAlias(t *testing.T) {
-	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
-	defer store.Close()
-
-	globalAgent := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
-	if _, err := store.CreateOrUpdateRoom(globalAgent, RoomUpsertInput{Name: "piin/main"}); err != nil {
-		t.Fatalf("create piin/main: %v", err)
-	}
-	if _, err := store.CreateOrUpdateRoom(globalAgent, RoomUpsertInput{Name: DefaultLobbyRoom}); err != nil {
-		t.Fatalf("create boa/main: %v", err)
-	}
-
-	// Default project scope for "*" principal includes boa/main so @all announcements are never missed.
-	scoped, err := store.ResolveWaitPatterns(globalAgent, nil, "piin/main")
-	if err != nil || !slices.Contains(scoped, "piin/*") || !slices.Contains(scoped, DefaultLobbyRoom) {
-		t.Fatalf("expected wildcard scope to include piin/* and %s, got err=%v pats=%+v", DefaultLobbyRoom, err, scoped)
-	}
-	// Explicit rooms remain strictly limited to caller's selection.
-	strict, err := store.ResolveWaitPatterns(globalAgent, []string{"piin/main"}, "")
-	if err != nil || !slices.Equal(strict, []string{"piin/main"}) {
-		t.Fatalf("expected explicit rooms to stay strictly [piin/main], got err=%v pats=%+v", err, strict)
-	}
-
-	// DeleteRoom cleans up dangling room_aliases rows.
-	if _, err := store.db.Exec(`INSERT INTO room_aliases (old_name, new_name, created_at) VALUES ('piin', 'piin/main', ?)`, nowUTC()); err != nil {
-		t.Fatalf("insert alias: %v", err)
-	}
-	if err := store.DeleteRoom(globalAgent, "piin/main"); err != nil {
-		t.Fatalf("DeleteRoom: %v", err)
-	}
-	if resolved := store.ResolveRoomAlias("piin"); resolved != "piin" {
-		t.Fatalf("expected deleted room's alias to be removed, still resolved to %q", resolved)
-	}
-}
-
 func TestV072PostAndCloseNeverSkipConcurrentUnread(t *testing.T) {
 	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
 	if err != nil {
@@ -1207,7 +755,7 @@ func TestV072PostAndCloseNeverSkipConcurrentUnread(t *testing.T) {
 	}
 }
 
-func TestV08SlackWaitGlobalMentionFocusStrictAndCodeSafeMentions(t *testing.T) {
+func TestV08SlackWaitGlobalMentionFocusAndCodeSafeMentions(t *testing.T) {
 	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -1286,19 +834,5 @@ func TestV08SlackWaitGlobalMentionFocusStrictAndCodeSafeMentions(t *testing.T) {
 	})
 	if err != nil || wFocusHit.TimedOut || len(wFocusHit.Messages) != 1 || wFocusHit.Messages[0].ID != focusMsg.ID {
 		t.Fatalf("expected focus room chat to wake mode=all, got err=%v res=%+v", err, wFocusHit)
-	}
-
-	// 4. Strict=true strictly mutes even @antigravity outside focus room.
-	if _, err := store.PostMessage(astrbot, PostInput{Room: "piik/feedback", Body: "@antigravity strict-muted ping"}); err != nil {
-		t.Fatalf("post strict-muted ping: %v", err)
-	}
-	wStrict, err := store.WaitForMessagesWithOptions(context.Background(), antigravity, WaitOptions{
-		Rooms:   []string{"piin/main"},
-		Strict:  true,
-		Mode:    WaitModeSmart,
-		Timeout: 100 * time.Millisecond,
-	})
-	if err != nil || !wStrict.TimedOut || len(wStrict.Messages) != 0 {
-		t.Fatalf("expected Strict=true to mute @mention outside focus room, got err=%v res=%+v", err, wStrict)
 	}
 }

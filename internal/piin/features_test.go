@@ -48,8 +48,8 @@ CREATE TABLE messages (
 	resolved_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
-INSERT INTO rooms (name, topic, autonomy, board, board_rev, created_at) VALUES ('bod', 'old topic', 'ask-on-major', '# old', 1, '2026-01-01T00:00:00Z');
-INSERT INTO messages (room, author, kind, body, created_at) VALUES ('bod', 'owner', 'chat', 'legacy message', '2026-01-01T00:00:01Z');
+INSERT INTO rooms (name, topic, autonomy, board, board_rev, created_at) VALUES ('boa/main', 'old topic', 'ask-on-major', '# old', 1, '2026-01-01T00:00:00Z');
+INSERT INTO messages (room, author, kind, body, created_at) VALUES ('boa/main', 'owner', 'chat', 'legacy message', '2026-01-01T00:00:01Z');
 `)
 	_ = rawDB.Close()
 	if err != nil {
@@ -63,7 +63,7 @@ INSERT INTO messages (room, author, kind, body, created_at) VALUES ('bod', 'owne
 	defer store.Close()
 
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
-	res, err := store.ReadRoom(owner, "bod", ReadOptions{Latest: true, Limit: 20})
+	res, err := store.ReadRoom(owner, "boa/main", ReadOptions{Latest: true, Limit: 20})
 	if err != nil {
 		t.Fatalf("ReadRoom after migration: %v", err)
 	}
@@ -75,7 +75,7 @@ INSERT INTO messages (room, author, kind, body, created_at) VALUES ('bod', 'owne
 	proj := "Piin"
 	mode := "via-lead"
 	lead := "antigravity"
-	updated, err := store.UpdateRoomSettings(owner, "bod", nil, &mode, &lead, &proj)
+	updated, err := store.UpdateRoomSettings(owner, "boa/main", nil, &mode, &lead, &proj)
 	if err != nil {
 		t.Fatalf("UpdateRoomSettings after migration: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 
 	// 1. Create a room with project + legacy "via-lead" alias + lead_agent (leading @ normalized; autonomy canonicalizes to ask-on-major).
 	code, raw := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
-		"name":       "piik-dev",
+		"name":       "piik/dev",
 		"project":    "Piik",
 		"topic":      "Piik 3.0 release",
 		"autonomy":   "via-lead",
@@ -171,19 +171,19 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	}
 
 	// 2. Non-admin cannot change lead_agent or autonomy.
-	code, _ = reqJSON(http.MethodPatch, "/api/rooms/piik-dev", codexTok, map[string]any{"lead_agent": "codex"})
+	code, _ = reqJSON(http.MethodPatch, "/api/rooms/piik/dev", codexTok, map[string]any{"lead_agent": "codex"})
 	if code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin lead_agent change, got %d", code)
 	}
 
 	// 3. Post 3 messages: codex chat, claude decision, codex ask_human.
-	_, raw1 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", codexTok, map[string]any{"body": "draft @claude"})
+	_, raw1 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", codexTok, map[string]any{"body": "draft @claude"})
 	var m1 Message
 	_ = json.Unmarshal(raw1, &m1)
-	_, raw2 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", claudeTok, map[string]any{"body": "agreed architecture", "kind": "decision"})
+	_, raw2 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", claudeTok, map[string]any{"body": "agreed architecture", "kind": "decision"})
 	var m2 Message
 	_ = json.Unmarshal(raw2, &m2)
-	_, raw3 := reqJSON(http.MethodPost, "/api/rooms/piik-dev/messages", codexTok, map[string]any{"body": "need check", "kind": "ask_human"})
+	_, raw3 := reqJSON(http.MethodPost, "/api/rooms/piik/dev/messages", codexTok, map[string]any{"body": "need check", "kind": "ask_human"})
 	var m3 Message
 	_ = json.Unmarshal(raw3, &m3)
 
@@ -223,15 +223,15 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	}
 
 	// 7. Non-admin cannot clear room; owner clear with keep_decisions=1 keeps only m2 and preserves board.
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages?keep_decisions=1", codexTok, nil)
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages?keep_decisions=1", codexTok, nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin clear room, got %d", code)
 	}
-	code, rawClear := reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages?keep_decisions=1", ownerTok, nil)
+	code, rawClear := reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages?keep_decisions=1", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("clear keep_decisions failed: %d %s", code, rawClear)
 	}
-	_, rawMsgs := reqJSON(http.MethodGet, "/api/rooms/piik-dev/messages?latest=1&limit=20", ownerTok, nil)
+	_, rawMsgs := reqJSON(http.MethodGet, "/api/rooms/piik/dev/messages?latest=1&limit=20", ownerTok, nil)
 	var readResp ReadResult
 	_ = json.Unmarshal(rawMsgs, &readResp)
 	if len(readResp.Messages) != 1 || readResp.Messages[0].ID != m2.ID || readResp.Room.Board != "# Piik Board" {
@@ -239,11 +239,11 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 	}
 
 	// 8. Full room clear removes remaining decision too, still preserving board.
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik-dev/messages", ownerTok, nil)
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/piik/dev/messages", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("full clear failed: %d", code)
 	}
-	_, rawMsgs = reqJSON(http.MethodGet, "/api/rooms/piik-dev/messages?latest=1&limit=20", ownerTok, nil)
+	_, rawMsgs = reqJSON(http.MethodGet, "/api/rooms/piik/dev/messages?latest=1&limit=20", ownerTok, nil)
 	_ = json.Unmarshal(rawMsgs, &readResp)
 	if len(readResp.Messages) != 0 || readResp.Room.Board != "# Piik Board" {
 		t.Fatalf("expected 0 messages + intact board after full clear, got %+v", readResp)
@@ -266,47 +266,47 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatal("expected OnRestart hook to fire after successful self-update")
 	}
 
-	// 10. Prefixed sub-rooms auto-inherit parent project, autonomy, and orthogonal lead_agent; admin can delete obsolete sub-rooms.
-	// Create parent room `uav` with project="UAV_MOT", autonomy="autonomous", lead_agent="claude".
+	// 10. Sub-rooms auto-inherit parent project, autonomy, and orthogonal lead_agent; admin can delete obsolete sub-rooms.
+	// Create parent room `uav/main` with project="UAV_MOT", autonomy="autonomous", lead_agent="claude".
 	code, _ = reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{
-		"name":       "uav",
+		"name":       "uav/main",
 		"project":    "UAV_MOT",
 		"autonomy":   "autonomous",
 		"lead_agent": "claude",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("create parent room uav failed: %d", code)
+		t.Fatalf("create parent room uav/main failed: %d", code)
 	}
-	// Non-admin agent posts directly to prefixed sub-room `uav-bod` (auto-created!).
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/uav-bod/messages", codexTok, map[string]any{
+	// Non-admin agent posts directly to sub-room `uav/bod` (auto-created!).
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/uav/bod/messages", codexTok, map[string]any{
 		"body": "Starting project BoD discussion",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("agent post to uav-bod failed: %d", code)
+		t.Fatalf("agent post to uav/bod failed: %d", code)
 	}
-	_, rawSub := reqJSON(http.MethodGet, "/api/rooms/uav-bod/messages?latest=1&limit=10", ownerTok, nil)
+	_, rawSub := reqJSON(http.MethodGet, "/api/rooms/uav/bod/messages?latest=1&limit=10", ownerTok, nil)
 	var subRead ReadResult
 	_ = json.Unmarshal(rawSub, &subRead)
 	if subRead.Room.Project != "UAV_MOT" || subRead.Room.Autonomy != AutonomyAutonomous || subRead.Room.LeadAgent != "claude" {
-		t.Fatalf("expected sub-room uav-bod to inherit project/autonomy/lead_agent from uav, got %+v", subRead.Room)
+		t.Fatalf("expected sub-room uav/bod to inherit project/autonomy/lead_agent from uav/main, got %+v", subRead.Room)
 	}
 
 	// Non-admin cannot delete a room; admin can delete obsolete sub-room cleanly.
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav-bod", codexTok, nil)
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav/bod", codexTok, nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin DELETE room, got %d", code)
 	}
-	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav-bod", ownerTok, nil)
+	code, _ = reqJSON(http.MethodDelete, "/api/rooms/uav/bod", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("expected 200 for admin DELETE room, got %d", code)
 	}
-	code, _ = reqJSON(http.MethodGet, "/api/rooms/uav-bod/messages?latest=1&limit=10", ownerTok, nil)
+	code, _ = reqJSON(http.MethodGet, "/api/rooms/uav/bod/messages?latest=1&limit=10", ownerTok, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("expected 404 after DELETE room, got %d", code)
 	}
 
 	// 11. Search API (case-insensitive, kind filter, strict ACL) and REST /api/wait.
-	reqJSON(http.MethodPost, "/api/rooms/uav/messages", codexTok, map[string]any{
+	reqJSON(http.MethodPost, "/api/rooms/uav/main/messages", codexTok, map[string]any{
 		"body": "Decision: adopt SQLite WAL with 64MiB cap",
 		"kind": "decision",
 	})
@@ -318,12 +318,12 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		Messages []Message `json:"messages"`
 	}
 	_ = json.Unmarshal(rawSearch, &searchResp)
-	if len(searchResp.Messages) != 1 || searchResp.Messages[0].Room != "uav" {
+	if len(searchResp.Messages) != 1 || searchResp.Messages[0].Room != "uav/main" {
 		t.Fatalf("unexpected search results: %+v", searchResp)
 	}
 
 	// REST /api/wait with mode=all returns unread message for owner immediately and advances cursor.
-	code, rawWait := reqJSON(http.MethodGet, "/api/wait?rooms=uav&mode=all&timeout=1", ownerTok, nil)
+	code, rawWait := reqJSON(http.MethodGet, "/api/wait?rooms=uav/main&mode=all&timeout=1", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("wait failed: %d %s", code, rawWait)
 	}
@@ -345,26 +345,26 @@ func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
 	agent := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
 
-	// 1. Underscore in room slug (`uav_mot-bod`) must NOT wildcard-match `uavXmot-sub` via SQLite LIKE.
+	// 1. Underscore in project slug (`uav_mot/bod`) must NOT wildcard-match `uavxmot/main` via SQLite LIKE.
 	projOther := "UAV_OTHER"
 	topicOther := "Other"
 	autoOther := AutonomyHandsOn
-	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "uavXmot-sub", Topic: &topicOther, Project: &projOther, Autonomy: &autoOther}); err != nil {
-		t.Fatalf("create uavXmot-sub: %v", err)
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "uavxmot/main", Topic: &topicOther, Project: &projOther, Autonomy: &autoOther}); err != nil {
+		t.Fatalf("create uavxmot/main: %v", err)
 	}
-	if _, err := store.PostMessage(agent, PostInput{Room: "uav_mot-bod", Body: "Isolated room with underscore", Kind: KindChat}); err != nil {
-		t.Fatalf("post to uav_mot-bod: %v", err)
+	if _, err := store.PostMessage(agent, PostInput{Room: "uav_mot/bod", Body: "Isolated room with underscore", Kind: KindChat}); err != nil {
+		t.Fatalf("post to uav_mot/bod: %v", err)
 	}
-	res, err := store.ReadRoom(owner, "uav_mot-bod", ReadOptions{Latest: true, Limit: 10})
+	res, err := store.ReadRoom(owner, "uav_mot/bod", ReadOptions{Latest: true, Limit: 10})
 	if err != nil {
-		t.Fatalf("read uav_mot-bod: %v", err)
+		t.Fatalf("read uav_mot/bod: %v", err)
 	}
-	if res.Room.Project != "" || res.Room.Autonomy != AutonomyAskOnMajor {
-		t.Fatalf("underscore wildcard leaked project/autonomy from uavXmot-sub into uav_mot-bod: %+v", res.Room)
+	if res.Room.Project == "UAV_OTHER" || res.Room.Autonomy != AutonomyAskOnMajor {
+		t.Fatalf("underscore wildcard leaked project/autonomy from uavxmot/main into uav_mot/bod: %+v", res.Room)
 	}
 
 	// 2. DeleteRoom immediately removes disk attachment files; Prune also sweeps unindexed dangling f_* files.
-	att, err := store.SaveAttachment(agent, "uav_mot-bod", "spec.txt", "text/plain", []byte("attachment payload"))
+	att, err := store.SaveAttachment(agent, "uav_mot/bod", "spec.txt", "text/plain", []byte("attachment payload"))
 	if err != nil {
 		t.Fatalf("SaveAttachment: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
 	if _, err := os.Stat(attDiskPath); err != nil {
 		t.Fatalf("expected attachment file on disk: %v", err)
 	}
-	if err := store.DeleteRoom(owner, "uav_mot-bod"); err != nil {
+	if err := store.DeleteRoom(owner, "uav_mot/bod"); err != nil {
 		t.Fatalf("DeleteRoom: %v", err)
 	}
 	if _, err := os.Stat(attDiskPath); !os.IsNotExist(err) {
@@ -398,28 +398,28 @@ func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
 	// 3. Codex repro #38: parent project rename must take precedence over older sibling sub-rooms.
 	projFirst := "First"
 	projSecond := "Second"
-	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample", Project: &projFirst}); err != nil {
-		t.Fatalf("create sample: %v", err)
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample/main", Project: &projFirst}); err != nil {
+		t.Fatalf("create sample/main: %v", err)
 	}
-	if _, err := store.PostMessage(agent, PostInput{Room: "sample-ui-docs", Body: "docs", Kind: KindChat}); err != nil {
-		t.Fatalf("post sample-ui-docs: %v", err)
+	if _, err := store.PostMessage(agent, PostInput{Room: "sample/docs", Body: "docs", Kind: KindChat}); err != nil {
+		t.Fatalf("post sample/docs: %v", err)
 	}
-	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample", Project: &projSecond}); err != nil {
-		t.Fatalf("rename sample project: %v", err)
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "sample/main", Project: &projSecond}); err != nil {
+		t.Fatalf("rename sample/main project: %v", err)
 	}
-	if _, err := store.PostMessage(agent, PostInput{Room: "sample-ui-tests", Body: "tests", Kind: KindChat}); err != nil {
-		t.Fatalf("post sample-ui-tests: %v", err)
+	if _, err := store.PostMessage(agent, PostInput{Room: "sample/tests", Body: "tests", Kind: KindChat}); err != nil {
+		t.Fatalf("post sample/tests: %v", err)
 	}
-	testsRoom, err := store.ReadRoom(owner, "sample-ui-tests", ReadOptions{Latest: true, Limit: 5})
+	testsRoom, err := store.ReadRoom(owner, "sample/tests", ReadOptions{Latest: true, Limit: 5})
 	if err != nil {
-		t.Fatalf("read sample-ui-tests: %v", err)
+		t.Fatalf("read sample/tests: %v", err)
 	}
 	if testsRoom.Room.Project != "Second" {
-		t.Fatalf("expected sample-ui-tests to inherit renamed parent project 'Second', got %q", testsRoom.Room.Project)
+		t.Fatalf("expected sample/tests to inherit renamed parent project 'Second', got %q", testsRoom.Room.Project)
 	}
 
-	// 4. Scoped presence isolation: uav-scoped wildcard listener must NOT appear in sample's ActiveAgents.
-	uavAgent := &Principal{Name: "uav-agent", Role: RoleAgent, Rooms: []string{"uav", "uav-*"}, Perms: []string{PermRead, PermPost}}
+	// 4. Scoped presence isolation: uav-scoped wildcard listener must NOT appear in sample/main's ActiveAgents.
+	uavAgent := &Principal{Name: "uav-agent", Role: RoleAgent, Rooms: []string{"uav/*"}, Perms: []string{PermRead, PermPost}}
 	sub := store.Subscribe(uavAgent, nil, true, false)
 	defer sub.Cancel()
 	roomsList, err := store.ListRooms(owner)
@@ -427,10 +427,10 @@ func TestSubroomUnderscoreLiteralAndDeleteRoomAttachmentCleanup(t *testing.T) {
 		t.Fatalf("ListRooms: %v", err)
 	}
 	for _, r := range roomsList {
-		if r.Name == "sample" {
+		if r.Name == "sample/main" {
 			for _, a := range r.ActiveAgents {
 				if a.Name == "uav-agent" {
-					t.Fatalf("uav-scoped listener leaked into #sample ActiveAgents: %+v", r.ActiveAgents)
+					t.Fatalf("uav-scoped listener leaked into #sample/main ActiveAgents: %+v", r.ActiveAgents)
 				}
 			}
 		}
@@ -452,8 +452,8 @@ func TestPerRoomReadOnlyACLAndBulkGrantRoomAPI(t *testing.T) {
 	if err := WriteTokensAtomic(tokensPath, TokensFile{
 		Tokens: []TokenRecord{
 			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-			{Name: "piik-claude", Role: RoleAgent, TokenSHA256: HashToken(piikTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{PermRead, PermPost, PermBoard}},
-			{Name: "feedback-bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"feedback"}, Perms: []string{PermRead, PermPost}},
+			{Name: "piik-claude", Role: RoleAgent, TokenSHA256: HashToken(piikTok), Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+			{Name: "feedback-bot", Role: RoleAgent, TokenSHA256: HashToken(botTok), Rooms: []string{"support/feedback"}, Perms: []string{PermRead, PermPost}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -489,36 +489,36 @@ func TestPerRoomReadOnlyACLAndBulkGrantRoomAPI(t *testing.T) {
 		return resp.StatusCode, buf.Bytes()
 	}
 
-	// Owner creates #notices and posts an @all announcement.
-	code, _ := reqJSON(http.MethodPost, "/api/rooms/notices/messages", ownerTok, map[string]any{
-		"body": "@all Server upgraded to v0.3.1 — run piin update && piin skill",
+	// Owner creates #boa/main and posts an @all announcement.
+	code, _ := reqJSON(http.MethodPost, "/api/rooms/boa/main/messages", ownerTok, map[string]any{
+		"body": "@all Server upgraded to v0.8.1 — run piin update && piin guide",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("owner post to #notices failed: %d", code)
+		t.Fatalf("owner post to #boa/main failed: %d", code)
 	}
 
-	// Before bulk grant, piik-claude and feedback-bot cannot read #notices.
-	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
+	// Before bulk grant, piik-claude and feedback-bot cannot read #boa/main.
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
 		t.Fatalf("expected 403 before grant for piik-claude, got %d", code)
 	}
 
-	// Owner bulk-grants `notices:read` ONLY to piik-claude (not feedback-bot); non-admin is rejected.
+	// Owner bulk-grants `boa/main:read` ONLY to piik-claude (not feedback-bot); non-admin is rejected.
 	if code, _ := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", piikTok, map[string]any{
-		"room": "notices", "mode": "read", "principals": []string{"piik-claude"},
+		"room": "boa/main", "mode": "read", "principals": []string{"piik-claude"},
 	}); code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin bulk grant, got %d", code)
 	}
 	code, grantRaw := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", ownerTok, map[string]any{
-		"room": "notices", "mode": "read", "principals": []string{"piik-claude", "owner"},
+		"room": "boa/main", "mode": "read", "principals": []string{"piik-claude", "owner"},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("bulk grant failed: %d %s", code, grantRaw)
 	}
 
-	// piik-claude can now READ #notices (and gets can_post=false, can_board=false) and sees read_only=true in /api/rooms.
-	code, msgRaw := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil)
+	// piik-claude can now READ #boa/main (and gets can_post=false, can_board=false).
+	code, msgRaw := reqJSON(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", piikTok, nil)
 	if code != http.StatusOK {
-		t.Fatalf("expected 200 reading #notices after :read grant, got %d %s", code, msgRaw)
+		t.Fatalf("expected 200 reading #boa/main after :read grant, got %d %s", code, msgRaw)
 	}
 	var readResp struct {
 		CanPost  bool      `json:"can_post"`
@@ -530,36 +530,36 @@ func TestPerRoomReadOnlyACLAndBulkGrantRoomAPI(t *testing.T) {
 		t.Fatalf("expected can_post=false can_board=false and 1 message, got %+v", readResp)
 	}
 
-	// piik-claude CANNOT post, edit board, or upload to #notices (403!), while still able to post in #piik!
-	if code, _ := reqJSON(http.MethodPost, "/api/rooms/notices/messages", piikTok, map[string]any{"body": "hijack"}); code != http.StatusForbidden {
-		t.Fatalf("expected 403 posting to read-only #notices, got %d", code)
+	// piik-claude CANNOT post, edit board, or upload to #boa/main (403!), while still able to post in #piik/main!
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms/boa/main/messages", piikTok, map[string]any{"body": "hijack"}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 posting to read-only #boa/main, got %d", code)
 	}
-	if code, _ := reqJSON(http.MethodPut, "/api/rooms/notices/board", piikTok, map[string]any{"content": "hijack", "expected_rev": 0}); code != http.StatusForbidden {
-		t.Fatalf("expected 403 editing board on read-only #notices, got %d", code)
+	if code, _ := reqJSON(http.MethodPut, "/api/rooms/boa/main/board", piikTok, map[string]any{"content": "hijack", "expected_rev": 0}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 editing board on read-only #boa/main, got %d", code)
 	}
-	if code, _ := reqJSON(http.MethodPost, "/api/rooms/piik/messages", piikTok, map[string]any{"body": "piik normal post"}); code != http.StatusCreated {
-		t.Fatalf("expected 201 posting to writable #piik, got %d", code)
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", piikTok, map[string]any{"body": "piik normal post"}); code != http.StatusCreated {
+		t.Fatalf("expected 201 posting to writable #piik/main, got %d", code)
 	}
-	// feedback-bot remains completely isolated from #notices.
-	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", botTok, nil); code != http.StatusForbidden {
-		t.Fatalf("expected feedback-bot to remain 403 on #notices, got %d", code)
+	// feedback-bot remains completely isolated from #boa/main.
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", botTok, nil); code != http.StatusForbidden {
+		t.Fatalf("expected feedback-bot to remain 403 on #boa/main, got %d", code)
 	}
 
-	// Invalid grant suffix like `notices:ro` must fail validation loudly.
+	// Invalid grant suffix like `boa/main:ro` must fail validation loudly.
 	if code, _ := reqJSON(http.MethodPatch, "/api/admin/tokens/piik-claude", ownerTok, map[string]any{
-		"rooms": []string{"piik", "notices:ro"},
+		"rooms": []string{"piik/*", "boa/main:ro"},
 	}); code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid :ro room suffix, got %d", code)
 	}
 
-	// Revoking #notices removes access cleanly without affecting #piik.
+	// Revoking #boa/main removes access cleanly without affecting #piik/main.
 	if code, raw := reqJSON(http.MethodPost, "/api/admin/tokens/grant-room", ownerTok, map[string]any{
-		"room": "notices", "mode": "revoke", "principals": []string{"piik-claude"},
+		"room": "boa/main", "mode": "revoke", "principals": []string{"piik-claude"},
 	}); code != http.StatusOK {
 		t.Fatalf("bulk revoke failed: %d %s", code, raw)
 	}
-	if code, _ := reqJSON(http.MethodGet, "/api/rooms/notices/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
-		t.Fatalf("expected 403 after revoking #notices, got %d", code)
+	if code, _ := reqJSON(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", piikTok, nil); code != http.StatusForbidden {
+		t.Fatalf("expected 403 after revoking #boa/main, got %d", code)
 	}
 }
 
@@ -577,7 +577,7 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 	if err := WriteTokensAtomic(tokensPath, TokensFile{
 		Tokens: []TokenRecord{
 			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-			{Name: "exactx", Role: RoleAgent, TokenSHA256: HashToken(exactXTok), Rooms: []string{"piik-x"}, Perms: []string{PermRead, PermPost}},
+			{Name: "exactx", Role: RoleAgent, TokenSHA256: HashToken(exactXTok), Rooms: []string{"piik/x"}, Perms: []string{PermRead, PermPost}},
 		},
 	}); err != nil {
 		t.Fatalf("WriteTokensAtomic: %v", err)
@@ -587,13 +587,13 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 		t.Fatalf("NewFileAuthenticator: %v", err)
 	}
 
-	// Exact grant "piik-x" must NEVER satisfy "piik-*" subscription pattern!
+	// Exact grant "piik/x" must NEVER satisfy "piik/*" subscription pattern!
 	exactP, ok := auth.Authenticate(exactXTok)
 	if !ok {
 		t.Fatal("authenticate exactx failed")
 	}
-	if exactP.CanSubscribeRoomPattern("piik-*") {
-		t.Fatal("exact grant piik-x wrongly permitted piik-* pattern subscription")
+	if exactP.CanSubscribeRoomPattern("piik/*") {
+		t.Fatal("exact grant piik/x wrongly permitted piik/* pattern subscription")
 	}
 
 	srv := httptest.NewServer(NewHTTPHandler(store, auth))
@@ -620,15 +620,15 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 		return resp.StatusCode, out.Bytes()
 	}
 
-	// Create parent #piik and child #piik-bod via idempotent POST /api/rooms.
-	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "Piik"}); code != http.StatusCreated {
-		t.Fatalf("create piik: %d", code)
+	// Create parent #piik/main and child #piik/bod via idempotent POST /api/rooms.
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik/main", "project": "Piik"}); code != http.StatusCreated {
+		t.Fatalf("create piik/main: %d", code)
 	}
-	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "SHOULD-NOT-OVERWRITE"}); code != http.StatusOK {
-		t.Fatalf("idempotent re-POST piik should return 200, got %d", code)
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik/main", "project": "SHOULD-NOT-OVERWRITE"}); code != http.StatusOK {
+		t.Fatalf("idempotent re-POST piik/main should return 200, got %d", code)
 	}
-	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik-bod"}); code != http.StatusCreated {
-		t.Fatalf("create piik-bod: %d", code)
+	if code, _ := reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik/bod"}); code != http.StatusCreated {
+		t.Fatalf("create piik/bod: %d", code)
 	}
 
 	// Verify /api/rooms returns derived parent + can_board + leans out open_questions by default.
@@ -647,28 +647,28 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 	_ = json.Unmarshal(rawRooms, &roomsPayload)
 	foundBod := false
 	for _, r := range roomsPayload.Rooms {
-		if r.Name == "piik" && r.Project != "Piik" {
+		if r.Name == "piik/main" && r.Project != "Piik" {
 			t.Fatalf("idempotent POST overwrote existing project: %+v", r)
 		}
-		if r.Name == "piik-bod" {
+		if r.Name == "piik/bod" {
 			foundBod = true
-			if r.Parent != "piik" || !r.CanBoard || r.Project != "Piik" {
-				t.Fatalf("unexpected piik-bod summary: %+v", r)
+			if r.Parent != "piik/main" || !r.CanBoard || r.Project != "Piik" {
+				t.Fatalf("unexpected piik/bod summary: %+v", r)
 			}
 		}
 	}
 	if !foundBod {
-		t.Fatal("piik-bod missing from /api/rooms")
+		t.Fatal("piik/bod missing from /api/rooms")
 	}
 
 	// Post 1 decision + 3 chats, verify ?kind=decision returns ONLY the decision.
-	_, rawDec := reqJSON(http.MethodPost, "/api/rooms/piik/messages", ownerTok, map[string]any{"body": "Decided SQLite WAL", "kind": "decision"})
+	_, rawDec := reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", ownerTok, map[string]any{"body": "Decided SQLite WAL", "kind": "decision"})
 	var decMsg Message
 	_ = json.Unmarshal(rawDec, &decMsg)
 	for range 3 {
-		reqJSON(http.MethodPost, "/api/rooms/piik/messages", ownerTok, map[string]any{"body": "chat noise"})
+		reqJSON(http.MethodPost, "/api/rooms/piik/main/messages", ownerTok, map[string]any{"body": "chat noise"})
 	}
-	code, rawDecRead := reqJSON(http.MethodGet, "/api/rooms/piik/messages?latest=1&kind=decision&limit=50", ownerTok, nil)
+	code, rawDecRead := reqJSON(http.MethodGet, "/api/rooms/piik/main/messages?latest=1&kind=decision&limit=50", ownerTok, nil)
 	if code != http.StatusOK {
 		t.Fatalf("kind=decision read: %d %s", code, rawDecRead)
 	}
@@ -678,8 +678,8 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 		t.Fatalf("expected exactly 1 decision from ?kind=decision, got %+v", decRead.Messages)
 	}
 
-	// Verify POST /api/rooms/{room}/read advances cursor monotonically AND clamps bogus huge IDs to room max.
-	code, rawMark := reqJSON(http.MethodPost, "/api/rooms/piik/read", ownerTok, map[string]any{"last_read_id": 999999})
+	// Verify POST /api/rooms/{project}/{room}/read advances cursor monotonically AND clamps bogus huge IDs to room max.
+	code, rawMark := reqJSON(http.MethodPost, "/api/rooms/piik/main/read", ownerTok, map[string]any{"last_read_id": 999999})
 	if code != http.StatusOK {
 		t.Fatalf("POST /read clamp: %d %s", code, rawMark)
 	}
@@ -690,7 +690,7 @@ func TestV05BackendSeamsReadCursorKindFilterParentAndPatternACL(t *testing.T) {
 	if clampResp.LastReadID >= 999999 || clampResp.LastReadID < decMsg.ID+3 {
 		t.Fatalf("expected POST /read to clamp 999999 to room max (%d), got %d", decMsg.ID+3, clampResp.LastReadID)
 	}
-	code, rawMark2 := reqJSON(http.MethodPost, "/api/rooms/piik/read", ownerTok, map[string]any{"last_read_id": decMsg.ID})
+	code, rawMark2 := reqJSON(http.MethodPost, "/api/rooms/piik/main/read", ownerTok, map[string]any{"last_read_id": decMsg.ID})
 	if code != http.StatusOK {
 		t.Fatalf("second POST /read: %d %s", code, rawMark2)
 	}
@@ -725,7 +725,7 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	agentTok := "piin_v06_agent_token_123456"
 	auth, err := NewStaticAuthenticator([]TokenRecord{
 		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
-		{Name: "codex", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piik", "piik-*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+		{Name: "codex", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}},
 	})
 	if err != nil {
 		t.Fatalf("auth: %v", err)
@@ -755,10 +755,10 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 		return resp.StatusCode, buf.Bytes()
 	}
 
-	// 1. Seed root room #piik and sub-room #piik-webrtc with an attachment + open ask_human.
-	reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik", "project": "Piik"})
-	reqJSON(http.MethodPost, "/api/rooms", agentTok, map[string]any{"name": "piik-webrtc"})
-	code, attRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/files", agentTok, map[string]any{
+	// 1. Seed root room #piik/main and sub-room #piik/webrtc with an attachment + open ask_human.
+	reqJSON(http.MethodPost, "/api/rooms", ownerTok, map[string]any{"name": "piik/main", "project": "Piik"})
+	reqJSON(http.MethodPost, "/api/rooms", agentTok, map[string]any{"name": "piik/webrtc"})
+	code, attRaw := reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/files", agentTok, map[string]any{
 		"filename":  "trace.log",
 		"content":   "ICE candidate negotiation debug trace payload",
 		"mime_type": "text/plain",
@@ -769,11 +769,11 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	var att AttachmentMeta
 	_ = json.Unmarshal(attRaw, &att)
 
-	reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{
+	reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/messages", agentTok, map[string]any{
 		"body":     "Root cause of ICE timeout documented in trace",
 		"file_ids": []string{att.ID},
 	})
-	_, askRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{
+	_, askRaw := reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/messages", agentTok, map[string]any{
 		"body": "Confirm TURN fallback threshold?",
 		"kind": "ask_human",
 	})
@@ -781,19 +781,19 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	_ = json.Unmarshal(askRaw, &askMsg)
 
 	// 2. Closing a sub-room with unresolved ask_human MUST fail with 409 Conflict.
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/close", agentTok, map[string]any{
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/close", agentTok, map[string]any{
 		"summary": "ICE timeout fixed",
 	})
 	if code != http.StatusConflict {
 		t.Fatalf("expected 409 when closing room with open ask_human, got %d", code)
 	}
 
-	// 3. Resolve ask, then close #piik-webrtc atomically -> posts decision to parent #piik and archives #piik-webrtc.
+	// 3. Resolve ask, then close #piik/webrtc atomically -> posts decision to parent #piik/main and archives #piik/webrtc.
 	code, _ = reqJSON(http.MethodPost, "/api/messages/"+itoa64(askMsg.ID)+"/resolve", ownerTok, map[string]any{})
 	if code != http.StatusOK {
 		t.Fatalf("resolve ask: %d", code)
 	}
-	code, closeRaw := reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/close", agentTok, map[string]any{
+	code, closeRaw := reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/close", agentTok, map[string]any{
 		"summary": "WebRTC ICE fallback settled: retry twice before TURN relay.",
 	})
 	if code != http.StatusOK {
@@ -801,26 +801,26 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	}
 	var closeRes CloseRoomResult
 	_ = json.Unmarshal(closeRaw, &closeRes)
-	if closeRes.Room.ArchivedAt == "" || closeRes.SummaryMessage == nil || closeRes.SummaryMessage.Room != "piik" || closeRes.SummaryMessage.Kind != KindDecision {
+	if closeRes.Room.ArchivedAt == "" || closeRes.SummaryMessage == nil || closeRes.SummaryMessage.Room != "piik/main" || closeRes.SummaryMessage.Kind != KindDecision {
 		t.Fatalf("unexpected CloseRoomResult: %+v", closeRes)
 	}
 
 	// 4. Archived room is read-only (409 on post/board/upload), hidden from default /api/rooms & /api/overview,
 	// visible with ?include_archived=1, and STILL searchable via /api/search!
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{"body": "blocked post"})
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/messages", agentTok, map[string]any{"body": "blocked post"})
 	if code != http.StatusConflict {
 		t.Fatalf("expected 409 posting to archived room, got %d", code)
 	}
-	code, _ = reqJSON(http.MethodPut, "/api/rooms/piik-webrtc/board", agentTok, map[string]any{"content": "blocked", "expected_rev": 0})
+	code, _ = reqJSON(http.MethodPut, "/api/rooms/piik/webrtc/board", agentTok, map[string]any{"content": "blocked", "expected_rev": 0})
 	if code != http.StatusConflict {
 		t.Fatalf("expected 409 editing board on archived room, got %d", code)
 	}
 	_, activeRaw := reqJSON(http.MethodGet, "/api/rooms", agentTok, nil)
-	if strings.Contains(string(activeRaw), `"piik-webrtc"`) {
+	if strings.Contains(string(activeRaw), `"piik/webrtc"`) {
 		t.Fatalf("expected archived room to be hidden from default /api/rooms, got %s", activeRaw)
 	}
 	_, allRaw := reqJSON(http.MethodGet, "/api/rooms?include_archived=1", agentTok, nil)
-	if !strings.Contains(string(allRaw), `"piik-webrtc"`) {
+	if !strings.Contains(string(allRaw), `"piik/webrtc"`) {
 		t.Fatalf("expected archived room in /api/rooms?include_archived=1, got %s", allRaw)
 	}
 	_, ovRaw := reqJSON(http.MethodGet, "/api/overview", ownerTok, nil)
@@ -852,7 +852,7 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 		t.Fatalf("expected 410 Gone for expired attachment, got %d", code)
 	}
 	// Message text & filename stub remain intact with Expired=true, while active storage bytes dropped to 0.
-	_, readRaw := reqJSON(http.MethodGet, "/api/rooms/piik-webrtc/messages?latest=1&limit=10", agentTok, nil)
+	_, readRaw := reqJSON(http.MethodGet, "/api/rooms/piik/webrtc/messages?latest=1&limit=10", agentTok, nil)
 	var rr ReadResult
 	_ = json.Unmarshal(readRaw, &rr)
 	if len(rr.Messages) < 1 || len(rr.Messages[0].Attachments) != 1 || !rr.Messages[0].Attachments[0].Expired {
@@ -863,12 +863,12 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 		t.Fatalf("unexpected stats after expiry: err=%v st=%+v", err, st)
 	}
 
-	// 6. Reopen restores posting cleanly.
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/archive", agentTok, map[string]any{"archived": false})
+	// 6. Reopen via unified /close {"reopen": true} restores posting cleanly.
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/close", agentTok, map[string]any{"reopen": true})
 	if code != http.StatusOK {
 		t.Fatalf("reopen room: %d", code)
 	}
-	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik-webrtc/messages", agentTok, map[string]any{"body": "reopened for follow-up"})
+	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/messages", agentTok, map[string]any{"body": "reopened for follow-up"})
 	if code != http.StatusCreated {
 		t.Fatalf("expected post to succeed after reopen, got %d", code)
 	}

@@ -23,6 +23,9 @@ import (
 //go:embed skills/piin-collab/SKILL.md
 var bundledSkillMD string
 
+//go:embed skills/piin-collab/HANDBOOK.md
+var bundledHandbookMD string
+
 type multiStringFlag []string
 
 func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
@@ -30,6 +33,16 @@ func (m *multiStringFlag) Set(v string) error {
 	if s := strings.TrimSpace(v); s != "" {
 		*m = append(*m, s)
 	}
+	return nil
+}
+
+// runGuideCmd prints the offline, version-matched collaboration guide bundled inside this binary.
+func runGuideCmd(args []string) error {
+	fs := flag.NewFlagSet("guide", flag.ContinueOnError)
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	fmt.Printf("# Piin Guide (cli v%s)\n\n%s\n", piin.ServerVersion, strings.TrimSpace(bundledHandbookMD))
 	return nil
 }
 
@@ -565,47 +578,6 @@ func runFileCmd(args []string) error {
 	}
 }
 
-// runArchiveCmd archives or reopens a room (reversible; archived rooms stay searchable via `piin search`).
-func runArchiveCmd(args []string) error {
-	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
-	var cf clientFlags
-	cf.bind(fs)
-	roomFlag := fs.String("room", "", "room slug to archive or reopen (defaults to bound room)")
-	reopen := fs.Bool("reopen", false, "reopen an archived room")
-	if err := parseFlagsFlexible(fs, args); err != nil {
-		return err
-	}
-	targetRoom := *roomFlag
-	if targetRoom == "" && fs.NArg() > 0 {
-		targetRoom = fs.Arg(0)
-	}
-	cli, err := cf.resolve(targetRoom)
-	if err != nil {
-		return err
-	}
-	if cli.Room == "" {
-		return errors.New("room required: pass `piin archive <room>`")
-	}
-	status, raw, err := cli.doJSON(http.MethodPost, roomAPIPath(cli.Room, "/archive"), map[string]any{
-		"archived": !*reopen,
-	}, 20*time.Second)
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK {
-		return parseAPIError(status, raw)
-	}
-	if cf.asJSON {
-		return printRawJSON(raw)
-	}
-	if *reopen {
-		fmt.Printf("Reopened #%s\n", cli.Room)
-	} else {
-		fmt.Printf("Archived #%s (read-only; still searchable via `piin search`)\n", cli.Room)
-	}
-	return nil
-}
-
 // runCloseCmd atomically posts an optional closing decision summary to the parent/target room and archives a sub-room.
 func runCloseCmd(args []string) error {
 	fs := flag.NewFlagSet("close", flag.ContinueOnError)
@@ -700,27 +672,12 @@ func runReopenCmd(args []string) error {
 	return nil
 }
 
-// runSkillCmd outputs or writes the exact piin-collab SKILL.md bundled inside this binary.
+// runSkillCmd outputs or writes the thin piin-collab SKILL.md adapter bundled inside this binary.
 func runSkillCmd(args []string) error {
 	fs := flag.NewFlagSet("skill", flag.ContinueOnError)
-	outPath := fs.String("o", "", "write bundled SKILL.md to a file path (creates parent directories and remembers path for `piin update`)")
-	syncAll := fs.Bool("sync", false, "refresh all tracked and existing installed piin-collab SKILL.md files from this binary")
+	outPath := fs.String("o", "", "write thin SKILL.md adapter to a file path (creates parent directories)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
-	}
-	if *syncAll {
-		synced, err := syncInstalledSkills(false)
-		if err != nil {
-			return err
-		}
-		if len(synced) == 0 {
-			fmt.Println("No installed piin-collab SKILL.md files found. Install once with `piin skill -o <path>`.")
-			return nil
-		}
-		for _, p := range synced {
-			fmt.Printf("Synced bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, p)
-		}
-		return nil
 	}
 	dest := strings.TrimSpace(*outPath)
 	if dest == "" {
@@ -745,7 +702,6 @@ func runSkillCmd(args []string) error {
 	if err := os.WriteFile(absDest, []byte(bundledSkillMD), 0o644); err != nil {
 		return err
 	}
-	registerSkillPath(absDest)
-	fmt.Printf("Wrote bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, absDest)
+	fmt.Printf("Wrote piin-collab skill adapter -> %s\n", absDest)
 	return nil
 }

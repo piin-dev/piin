@@ -121,12 +121,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
 CREATE INDEX IF NOT EXISTS idx_messages_open_asks ON messages(room, id) WHERE kind = 'ask_human' AND resolved_at = '';
 CREATE INDEX IF NOT EXISTS idx_messages_decisions ON messages(room, id) WHERE kind = 'decision';
 
-CREATE TABLE IF NOT EXISTS room_aliases (
-	old_name TEXT PRIMARY KEY,
-	new_name TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
-	created_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS attachments (
 	id TEXT PRIMARY KEY,
 	room TEXT NOT NULL REFERENCES rooms(name) ON DELETE CASCADE,
@@ -223,37 +217,6 @@ func sqlInPlaceholders(n int) string {
 		return ""
 	}
 	return strings.Repeat("?,", n-1) + "?"
-}
-
-// ResolveRoomAlias resolves an explicit persisted legacy single-segment alias (e.g. "piik" -> "piik/main")
-// without ever guessing by hyphen splitting. Canonical "<project>/<room>" addresses return unchanged.
-func (s *Store) ResolveRoomAlias(raw string) string {
-	clean := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "#")))
-	if clean == "" || IsCanonicalRoomName(clean) {
-		return clean
-	}
-	var mapped string
-	if err := s.db.QueryRow(`SELECT new_name FROM room_aliases WHERE old_name = ?`, clean).Scan(&mapped); err == nil && mapped != "" {
-		return mapped
-	}
-	return clean
-}
-
-// ListRoomAliases returns all persisted legacy-to-canonical room aliases.
-func (s *Store) ListRoomAliases() map[string]string {
-	out := make(map[string]string)
-	rows, err := s.db.Query(`SELECT old_name, new_name FROM room_aliases`)
-	if err != nil {
-		return out
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var oldName, newName string
-		if rows.Scan(&oldName, &newName) == nil && oldName != "" && newName != "" {
-			out[oldName] = newName
-		}
-	}
-	return out
 }
 
 func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {

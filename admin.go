@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -265,76 +264,6 @@ func runPrune(args []string) error {
 	return nil
 }
 
-func runMigrateV07(args []string) error {
-	fs := flag.NewFlagSet("migrate-v07", flag.ContinueOnError)
-	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory containing piin.db and tokens.json")
-	tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json (defaults to <data>/tokens.json)")
-	dryRun := fs.Bool("dry-run", false, "preview v0.7 migration plan without modifying piin.db or tokens.json")
-	if err := parseFlagsFlexible(fs, args); err != nil {
-		return err
-	}
-	dbPath := filepath.Join(*dataDir, "piin.db")
-	tPath := resolveTokensPath(*dataDir, *tokensPath)
-
-	rep, err := piin.PlanAndApplyV07Migration(dbPath, tPath, *dryRun)
-	if err != nil {
-		if len(rep.Conflicts) > 0 {
-			fmt.Fprintln(os.Stderr, "Migration conflicts detected:")
-			for _, c := range rep.Conflicts {
-				fmt.Fprintf(os.Stderr, "  - %s\n", c)
-			}
-		}
-		return err
-	}
-	if rep.AlreadyV07 && !rep.SeededLobby && len(rep.Tokens) == 0 {
-		fmt.Printf("Data directory %s is already using canonical v0.7 <project>/<room> namespaces.\n", *dataDir)
-		return nil
-	}
-	header := "Applied v0.7 migration"
-	if rep.DryRun {
-		header = "v0.7 migration plan (DRY RUN — no files modified)"
-	}
-	fmt.Printf("%s (%s):\n", header, *dataDir)
-	if !rep.DryRun {
-		if rep.DBBackup != "" {
-			fmt.Printf("  DB backup:     %s\n", rep.DBBackup)
-		}
-		if rep.TokensBackup != "" {
-			fmt.Printf("  Tokens backup: %s\n", rep.TokensBackup)
-		}
-	}
-	fmt.Printf("  Rooms (%d):\n", len(rep.Rooms))
-	for _, m := range rep.Rooms {
-		note := ""
-		if m.WillArchive {
-			note = " [archive separately]"
-		}
-		if m.OldName == m.NewName {
-			fmt.Printf("    %s (unchanged, project=%s)%s\n", m.OldName, m.NewProject, note)
-		} else {
-			fmt.Printf("    %s -> %s (project=%s, alias preserved)%s\n", m.OldName, m.NewName, m.NewProject, note)
-		}
-	}
-	if rep.SeededLobby {
-		fmt.Printf("  Seeded default lobby: %s (%s)\n", piin.DefaultLobbyRoom, piin.DefaultProjectName)
-	}
-	fmt.Printf("  Token ACL updates (%d):\n", len(rep.Tokens))
-	for _, tc := range rep.Tokens {
-		fmt.Printf("    %-14s [%s] -> [%s]\n", tc.Name, strings.Join(tc.OldRooms, ", "), strings.Join(tc.NewRooms, ", "))
-	}
-	if rep.OldAttachments14d > 0 {
-		fmt.Printf("\n  Notice: %d existing binary attachment(s) (%.2f MiB) are older than %d days.\n",
-			rep.OldAttachments14d, float64(rep.OldAttachBytes14d)/(1024*1024), piin.DefaultRetainAttachDays)
-		fmt.Println("          They remain untouched until you opt in with `--retain-attachments-days 14` or `piin prune --attachments-older-than 14d`.")
-	}
-	if rep.DryRun {
-		fmt.Println("\nRun without --dry-run (with piin serve stopped) to apply with automatic backups.")
-	} else {
-		fmt.Println("\nMigration complete. Start `piin serve` to serve canonical <project>/<room> namespaces.")
-	}
-	return nil
-}
-
 func runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	checkOnly := fs.Bool("check", false, "check whether a newer version is available without replacing the binary")
@@ -356,24 +285,6 @@ func runUpdate(args []string) error {
 	}
 	if inContainer && avail && !*checkOnly {
 		fmt.Printf("Running inside a container — update the image instead:\n  docker compose pull && docker compose up -d\n  Release notes: %s\n", info.URL)
-	} else if !inContainer && !*checkOnly {
-		if avail {
-			// Invoke the newly replaced binary so its fresh embedded SKILL.md is synced everywhere.
-			if exe, err := os.Executable(); err == nil && exe != "" {
-				cmd := exec.Command(exe, "skill", "--sync")
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
-				if sErr := cmd.Run(); sErr != nil {
-					fmt.Fprintf(os.Stderr, "Note: automatic skill sync failed (%v); run `piin skill --sync` manually.\n", sErr)
-				}
-			}
-		} else {
-			if synced, sErr := syncInstalledSkills(true); sErr == nil {
-				for _, p := range synced {
-					fmt.Printf("Synced bundled piin-collab skill (v%s) -> %s\n", piin.ServerVersion, p)
-				}
-			}
-		}
 	}
 	return nil
 }
