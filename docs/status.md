@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release**: `v0.9.1` (freeform whiteboard Overview excerpts ignoring fenced code blocks, honest presence/export labels, and non-prescriptive `HANDBOOK.md` while keeping dual Web UI + `lead_agent` harness escalation exits)
+- **Current release**: `v0.9.2` (inline-code & identifier-safe `stripMd` preserving `<project>/main`, `piik/*`, `ask_human`, and `->` in Overview/search excerpts)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

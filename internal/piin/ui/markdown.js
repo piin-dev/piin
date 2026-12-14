@@ -15,12 +15,27 @@ export function icon(id, cls = '') {
 }
 
 export function stripMd(s) {
-  return String(s || '')
+  const codeSpans = [];
+  const stash = (inner) => {
+    const i = codeSpans.length;
+    codeSpans.push(inner);
+    return `\u0000IC${i}\u0000`;
+  };
+  const out = String(s || '')
     .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(/(``+)([\s\S]*?)\1/g, (_, _ticks, code) => stash(code.trim()))
+    .replace(/`([^`]+)`/g, (_, code) => stash(code))
     .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
-    .replace(/[`*_~#>]/g, '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/(^|[^a-zA-Z0-9])\*([^*\s][^*]*?)\*(?![a-zA-Z0-9])/g, '$1$2')
+    .replace(/(^|[^a-zA-Z0-9_])_([^_\s][^_]*?)_(?![a-zA-Z0-9_])/g, '$1$2')
     .replace(/\s+/g, ' ')
     .trim();
+  return out.replace(/\u0000IC(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
 }
 
 export function colorFor(name) {
