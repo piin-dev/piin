@@ -520,6 +520,12 @@ func TestV07MigrationLongestRootExactScopeACLAndAliasLookup(t *testing.T) {
 	if !piV2P.CanAccessRoom("pi-v2/main") || !piV2P.CanAccessRoom("pi-v2/ui") || piV2P.CanAccessRoom("pi/main") {
 		t.Fatalf("unexpected piv2-agent room scope after migration: %+v", piV2P.Rooms)
 	}
+	if !piV2P.HasRoomPerm(DefaultLobbyRoom, PermRead) || piV2P.HasRoomPerm(DefaultLobbyRoom, PermPost) {
+		t.Fatalf("notices:read subscriber should carry forward read-only %s:read, got %+v", DefaultLobbyRoom, piV2P.Rooms)
+	}
+	if botP.CanAccessRoom(DefaultLobbyRoom) {
+		t.Fatalf("bot without notices grant must not gain %s access, got %+v", DefaultLobbyRoom, botP.Rooms)
+	}
 
 	// 4. Verify migrated DB via HTTP: legacy single-segment URL resolves via room_aliases + preserves exact message ID!
 	store2, err := OpenStore(StoreOptions{DBPath: dbPath, FilesDir: filesDir})
@@ -682,5 +688,92 @@ func TestV07MigrateRejectsInvalidLongSlugAndConflicts(t *testing.T) {
 		if rep.DBBackup != "" || rep.TokensBackup != "" {
 			t.Fatalf("dryRun=%v must not create backups or mutate files when conflicts exist, got %+v", dryRun, rep)
 		}
+	}
+}
+
+func TestV07OnlineAdminMigrateEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "piin.db")
+	tokensPath := filepath.Join(dir, "tokens.json")
+
+	store, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	now := nowUTC()
+	for _, r := range []struct{ name, project string }{
+		{"piin", "Piin"},
+		{"piin-website", "Piin"},
+		{"notices", ""},
+	} {
+		if _, err := store.db.Exec(
+			`INSERT INTO rooms (name, project, topic, autonomy, lead_agent, board, board_rev, archived_at, created_at) VALUES (?, ?, '', 'ask-on-major', '', '', 0, '', ?)`,
+			r.name, r.project, now,
+		); err != nil {
+			t.Fatalf("seed legacy room %s: %v", r.name, err)
+		}
+	}
+
+	ownerTok := "piin_online_owner_secret_123456"
+	agentTok := "piin_online_agent_secret_123456"
+	if err := WriteTokensAtomic(tokensPath, TokensFile{Tokens: []TokenRecord{
+		{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+		{Name: "piin-agent", Role: RoleAgent, TokenSHA256: HashToken(agentTok), Rooms: []string{"piin", "piin-*", "notices:read"}, Perms: []string{PermRead, PermPost, PermBoard}},
+	}}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	postMig := func(tok, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/migrate-v07", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("POST /api/admin/migrate-v07: %v", err)
+		}
+		return resp
+	}
+
+	// Non-admin rejected (403).
+	resp := postMig(agentTok, `{"dry_run":true}`)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin migrate-v07, got %d", resp.StatusCode)
+	}
+
+	// Dry-run succeeds with plan and zero backup files.
+	resp = postMig(ownerTok, `{"dry_run":true}`)
+	var dryRep V07MigrationReport
+	_ = json.NewDecoder(resp.Body).Decode(&dryRep)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !dryRep.DryRun || !dryRep.SeededLobby || dryRep.DBBackup != "" {
+		t.Fatalf("unexpected dry-run response: status=%d rep=%+v", resp.StatusCode, dryRep)
+	}
+
+	// Online apply succeeds, creates backups, migrates rooms, and hot-reloads tokens immediately!
+	resp = postMig(ownerTok, `{"dry_run":false}`)
+	var applyRep V07MigrationReport
+	_ = json.NewDecoder(resp.Body).Decode(&applyRep)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || applyRep.DryRun || applyRep.DBBackup == "" || applyRep.TokensBackup == "" {
+		t.Fatalf("unexpected apply response: status=%d rep=%+v", resp.StatusCode, applyRep)
+	}
+
+	// Agent immediately has read-only access to boa/main and write access to piin/website via hot-reloaded auth!
+	p, ok := auth.Authenticate(agentTok)
+	if !ok {
+		t.Fatal("agent token invalid after hot reload")
+	}
+	if !p.HasRoomPerm("piin/website", PermPost) || !p.HasRoomPerm(DefaultLobbyRoom, PermRead) || p.HasRoomPerm(DefaultLobbyRoom, PermPost) {
+		t.Fatalf("unexpected hot-reloaded agent permissions: %+v", p.Rooms)
 	}
 }

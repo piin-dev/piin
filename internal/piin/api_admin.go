@@ -2,6 +2,7 @@ package piin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -198,4 +199,41 @@ func (a *api) handleSelfUpdate(w http.ResponseWriter, r *http.Request, _ *Princi
 	if restarting {
 		time.AfterFunc(250*time.Millisecond, a.opts.OnRestart)
 	}
+}
+
+func (a *api) handleMigrateV07(w http.ResponseWriter, r *http.Request, _ *Principal) {
+	var req struct {
+		DryRun *bool `json:"dry_run"`
+	}
+	if err := decodeJSONBody(r, &req, 4096); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dryRun := true
+	if req.DryRun != nil {
+		dryRun = *req.DryRun
+	}
+
+	a.auth.writeMu.Lock()
+	defer a.auth.writeMu.Unlock()
+
+	rep, err := a.store.MigrateV07(a.auth.filePath, dryRun)
+	if err != nil {
+		if errors.Is(err, ErrConflict) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":  err.Error(),
+				"report": rep,
+			})
+			return
+		}
+		handleStoreError(w, err)
+		return
+	}
+	if !dryRun && !rep.AlreadyV07 {
+		if a.auth.filePath != "" {
+			_ = a.auth.reloadIfNeeded(true)
+		}
+		a.store.publish(Event{Type: "room"})
+	}
+	writeJSON(w, http.StatusOK, rep)
 }

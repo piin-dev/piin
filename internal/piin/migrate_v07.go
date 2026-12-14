@@ -47,20 +47,25 @@ type legacyRoomRow struct {
 	archivedAt string
 }
 
-// PlanAndApplyV07Migration upgrades a pre-v0.7 flat-slug Piin data directory to canonical "<project>/<room>"
-// addresses while preserving all room metadata, message IDs, attachments, archived states, and dual cursors.
-// It creates pre-migration backups before writing, records explicit room_aliases for legacy URL/profile lookup,
-// keeps historical `notices` archived separately rather than merging into `boa/main`, and translates token ACLs
-// with exact scope equivalence (never widening privileges).
+// PlanAndApplyV07Migration opens dbPath and runs MigrateV07 against it.
 func PlanAndApplyV07Migration(dbPath, tokensPath string, dryRun bool) (V07MigrationReport, error) {
-	rep := V07MigrationReport{DryRun: dryRun}
 	store, err := OpenStore(StoreOptions{DBPath: dbPath})
 	if err != nil {
-		return rep, err
+		return V07MigrationReport{DryRun: dryRun}, err
 	}
 	defer store.Close()
+	return store.MigrateV07(tokensPath, dryRun)
+}
 
-	rows, err := store.db.Query(`SELECT name, project, archived_at FROM rooms ORDER BY name ASC`)
+// MigrateV07 upgrades a pre-v0.7 flat-slug Piin database (live or offline) to canonical "<project>/<room>"
+// addresses while preserving all room metadata, message IDs, attachments, archived states, and dual cursors.
+// It creates online pre-migration backups before writing, records explicit room_aliases for legacy URL/profile lookup,
+// keeps historical `notices` archived separately rather than merging into `boa/main`, and translates token ACLs
+// with exact scope equivalence (never widening privileges; `notices:read` broadcast subscribers also receive
+// `boa/main:read` so they continue receiving `@all` workspace announcements).
+func (s *Store) MigrateV07(tokensPath string, dryRun bool) (V07MigrationReport, error) {
+	rep := V07MigrationReport{DryRun: dryRun}
+	rows, err := s.db.Query(`SELECT name, project, archived_at FROM rooms ORDER BY name ASC`)
 	if err != nil {
 		return rep, err
 	}
@@ -158,7 +163,7 @@ func PlanAndApplyV07Migration(dbPath, tokensPath string, dryRun bool) (V07Migrat
 	// Report existing active attachments older than 14 days so operators upgrading from v0.6
 	// see the exact footprint before opting into --retain-attachments-days 14.
 	cutoff14d := time.Now().UTC().Add(-DefaultRetainAttachDays * 24 * time.Hour).Format(time.RFC3339)
-	_ = store.db.QueryRow(
+	_ = s.db.QueryRow(
 		`SELECT COUNT(1), COALESCE(SUM(size_bytes), 0) FROM attachments WHERE expired_at = '' AND created_at < ?`,
 		cutoff14d,
 	).Scan(&rep.OldAttachments14d, &rep.OldAttachBytes14d)
@@ -177,8 +182,8 @@ func PlanAndApplyV07Migration(dbPath, tokensPath string, dryRun bool) (V07Migrat
 
 	// 1. Pre-migration online SQLite backup + tokens.json backup (never mutate without recovery copy).
 	stamp := time.Now().UTC().Format("20060102-150405")
-	dbBak := fmt.Sprintf("%s.pre-v07-%s.bak", dbPath, stamp)
-	if err := backupSQLite(store.db, dbBak); err != nil {
+	dbBak := fmt.Sprintf("%s.pre-v07-%s.bak", s.dbPath, stamp)
+	if err := backupSQLite(s.db, dbBak); err != nil {
 		return rep, fmt.Errorf("backup sqlite before migration: %w", err)
 	}
 	rep.DBBackup = dbBak
@@ -195,7 +200,7 @@ func PlanAndApplyV07Migration(dbPath, tokensPath string, dryRun bool) (V07Migrat
 
 	// 2. Apply atomic SQLite migration preserving all message IDs, attachments, boards, and dual cursors.
 	now := nowUTC()
-	tx, err := store.db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return rep, err
 	}
@@ -395,6 +400,11 @@ func translateLegacyTokenRooms(oldEntries []string, oldToNew map[string]string, 
 		}
 		if mapped, ok := oldToNew[it.pat]; ok {
 			add(mapped, it.readOnly)
+			// Carry forward read-only workspace broadcast subscription when legacy `notices`
+			// is archived to `notices/main` and replaced by `boa/main`.
+			if it.pat == "notices" && mapped == "notices/main" {
+				add(DefaultLobbyRoom, true)
+			}
 		} else {
 			add(it.pat+"/"+MainRoomSlug, it.readOnly)
 		}

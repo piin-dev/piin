@@ -104,6 +104,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("DELETE /api/admin/tokens/{name}", a.requireAdmin(a.handleRevokeToken))
 	mux.HandleFunc("POST /api/admin/update/check", a.requireAdmin(a.handleCheckUpdate))
 	mux.HandleFunc("POST /api/admin/update", a.requireAdmin(a.handleSelfUpdate))
+	mux.HandleFunc("POST /api/admin/migrate-v07", a.requireAdmin(a.handleMigrateV07))
 
 	return mux
 }
