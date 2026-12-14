@@ -312,7 +312,7 @@ func (a *Authenticator) ListPrincipals() []Principal {
 	return clonePrincipals(a.entries)
 }
 
-// ListRoomMembers returns only principals permitted to access room (name + role only, zero ACL leak).
+// ListRoomMembers returns only principals permitted to access room (zero ACL leak across projects).
 func (a *Authenticator) ListRoomMembers(room string) []RoomMember {
 	_ = a.reloadIfNeeded(false)
 	a.mu.RLock()
@@ -320,8 +320,49 @@ func (a *Authenticator) ListRoomMembers(room string) []RoomMember {
 	out := make([]RoomMember, 0, len(a.entries))
 	for _, e := range a.entries {
 		if e.principal.CanAccessRoom(room) {
-			out = append(out, RoomMember{Name: e.principal.Name, Role: e.principal.Role})
+			out = append(out, RoomMember{
+				Name:     e.principal.Name,
+				Role:     e.principal.Role,
+				ReadOnly: !e.principal.HasRoomPerm(room, PermPost),
+			})
 		}
+	}
+	return out
+}
+
+// ListVisiblePrincipals returns principals visible to viewer across Overview without leaking private rooms:
+//   - Broad ("*") viewers see all configured principals with their room patterns (for project filtering).
+//   - Scoped viewers see themselves plus peers sharing at least one accessible room in visibleRooms.
+func (a *Authenticator) ListVisiblePrincipals(viewer *Principal, visibleRooms []string) []RoomMember {
+	_ = a.reloadIfNeeded(false)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	viewerBroad := viewer == nil || viewer.HasWildcardRooms()
+	out := make([]RoomMember, 0, len(a.entries))
+	for _, e := range a.entries {
+		ep := e.principal
+		if viewerBroad {
+			out = append(out, RoomMember{
+				Name:  ep.Name,
+				Role:  ep.Role,
+				Rooms: slices.Clone(ep.Rooms),
+			})
+			continue
+		}
+		var shared []string
+		for _, rn := range visibleRooms {
+			if ep.CanAccessRoom(rn) {
+				shared = append(shared, rn)
+			}
+		}
+		if len(shared) == 0 && (viewer == nil || !strings.EqualFold(ep.Name, viewer.Name)) {
+			continue
+		}
+		out = append(out, RoomMember{
+			Name:  ep.Name,
+			Role:  ep.Role,
+			Rooms: shared,
+		})
 	}
 	return out
 }

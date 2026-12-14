@@ -115,10 +115,14 @@ type Principal struct {
 	Perms []string `json:"perms"`
 }
 
-// RoomMember is a minimal ACL-safe principal summary returned for @mention autocomplete.
+// RoomMember is an ACL-safe principal summary returned for room member rosters, Overview, and @mention autocomplete.
 type RoomMember struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
+	Name     string   `json:"name"`
+	Role     string   `json:"role"`
+	Status   string   `json:"status,omitempty"`    // "listening" | "active" | "offline"
+	LastSeen string   `json:"last_seen,omitempty"` // RFC3339 timestamp, empty if never seen
+	ReadOnly bool     `json:"read_only,omitempty"` // true when access on the room is capped to :read
+	Rooms    []string `json:"rooms,omitempty"`     // ACL-filtered room patterns/names visible to caller (Overview)
 }
 
 // ParseRoomGrant splits a TokenRecord room entry into its glob pattern and optional read-only cap.

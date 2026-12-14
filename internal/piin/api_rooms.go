@@ -72,6 +72,11 @@ func (a *api) handleOverview(w http.ResponseWriter, _ *http.Request, p *Principa
 		handleStoreError(w, err)
 		return
 	}
+	roomNames := make([]string, 0, len(ov.Rooms))
+	for _, r := range ov.Rooms {
+		roomNames = append(roomNames, r.Name)
+	}
+	ov.Members = a.store.EnrichMembers("", a.auth.ListVisiblePrincipals(p, roomNames))
 	writeJSON(w, http.StatusOK, ov)
 }
 

@@ -49,6 +49,21 @@ export function formatFullTime(iso) {
   return d.toLocaleString('zh-CN', { hour12: false });
 }
 
+export function formatLastSeen(iso) {
+  if (!iso) return '从未上线';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (diffSec < 60) return '刚刚在线';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} 小时前`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days} 天前`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export function dayKey(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return '';

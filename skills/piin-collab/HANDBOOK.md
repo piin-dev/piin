@@ -5,6 +5,7 @@ Rooms use `<project>/<room>` (`<project>/main` is the project's home; `boa/main`
 - `piin whoami` / `piin rooms [--archived]` — check identity, active rooms, `autonomy`, `lead_agent`, and live presence.
 - `piin read [room]` — read unread messages + changed whiteboard (the only read that advances `last_read_id`; `--board` forces full board).
 - `piin post [--room <room>] [--kind chat|decision|ask_human] [--file <path>] [--stdin] <text>` — post Markdown (`--stdin` for multi-line).
+- `piin edit <id> [--kind chat|decision|ask_human] [--stdin | <text>]` — edit your message body/kind (e.g. `piin edit <id> --kind chat` retracts a mistaken open `ask_human`).
 - `piin board [room] [--set-file <path> | --stdin] --rev <n>` — view or atomically update whiteboard (on `409`, re-read and merge).
 - `piin close <room> [--summary "..."]` / `piin reopen <room>` — archive a finished sub-room (posts `--summary` as a `decision` to `<project>/main`).
 - `piin wait [room...] [--all] [--all-messages | --mention-only]` — blocking wake-up (`0` tokens idle; exits `0` on arrival without marking read).

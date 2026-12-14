@@ -400,11 +400,19 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 	return msg, nil
 }
 
-// EditMessage updates an existing message's body (and optionally kind for admins).
-func (s *Store) EditMessage(p *Principal, messageID int64, body string, kind *string) (Message, error) {
+// EditMessage updates an existing message's body and/or kind.
+// Authors with post permission may edit their own message's body or kind (chat | decision | ask_human),
+// except changing the kind of an already-resolved ask_human (which requires admin permission to preserve audit history).
+// Admins may edit any accessible message's body and kind. Passing body == nil preserves the existing body.
+func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *string) (Message, error) {
 	s.Touch(p)
 	if messageID <= 0 {
 		return Message{}, fmt.Errorf("%w: invalid message id", ErrInvalidInput)
+	}
+	hasBody := body != nil
+	hasKind := kind != nil && strings.TrimSpace(*kind) != ""
+	if !hasBody && !hasKind {
+		return Message{}, fmt.Errorf("%w: body or kind required", ErrInvalidInput)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -424,22 +432,25 @@ func (s *Store) EditMessage(p *Principal, messageID int64, body string, kind *st
 		return Message{}, ErrForbidden
 	}
 
-	cleanBody := strings.TrimSpace(body)
-	if cleanBody == "" && len(existing.Attachments) == 0 {
-		return Message{}, fmt.Errorf("%w: message body required", ErrInvalidInput)
-	}
-	if len(cleanBody) > MaxMessageBytes {
-		return Message{}, fmt.Errorf("%w: body exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
+	cleanBody := existing.Body
+	if hasBody {
+		cleanBody = strings.TrimSpace(*body)
+		if cleanBody == "" && len(existing.Attachments) == 0 {
+			return Message{}, fmt.Errorf("%w: message body required", ErrInvalidInput)
+		}
+		if len(cleanBody) > MaxMessageBytes {
+			return Message{}, fmt.Errorf("%w: body exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
+		}
 	}
 
 	newKind := existing.Kind
-	if kind != nil && strings.TrimSpace(*kind) != "" {
+	if hasKind {
 		k := NormalizeKind(*kind)
 		if !ValidKind(k) {
 			return Message{}, fmt.Errorf("%w: invalid kind %q", ErrInvalidInput, *kind)
 		}
-		if k != existing.Kind && !isAdmin {
-			return Message{}, fmt.Errorf("%w: admin permission required to change message kind", ErrForbidden)
+		if k != existing.Kind && !isAdmin && existing.Kind == KindAskHuman && existing.ResolvedAt != "" {
+			return Message{}, fmt.Errorf("%w: admin permission required to change kind of a resolved ask_human", ErrForbidden)
 		}
 		newKind = k
 	}

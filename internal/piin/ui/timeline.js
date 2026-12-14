@@ -326,7 +326,9 @@ export function renderMessageHTML(m, prev, animate) {
   if (isEditing) {
     const draftBody = state.editingDraftText || m.body || '';
     const draftKind = state.editingDraftKind || m.kind;
-    const kindSel = c.admin ? `
+    const isMine = Boolean(state.me && m.author === state.me.name);
+    const canEditKind = c.admin || (isMine && c.post && !(m.kind === 'ask_human' && resolved));
+    const kindSel = canEditKind ? `
       <select id="inlineEditKind" class="input" aria-label="消息类型">
         <option value="chat" ${draftKind === 'chat' ? 'selected' : ''}>消息</option>
         <option value="decision" ${draftKind === 'decision' ? 'selected' : ''}>决议</option>
@@ -358,7 +360,7 @@ export function renderMessageHTML(m, prev, animate) {
         : `<div class="msg-actions">
              <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}" data-author="${esc(m.author)}">${icon('reply', 'i-sm')}<span>回复并解决</span></button>
              <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}" data-author="${esc(m.author)}">追问澄清</button>
-             <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="更多拍板选项" title="更多选项（自决 / 仅标记解决）">${icon('dots', 'i-sm')}</button>
+             <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="更多拍板选项" title="更多选项（自决 / 仅标记解决 / 转为普通消息）">${icon('dots', 'i-sm')}</button>
            </div>`)
     : '';
 
@@ -572,6 +574,15 @@ function wireTimeline() {
       } catch (err) {
         toast(err.message);
       }
+    } else if (btn.dataset.askAct === 'to-chat') {
+      try {
+        const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: { kind: 'chat' } });
+        updateMessageInStore(updated);
+        patchMessageNode(updated);
+        toast('已转为普通消息');
+      } catch (err) {
+        toast(err.message);
+      }
     }
   });
 
@@ -652,12 +663,20 @@ function wireTimeline() {
     'reply-resolve': (btn) => hooks.primeAskReply?.(Number(btn.dataset.id), btn.dataset.author, true),
     'clarify': (btn) => hooks.primeAskReply?.(Number(btn.dataset.id), btn.dataset.author, false),
     'ask-more': (btn) => {
-      state.askMenuTarget = { id: Number(btn.dataset.id), author: btn.dataset.author };
+      const targetId = Number(btn.dataset.id);
+      const targetAuthor = btn.dataset.author;
+      state.askMenuTarget = { id: targetId, author: targetAuthor };
       const pop = $('askMorePopover');
+      const toChatBtn = pop.querySelector('[data-ask-act="to-chat"]');
+      if (toChatBtn) {
+        const c = caps();
+        const canRetract = c.admin || (Boolean(state.me && targetAuthor === state.me.name) && c.post);
+        toChatBtn.hidden = !canRetract;
+      }
       const r = btn.getBoundingClientRect();
       if (!pop.matches(':popover-open')) pop.showPopover();
       const pw = pop.offsetWidth || 190;
-      const ph = pop.offsetHeight || 96;
+      const ph = pop.offsetHeight || 136;
       const left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left));
       const top = (r.bottom + ph + 8 <= window.innerHeight) ? r.bottom + 4 : Math.max(8, r.top - ph - 4);
       pop.style.left = `${left}px`;

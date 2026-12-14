@@ -83,7 +83,8 @@ INSERT INTO messages (room, author, kind, body, created_at) VALUES ('boa/main', 
 		t.Fatalf("unexpected updated room: %+v", updated)
 	}
 
-	edited, err := store.EditMessage(owner, res.Messages[0].ID, "migrated & edited", nil)
+	editedBody := "migrated & edited"
+	edited, err := store.EditMessage(owner, res.Messages[0].ID, &editedBody, nil)
 	if err != nil {
 		t.Fatalf("EditMessage after migration: %v", err)
 	}
@@ -197,19 +198,47 @@ func TestViaLeadMultiProjectAndMessageModerationAPI(t *testing.T) {
 		t.Fatalf("expected 403 deleting peer message, got %d", code)
 	}
 
-	// 5. Codex can edit own message body, but cannot change its kind.
-	code, _ = reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "draft v2", "kind": "decision"})
-	if code != http.StatusForbidden {
-		t.Fatalf("expected 403 when non-admin changes kind, got %d", code)
-	}
-	code, rawEdit := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "updated @owner"})
+	// 5. Universal self-edit: author can edit own body and/or kind (including retracting own open ask_human
+	// with body omitted), while changing kind on an already-resolved ask_human remains admin-only.
+	code, rawPromoted := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"body": "updated @owner", "kind": "decision"})
 	if code != http.StatusOK {
-		t.Fatalf("author self-edit failed: %d %s", code, rawEdit)
+		t.Fatalf("author self-edit body+kind failed: %d %s", code, rawPromoted)
 	}
 	var m1Edited Message
-	_ = json.Unmarshal(rawEdit, &m1Edited)
-	if m1Edited.Body != "updated @owner" || m1Edited.EditedAt == "" || len(m1Edited.Mentions) != 1 || m1Edited.Mentions[0] != "owner" {
+	_ = json.Unmarshal(rawPromoted, &m1Edited)
+	if m1Edited.Body != "updated @owner" || m1Edited.Kind != KindDecision || m1Edited.EditedAt == "" || len(m1Edited.Mentions) != 1 || m1Edited.Mentions[0] != "owner" {
 		t.Fatalf("unexpected edited message: %+v", m1Edited)
+	}
+	// Restore m1 back to chat using kind-only PATCH (body omitted must preserve existing body).
+	code, rawDemoted := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m1.ID), codexTok, map[string]any{"kind": "chat"})
+	if code != http.StatusOK {
+		t.Fatalf("author kind-only edit failed: %d %s", code, rawDemoted)
+	}
+	_ = json.Unmarshal(rawDemoted, &m1Edited)
+	if m1Edited.Kind != KindChat || m1Edited.Body != "updated @owner" {
+		t.Fatalf("expected kind-only edit to preserve body, got %+v", m1Edited)
+	}
+	// Codex can retract own open ask_human (m3) to chat with body omitted; then re-ask, resolve, and verify resolved kind-change is 403 for non-admin.
+	code, rawRetract := reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m3.ID), codexTok, map[string]any{"kind": "chat"})
+	if code != http.StatusOK {
+		t.Fatalf("author retract own open ask_human failed: %d %s", code, rawRetract)
+	}
+	var m3State Message
+	_ = json.Unmarshal(rawRetract, &m3State)
+	if m3State.Kind != KindChat || m3State.Body != "need check" {
+		t.Fatalf("expected retracted ask_human to keep body and become chat, got %+v", m3State)
+	}
+	code, _ = reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m3.ID), codexTok, map[string]any{"kind": "ask_human"})
+	if code != http.StatusOK {
+		t.Fatalf("author restore ask_human failed: %d", code)
+	}
+	code, _ = reqJSON(http.MethodPost, "/api/messages/"+itoa64(m3.ID)+"/resolve", ownerTok, map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("owner resolve m3 failed: %d", code)
+	}
+	code, _ = reqJSON(http.MethodPatch, "/api/messages/"+itoa64(m3.ID), codexTok, map[string]any{"kind": "chat"})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 when non-admin changes kind of resolved ask_human, got %d", code)
 	}
 
 	// 6. Owner can edit ANY message (including kind) and delete a single message.
@@ -871,5 +900,158 @@ func TestV06RoomArchiveCloseSearchAndDecoupledAttachmentExpiry(t *testing.T) {
 	code, _ = reqJSON(http.MethodPost, "/api/rooms/piik/webrtc/messages", agentTok, map[string]any{"body": "reopened for follow-up"})
 	if code != http.StatusCreated {
 		t.Fatalf("expected post to succeed after reopen, got %d", code)
+	}
+}
+
+func TestPersistedLastSeenAndMemberRosterACL(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "piin.db")
+	store, err := OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+
+	ownerTok := "piin_v082_owner_tok_1234567890"
+	alphaTok := "piin_v082_alpha_tok_1234567890"
+	betaTok := "piin_v082_beta_tok_1234567890"
+	gammaTok := "piin_v082_gamma_tok_1234567890"
+	tokensPath := filepath.Join(dir, "tokens.json")
+	if err := WriteTokensAtomic(tokensPath, TokensFile{
+		Tokens: []TokenRecord{
+			{Name: "owner", Role: RoleHuman, TokenSHA256: HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}},
+			{Name: "alpha", Role: RoleAgent, TokenSHA256: HashToken(alphaTok), Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}},
+			{Name: "beta", Role: RoleAgent, TokenSHA256: HashToken(betaTok), Rooms: []string{"piik/*", "boa/main:read"}, Perms: []string{PermRead, PermPost}},
+			{Name: "gamma", Role: RoleAgent, TokenSHA256: HashToken(gammaTok), Rooms: []string{"uav/*"}, Perms: []string{PermRead, PermPost}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+
+	// Seed rooms and touch alpha + beta (leave gamma never seen).
+	ownerP := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}
+	alphaP := &Principal{Name: "alpha", Role: RoleAgent, Rooms: []string{"piik/*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	betaP := &Principal{Name: "beta", Role: RoleAgent, Rooms: []string{"piik/*", "boa/main:read"}, Perms: []string{PermRead, PermPost}}
+	boaProj, piikProj, uavProj := "BoA", "Piik", "UAV"
+	if _, _, err := store.CreateRoom(ownerP, RoomUpsertInput{Name: "boa/main", Project: &boaProj}); err != nil {
+		t.Fatalf("create boa/main: %v", err)
+	}
+	if _, _, err := store.CreateRoom(ownerP, RoomUpsertInput{Name: "piik/main", Project: &piikProj}); err != nil {
+		t.Fatalf("create piik/main: %v", err)
+	}
+	if _, _, err := store.CreateRoom(ownerP, RoomUpsertInput{Name: "uav/main", Project: &uavProj}); err != nil {
+		t.Fatalf("create uav/main: %v", err)
+	}
+	store.Touch(alphaP)
+	store.Touch(betaP)
+
+	// Backdate alpha's persisted last_seen by 2 hours so after restart alpha appears offline with persisted timestamp.
+	twoHoursAgo := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	if _, err := store.db.Exec(`UPDATE principal_seen SET last_seen_at = ? WHERE principal = ?`, twoHoursAgo, "alpha"); err != nil {
+		t.Fatalf("backdate alpha principal_seen: %v", err)
+	}
+	// Simulate full server restart by closing and reopening Store on the same SQLite DB.
+	if err := store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	store, err = OpenStore(StoreOptions{DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer store.Close()
+
+	// Subscribe beta as listening after restart so we exercise all three statuses: listening (beta), active (owner via HTTP), offline (alpha with last_seen, gamma never seen).
+	sub := store.Subscribe(betaP, nil, true, false)
+	defer sub.Cancel()
+
+	ts := httptest.NewServer(NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	getJSON := func(urlPath, tok string, out any) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+urlPath, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", urlPath, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status=%d", urlPath, resp.StatusCode)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatalf("decode %s: %v", urlPath, err)
+		}
+	}
+
+	// 1. Room members in piik/main include beta (listening), owner (active), alpha (offline with persisted last_seen), and NOT gamma.
+	var piikRead struct {
+		ReadResult
+		Members []RoomMember `json:"members"`
+	}
+	getJSON("/api/rooms/piik/main/messages?latest=1&limit=10", ownerTok, &piikRead)
+	byName := map[string]RoomMember{}
+	for _, m := range piikRead.Members {
+		byName[m.Name] = m
+	}
+	if _, leaked := byName["gamma"]; leaked {
+		t.Fatalf("gamma from uav/* leaked into piik/main members: %+v", piikRead.Members)
+	}
+	if byName["beta"].Status != "listening" || byName["beta"].ReadOnly {
+		t.Fatalf("expected beta listening & writable in piik/main, got %+v", byName["beta"])
+	}
+	if byName["alpha"].Status != "offline" || byName["alpha"].LastSeen != twoHoursAgo {
+		t.Fatalf("expected alpha offline with persisted last_seen=%q, got %+v", twoHoursAgo, byName["alpha"])
+	}
+	if piikRead.Members[0].Name != "beta" {
+		t.Fatalf("expected listening member beta sorted first, got %+v", piikRead.Members)
+	}
+
+	// 2. boa/main marks beta as read_only=true.
+	var boaRead struct {
+		ReadResult
+		Members []RoomMember `json:"members"`
+	}
+	getJSON("/api/rooms/boa/main/messages?latest=1&limit=10", ownerTok, &boaRead)
+	boaByName := map[string]RoomMember{}
+	for _, m := range boaRead.Members {
+		boaByName[m.Name] = m
+	}
+	if !boaByName["beta"].ReadOnly {
+		t.Fatalf("expected beta read_only=true in boa/main, got %+v", boaByName["beta"])
+	}
+
+	// 3. Overview as owner returns all 4 principals including offline alpha (with persisted last_seen) and never-seen gamma (empty last_seen).
+	var ownerOv OverviewResult
+	getJSON("/api/overview", ownerTok, &ownerOv)
+	ovMap := map[string]RoomMember{}
+	for _, m := range ownerOv.Members {
+		ovMap[m.Name] = m
+	}
+	if len(ownerOv.Members) != 4 {
+		t.Fatalf("expected 4 members in owner overview, got %+v", ownerOv.Members)
+	}
+	if ovMap["alpha"].Status != "offline" || ovMap["alpha"].LastSeen != twoHoursAgo {
+		t.Fatalf("expected persisted last_seen for alpha in overview, got %+v", ovMap["alpha"])
+	}
+	if ovMap["gamma"].Status != "offline" || ovMap["gamma"].LastSeen != "" {
+		t.Fatalf("expected never-seen gamma offline with empty last_seen, got %+v", ovMap["gamma"])
+	}
+
+	// 4. Overview as scoped alpha (piik/*) MUST NOT leak gamma (uav/*) or private room names.
+	var alphaOv OverviewResult
+	getJSON("/api/overview", alphaTok, &alphaOv)
+	for _, m := range alphaOv.Members {
+		if m.Name == "gamma" {
+			t.Fatalf("scoped alpha overview leaked uav/* principal gamma: %+v", alphaOv.Members)
+		}
+		for _, rn := range m.Rooms {
+			if strings.HasPrefix(rn, "uav/") || rn == "boa/main" {
+				t.Fatalf("scoped alpha overview leaked inaccessible room %q on %s", rn, m.Name)
+			}
+		}
 	}
 }

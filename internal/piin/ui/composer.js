@@ -46,6 +46,24 @@ export function restoreRoomDraft(room) {
   syncComposerMode();
 }
 
+export function insertMention(handle) {
+  const ta = $('msgInput');
+  if (!ta || !handle || !caps().post || state.roomDetail?.archived_at) return;
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, start);
+  const needsSpace = before.length > 0 && !/[\s([{\u3000]$/.test(before);
+  const insert = `${needsSpace ? ' ' : ''}@${handle} `;
+  ta.value = before + insert + ta.value.slice(end);
+  const nextPos = start + insert.length;
+  closeMentionMenu();
+  autoGrowInput();
+  syncSendState();
+  saveRoomDraft(state.currentRoom);
+  ta.focus();
+  ta.setSelectionRange(nextPos, nextPos);
+}
+
 export function primeAskReply(id, author, resolveOnSend = true) {
   const orig = state.messages.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   state.resolvesID = id;
@@ -262,7 +280,7 @@ function buildMentionCandidates(query) {
   const q = query.toLowerCase();
   const map = new Map();
   for (const m of (state.roomMembers || [])) {
-    map.set(m.name, { name: m.name, role: m.role || 'agent', status: '' });
+    map.set(m.name, { name: m.name, role: m.role || 'agent', status: m.status && m.status !== 'offline' ? m.status : '' });
   }
   for (const p of (state.presence || [])) {
     if (map.has(p.name)) {

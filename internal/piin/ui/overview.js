@@ -5,7 +5,7 @@ import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
   projectSlug, splitRoom, isMainRoom, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, icon, stripMd, colorFor, formatTime, formatSize, setHTMLIfChanged } from './markdown.js';
+import { esc, icon, stripMd, colorFor, formatTime, formatFullTime, formatLastSeen, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
 
@@ -31,19 +31,60 @@ function parseBoardSummary(board) {
   return { kvs, total, done };
 }
 
-function renderPresenceChipsHTML(presence) {
-  if (!presence || presence.length === 0) {
-    return `<span class="ov-empty ov-empty-inline">当前暂无活跃或蹲守中的 Agent</span>`;
+function memberMatchesProject(m, projSlug) {
+  if (!projSlug || projSlug === '__general__') return true;
+  const rooms = m.rooms || [];
+  for (const raw of rooms) {
+    const pat = String(raw || '').replace(/:read$/i, '');
+    if (pat === '*' || pat === `${projSlug}/*` || pat.startsWith(`${projSlug}/`)) {
+      return true;
+    }
   }
-  return presence.map(p => {
-    const listen = p.status === 'listening';
-    const rTag = p.rooms?.length ? formatRoomLabel(p.rooms[0]) : (listen ? '监听中' : formatTime(p.last_seen));
+  return false;
+}
+
+function getOverviewMembers() {
+  const data = state.overview;
+  const base = Array.isArray(data?.members) && data.members.length > 0
+    ? data.members
+    : (state.presence?.length ? state.presence : (data?.presence || []));
+  return base.filter(m => memberMatchesProject(m, state.overviewProject));
+}
+
+function renderPresenceChipsHTML(members) {
+  if (!members || members.length === 0) {
+    return `<span class="ov-empty ov-empty-inline">当前暂无可见成员</span>`;
+  }
+  const liveByName = new Map((state.presence || []).map(p => [p.name, p]));
+  return members.map(m => {
+    const status = m.status || 'offline';
+    const isListen = status === 'listening';
+    const isActive = status === 'active';
+    const isOffline = !isListen && !isActive;
+    const liveEntry = liveByName.get(m.name);
+    const dotCls = isListen ? 'dot live pulse' : (isActive ? 'dot active' : 'dot offline');
+    let tag = formatLastSeen(m.last_seen);
+    let tagCls = 'room-tag';
+    if (isListen) {
+      if (liveEntry?.rooms?.length) {
+        tag = formatRoomLabel(liveEntry.rooms[0]);
+      } else {
+        tag = '蹲守中';
+        tagCls = 'room-tag is-live';
+      }
+    } else if (isActive) {
+      tag = '刚刚活跃';
+      tagCls = 'room-tag is-active';
+    }
+    const roleHint = m.role === 'human' ? '人类' : 'Agent';
+    const lastHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
+    const title = `${m.name} (${roleHint}) · ${isListen ? '蹲守中' : (isActive ? '刚刚活跃' : '离线')}${lastHint}`;
     return `
-      <span class="ov-agent">
-        <span class="avatar" style="background:${colorFor(p.name)}" aria-hidden="true">${esc(p.name.slice(0, 2))}</span>
-        <span class="dot live ${listen ? 'pulse' : ''}" aria-hidden="true"></span>
-        <strong>${esc(p.name)}</strong>
-        <span class="room-tag">${esc(rTag)}</span>
+      <span class="ov-agent ${isOffline ? 'is-offline' : ''}" title="${esc(title)}">
+        <span class="avatar" style="background:${colorFor(m.name)}" aria-hidden="true">${esc(m.name.slice(0, 2))}</span>
+        <span class="${dotCls}" aria-hidden="true"></span>
+        <strong>${esc(m.name)}</strong>
+        <span class="${tagCls}">${esc(tag)}</span>
       </span>
     `;
   }).join('');
@@ -51,10 +92,11 @@ function renderPresenceChipsHTML(presence) {
 
 export function patchOverviewPresence() {
   if (state.view !== 'overview') return;
-  const list = state.presence || [];
+  const list = getOverviewMembers();
+  const onlineCount = list.filter(m => m.status === 'listening' || m.status === 'active').length;
   const heading = $('ovPresenceHeading');
   const box = $('ovPresenceBox');
-  if (heading) heading.textContent = `在线 Agent · ${list.length}`;
+  if (heading) heading.textContent = `成员状态 · ${onlineCount} 在线 / ${list.length}`;
   if (box) setHTMLIfChanged(box, renderPresenceChipsHTML(list));
 }
 
@@ -178,11 +220,12 @@ export function renderOverview() {
     `;
   }
 
-  const presence = state.presence?.length ? state.presence : (data.presence || []);
+  const members = getOverviewMembers();
+  const onlineCount = members.filter(m => m.status === 'listening' || m.status === 'active').length;
   const pulseHTML = `
-    <section aria-label="在线 Agent">
-      <h2 id="ovPresenceHeading" class="ov-h">在线 Agent · ${presence.length}</h2>
-      <div id="ovPresenceBox" class="ov-pulse">${renderPresenceChipsHTML(presence)}</div>
+    <section aria-label="成员状态">
+      <h2 id="ovPresenceHeading" class="ov-h">成员状态 · ${onlineCount} 在线 / ${members.length}</h2>
+      <div id="ovPresenceBox" class="ov-pulse">${renderPresenceChipsHTML(members)}</div>
     </section>
   `;
 

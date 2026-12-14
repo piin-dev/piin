@@ -4,7 +4,7 @@
 import {
   $, AUTONOMY_INFO, state, caps, isMainRoom, roomApi, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, formatTime, formatFullTime, copyText, renderMarkdown } from './markdown.js';
+import { esc, colorFor, formatTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
 import { applyRoomDetail } from './store.js';
 import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, reopenRoom } from './dialogs.js';
 
@@ -12,6 +12,48 @@ let hooks = {};
 export function initPanel(h) {
   hooks = h;
   wirePanel();
+}
+
+export function renderRoomMembers() {
+  const listEl = $('roomMembersList');
+  const metaEl = $('membersSummaryMeta');
+  if (!listEl) return;
+  const members = state.roomMembers || [];
+  const onlineCount = members.filter(m => m.status === 'listening' || m.status === 'active').length;
+  if (metaEl) {
+    metaEl.textContent = members.length > 0 ? `${onlineCount} 在线 / ${members.length}` : '0';
+  }
+  if (members.length === 0) {
+    setHTMLIfChanged(listEl, `<div class="member-empty">暂无可见成员</div>`);
+    return;
+  }
+  const canMention = !state.roomDetail?.archived_at && caps().post;
+  const html = members.map(m => {
+    const status = m.status || 'offline';
+    const isListen = status === 'listening';
+    const isActive = status === 'active';
+    const isOffline = !isListen && !isActive;
+    const dotCls = isListen ? 'dot live pulse' : (isActive ? 'dot active' : 'dot offline');
+    const statusText = isListen ? '蹲守中' : (isActive ? '刚刚活跃' : formatLastSeen(m.last_seen));
+    const statusCls = isListen ? 'member-status is-live' : (isActive ? 'member-status is-active' : 'member-status');
+    const roleHint = m.role === 'human' ? '人类' : 'Agent';
+    const lastSeenHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
+    const actionHint = canMention ? ' · 点击插入 @提及' : '';
+    const title = `@${m.name} (${roleHint})${lastSeenHint}${actionHint}`;
+    return `
+      <button type="button" class="member-row ${isOffline ? 'is-offline' : ''}"
+              data-mention-member="${esc(m.name)}" title="${esc(title)}" ${canMention ? '' : 'disabled'}>
+        <span class="member-left">
+          <span class="avatar avatar-sm" style="background:${colorFor(m.name)}" aria-hidden="true">${esc(m.name.slice(0, 2))}</span>
+          <span class="${dotCls}" aria-hidden="true"></span>
+          <span class="member-name">${esc(m.name)}</span>
+          ${m.read_only ? '<span class="member-ro">只读</span>' : ''}
+        </span>
+        <span class="${statusCls}">${esc(statusText)}</span>
+      </button>
+    `;
+  }).join('');
+  setHTMLIfChanged(listEl, html);
 }
 
 export function renderRoomPanel() {
@@ -89,6 +131,7 @@ export function renderRoomPanel() {
       ? `<div class="md">${renderMarkdown(d.board)}</div>`
       : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、分工或协作约定。</div>`;
   }
+  renderRoomMembers();
 }
 
 export async function cancelBoardEdit() {
@@ -270,6 +313,12 @@ function wirePanel() {
     if (!state.currentRoom) return;
     const lead = e.target.value;
     await patchRoom({ lead_agent: lead }, lead ? `已指定主心骨 @${lead}` : '已清除主心骨指定');
+  });
+
+  $('roomMembersList')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mention-member]');
+    if (!btn || btn.disabled) return;
+    hooks.insertMention?.(btn.dataset.mentionMember);
   });
 
   $('closeRoomBtn')?.addEventListener('click', openCloseRoomDialog);

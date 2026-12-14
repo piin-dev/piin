@@ -36,14 +36,51 @@ export function setRoomsData(rooms, openQuestions = null) {
   invalidate('nav', 'header');
 }
 
+export function mergeMembersWithPresence(members, presence, roomName = '') {
+  if (!Array.isArray(members) || members.length === 0) return members || [];
+  const pMap = new Map((presence || []).map(p => [p.name, p]));
+  const nowIso = new Date().toISOString();
+  const next = members.map(m => {
+    const p = pMap.get(m.name);
+    if (p) {
+      let status = p.status || 'active';
+      if (status === 'listening' && roomName && Array.isArray(p.rooms) && p.rooms.length > 0 && !p.rooms.includes(roomName)) {
+        status = 'active';
+      }
+      const lastSeen = (p.last_seen && (!m.last_seen || p.last_seen > m.last_seen)) ? p.last_seen : (m.last_seen || p.last_seen || '');
+      return { ...m, status, last_seen: lastSeen };
+    }
+    const wasOnline = m.status === 'listening' || m.status === 'active';
+    return { ...m, status: 'offline', last_seen: m.last_seen || (wasOnline ? nowIso : '') };
+  });
+  const rank = (s) => (s === 'listening' ? 0 : s === 'active' ? 1 : 2);
+  next.sort((a, b) => {
+    const ra = rank(a.status), rb = rank(b.status);
+    if (ra !== rb) return ra - rb;
+    if (a.status === 'offline' && a.last_seen !== b.last_seen) {
+      if (!a.last_seen) return 1;
+      if (!b.last_seen) return -1;
+      return b.last_seen.localeCompare(a.last_seen);
+    }
+    return a.name.localeCompare(b.name);
+  });
+  return next;
+}
+
 export function applyPresence(list) {
   const next = list || [];
   const sig = next.map(p => `${p.name}:${p.status}:${(p.rooms || []).join(',')}`).join('|');
   if (sig === state.presenceSig) return false;
   state.presenceSig = sig;
   state.presence = next;
+  if (state.roomMembers?.length) {
+    state.roomMembers = mergeMembersWithPresence(state.roomMembers, next, state.currentRoom || '');
+  }
   if (state.overview) {
     state.overview.presence = next;
+    if (state.overview.members?.length) {
+      state.overview.members = mergeMembersWithPresence(state.overview.members, next);
+    }
   }
   invalidate('presence');
   return true;

@@ -11,13 +11,13 @@ import { onInvalidate, setRoomsData, applyRoomDetail, markRoomLocallyRead } from
 import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
-import { initPanel, renderRoomPanel, cancelBoardEdit } from './panel.js';
+import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges,
   renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages
 } from './timeline.js';
 import {
-  initComposer, saveRoomDraft, restoreRoomDraft, primeAskReply,
+  initComposer, saveRoomDraft, restoreRoomDraft, insertMention, primeAskReply,
   syncComposerAccess, uploadFiles, closeMentionMenu
 } from './composer.js';
 import { initAdmin, openMembersDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
@@ -53,7 +53,7 @@ async function selectOverview(opts = {}) {
   $('appView').classList.add('overview-mode');
   $('curRoomHash').hidden = true;
   $('curRoomName').textContent = '收件箱 · 总览';
-  $('curRoomTopic').textContent = '跨项目待拍板、在线 Agent 与工作流进度';
+  $('curRoomTopic').textContent = '跨项目待拍板、成员状态与工作流进度';
   $('curRoomTopic').hidden = false;
   $('stageControls').hidden = true;
   $('overviewSearchBtn').hidden = false;
@@ -233,6 +233,7 @@ const sharedHooks = {
   selectRoom,
   selectOverview,
   jumpToMessage,
+  insertMention,
   primeAskReply,
   openMembersDialog,
   catchUpOpenRoom,
@@ -254,7 +255,7 @@ onInvalidate('nav', renderNav);
 onInvalidate('header', () => { renderStageHeader(); renderHeaderBadges(); });
 onInvalidate('panel', () => { renderRoomPanel(); syncComposerAccess(); });
 onInvalidate('overview', renderOverview);
-onInvalidate('presence', patchOverviewPresence);
+onInvalidate('presence', () => { patchOverviewPresence(); renderRoomMembers(); });
 
 state.onUnauthorized = (msg) => showLogin(msg);
 

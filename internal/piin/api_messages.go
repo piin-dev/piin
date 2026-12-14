@@ -57,7 +57,7 @@ func (a *api) handleReadMessages(w http.ResponseWriter, r *http.Request, p *Prin
 		CanBoard bool         `json:"can_board"`
 	}{
 		ReadResult: res,
-		Members:    a.auth.ListRoomMembers(room),
+		Members:    a.store.EnrichMembers(room, a.auth.ListRoomMembers(room)),
 		CanPost:    res.Room.ArchivedAt == "" && p.HasRoomPerm(room, PermPost),
 		CanBoard:   res.Room.ArchivedAt == "" && p.HasRoomPerm(room, PermBoard),
 	})
@@ -178,7 +178,7 @@ func (a *api) handleEditMessage(w http.ResponseWriter, r *http.Request, p *Princ
 		return
 	}
 	var req struct {
-		Body string  `json:"body"`
+		Body *string `json:"body"`
 		Kind *string `json:"kind"`
 	}
 	if err := decodeJSONBody(r, &req, MaxMessageBytes+4096); err != nil {

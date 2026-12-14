@@ -300,6 +300,65 @@ func runPostCmd(args []string) error {
 	return nil
 }
 
+// runEditCmd edits an existing message's body and/or kind (e.g. `piin edit 283 --kind chat` to retract a mistaken ask_human).
+func runEditCmd(args []string) error {
+	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	var cf clientFlags
+	cf.bind(fs)
+	kind := fs.String("kind", "", "optional new message kind: chat | decision | ask_human")
+	useStdin := fs.Bool("stdin", false, "read updated message body from stdin")
+	if err := parseFlagsFlexible(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: piin edit <message_id> [--kind chat|decision|ask_human] [--stdin | <text>]")
+	}
+	idStr := strings.TrimPrefix(strings.TrimSpace(fs.Arg(0)), "#")
+	msgID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || msgID <= 0 {
+		return fmt.Errorf("invalid message ID %q", fs.Arg(0))
+	}
+
+	cli, err := cf.resolve("")
+	if err != nil {
+		return err
+	}
+
+	payload := make(map[string]any)
+	restArgs := fs.Args()[1:]
+	readStdin := *useStdin || (len(restArgs) == 1 && restArgs[0] == "-")
+	if readStdin {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, piin.MaxMessageBytes+1))
+		if err != nil {
+			return err
+		}
+		payload["body"] = strings.TrimSpace(string(raw))
+	} else if len(restArgs) > 0 {
+		payload["body"] = strings.TrimSpace(strings.Join(restArgs, " "))
+	}
+	if k := strings.TrimSpace(*kind); k != "" {
+		payload["kind"] = k
+	}
+	if len(payload) == 0 {
+		return errors.New("updated body (argument, `-`, or --stdin) or --kind is required")
+	}
+
+	status, raw, err := cli.doJSON(http.MethodPatch, fmt.Sprintf("/api/messages/%d", msgID), payload, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return parseAPIError(status, raw)
+	}
+	if cf.asJSON {
+		return printRawJSON(raw)
+	}
+	var msg piin.Message
+	_ = json.Unmarshal(raw, &msg)
+	fmt.Printf("Updated #%d in #%s (%s)\n", msg.ID, msg.Room, msg.Kind)
+	return nil
+}
+
 func runBoardCmd(args []string) error {
 	fs := flag.NewFlagSet("board", flag.ContinueOnError)
 	var cf clientFlags

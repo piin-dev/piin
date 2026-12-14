@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	ServerVersion           = "0.8.1"
+	ServerVersion           = "0.8.2"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048
@@ -95,6 +95,7 @@ type OverviewResult struct {
 	Rooms           []OverviewRoom   `json:"rooms"`
 	ArchivedCount   int              `json:"archived_count,omitempty"`
 	Presence        []PresenceEntry  `json:"presence"`
+	Members         []RoomMember     `json:"members,omitempty"`
 	OpenQuestions   []Message        `json:"open_questions"`
 	RecentDecisions []Message        `json:"recent_decisions"`
 	RecentMedia     []AttachmentMeta `json:"recent_media"`

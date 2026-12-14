@@ -68,13 +68,15 @@ func (s *Store) InvalidateSubscribers(principals ...string) {
 }
 
 // Touch marks a principal as recently active in the in-memory presence map,
-// broadcasting presence immediately when a principal newly appears or returns from idle.
+// broadcasting presence immediately when a principal newly appears or returns from idle,
+// and throttling persistent last_seen writes to SQLite (at most once per minute per principal).
 func (s *Store) Touch(p *Principal) {
 	if p == nil {
 		return
 	}
 	now := time.Now().UTC()
 	changed := false
+	shouldPersist := false
 	s.hubMu.Lock()
 	st, ok := s.presence[p.Name]
 	if !ok {
@@ -92,10 +94,89 @@ func (s *Store) Touch(p *Principal) {
 	st.role = p.Role
 	st.principal = p
 	st.lastSeen = now
+	if prev, ok := s.lastSeenPersisted[p.Name]; !ok || now.Sub(prev) >= time.Minute {
+		s.lastSeenPersisted[p.Name] = now
+		shouldPersist = true
+	}
 	s.hubMu.Unlock()
+	if shouldPersist {
+		s.persistLastSeen(p.Name, now)
+	}
 	if changed {
 		s.broadcastPresence()
 	}
+}
+
+func (s *Store) persistLastSeen(principal string, ts time.Time) {
+	if s.db == nil || principal == "" {
+		return
+	}
+	_, _ = s.db.Exec(
+		`INSERT OR REPLACE INTO principal_seen (principal, last_seen_at) VALUES (?, ?)`,
+		principal, ts.UTC().Format(time.RFC3339),
+	)
+}
+
+// EnrichMembers fills live status ("listening" | "active" | "offline") and persisted last_seen
+// for each RoomMember, sorting listening -> active -> offline (most recently seen first).
+func (s *Store) EnrichMembers(room string, base []RoomMember) []RoomMember {
+	cutoff := time.Now().UTC().Add(-PresenceTTL)
+	out := make([]RoomMember, len(base))
+	s.hubMu.Lock()
+	for i, m := range base {
+		var lastSeen time.Time
+		if persisted, ok := s.lastSeenPersisted[m.Name]; ok {
+			lastSeen = persisted
+		}
+		status := "offline"
+		if st, ok := s.presence[m.Name]; ok {
+			if st.lastSeen.After(lastSeen) {
+				lastSeen = st.lastSeen
+			}
+			listening := len(st.listeners) > 0 && (room == "" || listenerMatchesRoom(st, room))
+			if listening {
+				status = "listening"
+			} else if !lastSeen.IsZero() && !lastSeen.Before(cutoff) {
+				status = "active"
+			}
+		} else if !lastSeen.IsZero() && !lastSeen.Before(cutoff) {
+			status = "active"
+		}
+		m.Status = status
+		if !lastSeen.IsZero() {
+			m.LastSeen = lastSeen.Format(time.RFC3339)
+		}
+		out[i] = m
+	}
+	s.hubMu.Unlock()
+
+	rank := func(status string) int {
+		switch status {
+		case "listening":
+			return 0
+		case "active":
+			return 1
+		default:
+			return 2
+		}
+	}
+	slices.SortFunc(out, func(a, b RoomMember) int {
+		ra, rb := rank(a.Status), rank(b.Status)
+		if ra != rb {
+			return ra - rb
+		}
+		if a.Status == "offline" && a.LastSeen != b.LastSeen {
+			if a.LastSeen == "" {
+				return 1
+			}
+			if b.LastSeen == "" {
+				return -1
+			}
+			return strings.Compare(b.LastSeen, a.LastSeen) // most recently seen first
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 // IsListeningInRoom reports whether principalName currently has an active wait/SSE listener covering room.
@@ -250,6 +331,8 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 		reset:        reset,
 	}
 	s.subscribers[id] = sub
+	shouldPersistOnSub := false
+	subNow := time.Now().UTC()
 	if trackListening {
 		st, ok := s.presence[p.Name]
 		if !ok {
@@ -258,11 +341,18 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 		}
 		st.role = p.Role
 		st.principal = p
-		st.lastSeen = time.Now().UTC()
+		st.lastSeen = subNow
 		st.listeners[id] = cleanRooms
+		if prev, ok := s.lastSeenPersisted[p.Name]; !ok || subNow.Sub(prev) >= time.Minute {
+			s.lastSeenPersisted[p.Name] = subNow
+			shouldPersistOnSub = true
+		}
 	}
 	s.hubMu.Unlock()
 
+	if shouldPersistOnSub {
+		s.persistLastSeen(p.Name, subNow)
+	}
 	if trackListening {
 		s.broadcastPresence()
 	}
@@ -270,15 +360,24 @@ func (s *Store) Subscribe(p *Principal, rooms []string, trackListening, wantPres
 	var once sync.Once
 	cancel := func() {
 		once.Do(func() {
+			discNow := time.Now().UTC()
+			shouldPersist := false
 			s.hubMu.Lock()
 			delete(s.subscribers, id)
 			if trackListening {
 				if st, ok := s.presence[p.Name]; ok {
 					delete(st.listeners, id)
-					st.lastSeen = time.Now().UTC()
+					st.lastSeen = discNow
+				}
+				if prev, ok := s.lastSeenPersisted[p.Name]; !ok || discNow.Sub(prev) >= 10*time.Second {
+					s.lastSeenPersisted[p.Name] = discNow
+					shouldPersist = true
 				}
 			}
 			s.hubMu.Unlock()
+			if shouldPersist {
+				s.persistLastSeen(p.Name, discNow)
+			}
 			if trackListening {
 				s.broadcastPresence()
 			}

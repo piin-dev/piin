@@ -1,6 +1,6 @@
 # Piin Status
 
-- **Current release**: `v0.8.1` (pure offline `piin guide` + 10-line immutable thin `SKILL.md` adapter, Slack-style global-`@` + focus `piin wait`, code-safe `@mention` extraction, canonical `<project>/<room>` namespaces only, legacy alias/migration layers retired)
+- **Current release**: `v0.8.2` (persisted `principal_seen` offline `last_seen` + room/Overview member rosters, universal `PATCH /api/messages/{id}` & `piin edit` for body/kind changes including open `ask_human` retraction, full-width fluid chat timeline)
 - **Repository**: https://github.com/piin-dev/piin (`github.com/piin-dev/piin`)
 - **Official website**: https://piin.dev/
 - **Bilingual Docs Center**: https://piin.dev/docs/

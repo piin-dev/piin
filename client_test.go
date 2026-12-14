@@ -899,4 +899,43 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	if err != nil || !strings.Contains(reopenedOut, "#proj/task1") {
 		t.Fatalf("expected reopened #proj/task1 back in active rooms, got err=%v out=%q", err, reopenedOut)
 	}
+
+	// 10. CLI `piin edit` edits own message body and/or kind (including retracting ask_human to chat without repeating body).
+	askOut, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"--as", "alpha", "--kind", "ask_human", "Accidental ask question"})
+	})
+	if err != nil {
+		t.Fatalf("post ask_human: %v", err)
+	}
+	// Output starts with "Posted #N to ..."
+	hashIdx := strings.Index(askOut, "#")
+	if hashIdx < 0 {
+		t.Fatalf("expected message ID in post output, got %q", askOut)
+	}
+	idToken := strings.Fields(askOut[hashIdx+1:])[0]
+	retractOut, err := captureStdout(t, func() error {
+		return runEditCmd([]string{"--as", "alpha", "#" + idToken, "--kind", "chat"})
+	})
+	if err != nil || !strings.Contains(retractOut, "Updated #"+idToken) || !strings.Contains(retractOut, "(chat)") {
+		t.Fatalf("piin edit retract failed: err=%v out=%q", err, retractOut)
+	}
+	// Verify original text was preserved and can also be edited together with kind=decision.
+	editBodyOut, err := captureStdout(t, func() error {
+		return runEditCmd([]string{"--as", "alpha", idToken, "--kind", "decision", "Final agreed decision"})
+	})
+	if err != nil || !strings.Contains(editBodyOut, "(decision)") {
+		t.Fatalf("piin edit body+kind failed: err=%v out=%q", err, editBodyOut)
+	}
+	readAfterEdit, err := captureStdout(t, func() error {
+		return runReadCmd([]string{"--as", "alpha", "--latest", "--limit", "5"})
+	})
+	if err != nil || !strings.Contains(readAfterEdit, "Final agreed decision") {
+		t.Fatalf("expected updated text in read output, got err=%v out=%q", err, readAfterEdit)
+	}
+	// Non-author beta cannot edit alpha's message.
+	if _, err := captureStdout(t, func() error {
+		return runEditCmd([]string{"--as", "beta", idToken, "--kind", "chat"})
+	}); err == nil {
+		t.Fatalf("expected beta editing alpha's message to fail")
+	}
 }

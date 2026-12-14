@@ -54,6 +54,7 @@
   <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
   <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.5"/><path d="M3.5 19.5a6 6 0 0 1 12 0M18.5 8v6M15.5 11h6"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="16.5" cy="9" r="2.4"/><path d="M16.5 14a4.5 4.5 0 0 1 4.5 4.5"/></symbol>
 </svg>
 
 <a href="#msgInput" class="skip-link">跳到输入框</a>
@@ -314,6 +315,20 @@
       </div>
     </section>
 
+    <details id="roomMembersDetails" class="settings-details members-details" open>
+      <summary class="settings-summary">
+        <span class="settings-summary-left">
+          <svg class="i i-sm" aria-hidden="true"><use href="#i-users"/></svg>
+          <span>房间成员</span>
+        </span>
+        <span class="settings-summary-right">
+          <span id="membersSummaryMeta" class="settings-meta"></span>
+          <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </span>
+      </summary>
+      <div id="roomMembersList" class="member-list"></div>
+    </details>
+
     <details id="roomSettingsDetails" class="settings-details">
       <summary class="settings-summary">
         <span class="settings-summary-left">
@@ -396,6 +411,9 @@
   </button>
   <button type="button" class="pop-item" data-ask-act="resolve-only">
     <div><strong>仅标记解决</strong><span>不发送额外回复消息</span></div>
+  </button>
+  <button type="button" class="pop-item" data-ask-act="to-chat">
+    <div><strong>转为普通消息</strong><span>撤回待拍板状态，保留原消息内容</span></div>
   </button>
 </div>
 

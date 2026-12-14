@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -21,10 +22,11 @@ type Store struct {
 	maxFileBytes    int64
 	maxStorageBytes int64
 
-	hubMu       sync.Mutex
-	nextSubID   int64
-	subscribers map[int64]*subscriber
-	presence    map[string]*presenceState
+	hubMu             sync.Mutex
+	nextSubID         int64
+	subscribers       map[int64]*subscriber
+	presence          map[string]*presenceState
+	lastSeenPersisted map[string]time.Time
 }
 
 // StoreOptions configures Store initialization.
@@ -70,15 +72,34 @@ func OpenStore(opts StoreOptions) (*Store, error) {
 		return nil, err
 	}
 
-	return &Store{
-		db:              db,
-		dbPath:          opts.DBPath,
-		filesDir:        opts.FilesDir,
-		maxFileBytes:    opts.MaxFileBytes,
-		maxStorageBytes: opts.MaxStorageBytes,
-		subscribers:     make(map[int64]*subscriber),
-		presence:        make(map[string]*presenceState),
-	}, nil
+	s := &Store{
+		db:                db,
+		dbPath:            opts.DBPath,
+		filesDir:          opts.FilesDir,
+		maxFileBytes:      opts.MaxFileBytes,
+		maxStorageBytes:   opts.MaxStorageBytes,
+		subscribers:       make(map[int64]*subscriber),
+		presence:          make(map[string]*presenceState),
+		lastSeenPersisted: make(map[string]time.Time),
+	}
+	s.loadPersistedLastSeen()
+	return s, nil
+}
+
+func (s *Store) loadPersistedLastSeen() {
+	rows, err := s.db.Query(`SELECT principal, last_seen_at FROM principal_seen`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, rawTS string
+		if rows.Scan(&name, &rawTS) == nil && name != "" && rawTS != "" {
+			if ts, err := time.Parse(time.RFC3339, rawTS); err == nil {
+				s.lastSeenPersisted[name] = ts.UTC()
+			}
+		}
+	}
 }
 
 // Close checkpoints WAL cleanly to keep disk usage bounded and closes SQLite.
@@ -142,6 +163,11 @@ CREATE TABLE IF NOT EXISTS cursors (
 	last_board_rev INTEGER NOT NULL DEFAULT 0,
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (principal, room)
+);
+
+CREATE TABLE IF NOT EXISTS principal_seen (
+	principal TEXT PRIMARY KEY,
+	last_seen_at TEXT NOT NULL
 );
 `
 	if _, err := db.Exec(schema); err != nil {

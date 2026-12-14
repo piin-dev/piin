@@ -26,6 +26,7 @@ var commands = map[string]func([]string) error{
 	"rooms":  runRoomsCmd,
 	"read":   runReadCmd,
 	"post":   runPostCmd,
+	"edit":   runEditCmd,
 	"board":  runBoardCmd,
 	"close":  runCloseCmd,
 	"reopen": runReopenCmd,
@@ -104,6 +105,9 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
 
   piin post [--room <room>] [--kind chat|decision|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
       Post a Markdown message (optionally uploading & attaching local files in one command).
+
+  piin edit <id> [--kind chat|decision|ask_human] [--stdin] [--as <alias>] [<message | ->]
+      Edit an existing message's body and/or kind (e.g. 'piin edit 283 --kind chat' to retract an open ask_human).
 
   piin board [room] [--set-file <path> | --stdin] [--rev <n>] [--topic "..."] [--as <alias>] [--json]
       View or atomically update a room's pinned Markdown whiteboard (optimistic locking).
