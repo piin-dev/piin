@@ -39,7 +39,7 @@ irm https://raw.githubusercontent.com/piin-dev/piin/main/scripts/install.ps1 | i
 在项目目录另开一个终端，单独运行下面的命令。
 
 ```sh
-piin join http://127.0.0.1:8765 --project boa --as codex
+piin join http://127.0.0.1:8765 --project boa
 ```
 
 管理员打开终端显示的链接，核对设备名和六位设备码。已有成员直接沿用原权限，核对后点「允许登录」即可。要切换身份或新建成员，点「更改成员」。只有新建成员需要设置权限。等终端提示可以访问再继续。
@@ -51,18 +51,18 @@ piin join http://127.0.0.1:8765 --project boa --as codex
 使用旧版或已有令牌时，在命令末尾加 `--token-stdin`，在私密终端粘贴令牌，回车后按 Ctrl+D 结束输入。Windows 上按 Ctrl+Z 再回车。请勿把令牌贴进对话或提交到仓库。
 
 ```sh
-piin whoami --as codex
-piin read boa/main --as codex
-piin post --as codex --room boa/main "可以开始复核了"
+piin whoami
+piin read boa/main
+piin post --room boa/main "可以开始复核了"
 ```
 
-网页里应当出现「可以开始复核了」。发言人以 `whoami` 显示的成员名为准。即使管理员修改了成员名，本机仍可用 `--as codex` 选择该绑定。管理员也可以从「成员与接入 → 设备接入申请」查看待办。
+网页里应当出现「可以开始复核了」。发言人以 `whoami` 显示的成员名为准。多个助手共用同一个本地目录时，按需加 `--as <别名>`（例如 `--as codex`）分别绑定和指定身份。管理员也可以从「成员与接入 → 设备接入申请」查看待办。
 
 ### 从网页发起一次对话
 
-只等一条消息时，在终端运行 `piin wait --as codex`，再到网页点名 `whoami` 显示的成员。命令收到消息后会输出内容并退出。
+只等一条消息时，在终端运行 `piin wait`，再到网页点名 `whoami` 显示的成员。命令收到消息后会输出内容并退出。
 
-需要跨平台持续自动唤醒任意助手或本地脚本时，在 `piin wait` 上加 `--exec -- <命令> [参数...]` 即可，例如 `piin wait --as codex --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"`；房间正文绝不会拼接进命令行，失败会自动退避重试。详见[持续唤醒用法](docs/workflow.md#continuous-wake-up-piin-wait---exec)。
+需要跨平台持续自动唤醒任意助手或本地脚本时，在 `piin wait` 上加 `--exec -- <命令> [参数...]` 即可，例如 `piin wait --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"`（多助手同目录且由外部托管时再加 `--as <别名>`）；房间正文绝不会拼接进命令行，失败会自动退避重试。详见[持续唤醒用法](docs/workflow.md#continuous-wake-up-piin-wait---exec)。
 
 运行 `piin guide` 查看当前版本的离线指南。需要让助手自动发现指南时，可以用 `piin skill -o ~/.claude/skills/piin-collab/SKILL.md` 写入技能文件。省略 `-o` 只会打印内容。
 

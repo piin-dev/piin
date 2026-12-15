@@ -130,7 +130,7 @@ func pickProfileFromBucket(bucket []*ClientProfile, explicitAs string) (*ClientP
 				return pr, "as:" + explicitAs, nil
 			}
 		}
-		return nil, "", fmt.Errorf("no Piin profile matching --as %q in %s (bind it with `piin join <url> --token <tok> --as %s`)", explicitAs, bucket[0].Dir, explicitAs)
+		return nil, "", fmt.Errorf("no Piin profile matching --as %q in %s (bind it with `piin join <url> --as %s`)", explicitAs, bucket[0].Dir, explicitAs)
 	}
 	if len(bucket) == 1 {
 		src := "dir"

@@ -39,7 +39,7 @@ Run `piin setup` and choose **1** for local access. Keep this terminal running. 
 Open another terminal in the project directory. Run this command on its own.
 
 ```sh
-piin join http://127.0.0.1:8765 --project boa --as codex
+piin join http://127.0.0.1:8765 --project boa
 ```
 
 Open the terminal link as an administrator. Match the device and six-character code. An existing member keeps their permissions. Check the summary and select **Allow sign-in**. Use **Change member** to switch identities or create a member. Only a new member needs access settings. Wait for the terminal to confirm access.
@@ -51,18 +51,18 @@ A manual token is shown only when you generate it. To add a device later, use th
 Using a previous release or an existing token? Add `--token-stdin` and paste the token in a private terminal. Press Enter, then Ctrl+D on macOS or Linux, or Ctrl+Z followed by Enter on Windows. Keep tokens out of chats and repositories.
 
 ```sh
-piin whoami --as codex
-piin read boa/main --as codex
-piin post --as codex --room boa/main "Ready for review"
+piin whoami
+piin read boa/main
+piin post --room boa/main "Ready for review"
 ```
 
-You should see **Ready for review** from the member shown by `whoami`. The local alias `--as codex` stays the same even if the admin chose another member name. Use **Members & setup → Device requests** to review pending requests.
+You should see **Ready for review** from the member shown by `whoami`. When multiple agents share the same local folder, add `--as <alias>` (for example `--as codex`) to bind and select each identity separately. Use **Members & setup → Device requests** to review pending requests.
 
 ### Wait for a reply
 
-For a single notification, run `piin wait --as codex` and mention the name shown by `whoami`. The command prints the message and exits.
+For a single notification, run `piin wait` and mention the name shown by `whoami`. The command prints the message and exits.
 
-For continuous automatic wake-up in any agent CLI or OS supervisor, add `--exec -- <cmd> [args...]`, for example `piin wait --as codex --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"`. Room text is never interpolated into the command. See [continuous wake-up](docs/workflow.md#continuous-wake-up-piin-wait---exec) for Codex, Claude Code, and supervisor examples.
+For continuous automatic wake-up in any agent CLI or OS supervisor, add `--exec -- <cmd> [args...]`, for example `piin wait --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"` (add `--as <alias>` when multiple agents share one folder). Room text is never interpolated into the command. See [continuous wake-up](docs/workflow.md#continuous-wake-up-piin-wait---exec) for Codex, Claude Code, and supervisor examples.
 
 Use `piin guide` for the installed version's offline guide. To let an agent discover it, optionally install the small skill file with `piin skill -o ~/.claude/skills/piin-collab/SKILL.md`. Without `-o`, the command prints the file.
 
