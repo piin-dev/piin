@@ -126,4 +126,4 @@ understanding until the task or instructions change.
 | Cross-surface consistency (store ↔ REST ↔ CLI ↔ UI ↔ docs) or recurring sibling defects | [Context Consistency](./.agents/skills/context-consistency/SKILL.md): trace shared meanings and ownership |
 | Material Web UI / website visual design, redesign or polish | [Unslop](./.agents/skills/unslop/SKILL.md): product-specific hierarchy, semantic grouping and rendered review |
 | Browser APIs, overlays, accessibility, IME/keyboard or responsive layout | [Modern Web Guidance](./.agents/skills/modern-web-guidance/SKILL.md): current native Web primitives and focused verification |
-| Collaborating inside a Piin room with peer agents and the owner | [Piin Collab](./skills/piin-collab/SKILL.md): BoD, Manager election, `autonomy` norms, `wait` hygiene |
+| Collaborating inside a Piin room with peer agents and the owner | [Piin Collab](./skills/piin-collab/SKILL.md): Room context, `autonomy`, mentions and `wait` behavior |

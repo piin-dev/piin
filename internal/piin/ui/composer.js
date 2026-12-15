@@ -1,6 +1,6 @@
 import { english } from './language.js';
 // Composer with per-room draft isolation, room-pinned uploads,
-// ask reply/clarify bar, delivery_hint toast feedback, and @mention/@all autocomplete.
+// question resolution, delivery_hint toast feedback, and @mention/@all autocomplete.
 
 import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
@@ -19,7 +19,7 @@ export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyP
   if (!room) return;
   const kind = state.composerKind || 'chat';
   const text = $('msgInput')?.value || '';
-  if (!text && state.pendingFiles.length === 0 && !state.resolvesID && kind === 'chat') {
+  if (!text && state.pendingFiles.length === 0 && !state.resolving && kind === 'chat') {
     state.drafts.delete(room);
     return;
   }
@@ -27,8 +27,7 @@ export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyP
     text,
     replyPrefix: replyPrefix && text.startsWith(replyPrefix) ? replyPrefix : '',
     pendingFiles: state.pendingFiles.slice(),
-    resolvesID: state.resolvesID,
-    resolvesMeta: state.resolvesMeta ? { ...state.resolvesMeta } : null,
+    resolving: state.resolving,
     kind
   });
 }
@@ -37,8 +36,7 @@ export function restoreRoomDraft(room) {
   const d = room ? state.drafts.get(room) : null;
   $('msgInput').value = d?.text || '';
   state.pendingFiles = d?.pendingFiles ? d.pendingFiles.slice() : [];
-  state.resolvesID = d?.resolvesID || 0;
-  state.resolvesMeta = d?.resolvesMeta ? { ...d.resolvesMeta } : null;
+  state.resolving = d?.resolving || null;
   state.composerKind = d?.kind || 'chat';
   closeMentionMenu();
   autoGrowInput();
@@ -74,34 +72,30 @@ export function insertMsgRef(id) {
   if (id) insertComposerToken(`#${id} `);
 }
 
-export function primeReply(id, resolveOnSend = null) {
+export function primeReply(id, resolve = false) {
   const room = state.currentRoom;
   if (!room || state.sending || !caps().post || state.roomDetail?.archived_at) return;
   const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   if (!orig || orig.room !== room) return;
-  const question = resolveOnSend !== null;
-  if (question && (orig.kind !== 'ask_human' || orig.resolved_at)) return;
+  if (resolve && (orig.kind !== 'ask_human' || orig.resolved_at)) return;
 
-  state.resolvesID = question ? id : 0;
-  state.resolvesMeta = question ? { author: orig.author, body: orig.body || '', resolveOnSend } : null;
-  if (!question) {
-    state.composerKind = 'chat';
-    syncComposerMode();
-  }
+  state.resolving = resolve ? { id, author: orig.author, body: orig.body } : null;
+  state.composerKind = 'chat';
+  syncComposerMode();
   renderResolvingBar();
 
   // Replace only a prefix we inserted and the writer left intact.
   const ta = $('msgInput');
   const old = state.drafts.get(room)?.replyPrefix;
-  const mention = !question && orig.author === state.me?.name ? '' : `@${orig.author} `;
-  const prefix = resolveOnSend === true ? mention : `${mention}#${id} `;
-  if ((old && old !== prefix) || !ta.value.startsWith(prefix)) {
-    ta.setRangeText(prefix, 0, old && ta.value.startsWith(old) ? old.length : 0, 'end');
-  }
+  const mention = orig.author === state.me?.name ? '' : `@${orig.author} `;
+  const prefix = `${mention}#${id} `;
+  const replacing = old && ta.value.startsWith(old);
+  const insert = !ta.value.startsWith(prefix);
+  if (insert) ta.setRangeText(prefix, 0, replacing ? old.length : 0, 'end');
   closeMentionMenu();
   autoGrowInput();
   syncSendState();
-  saveRoomDraft(room, prefix);
+  saveRoomDraft(room, insert ? prefix : old);
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }
@@ -188,22 +182,13 @@ export function renderPendingFiles() {
 }
 
 export function renderResolvingBar() {
-  if (state.resolvesID > 0 && state.resolvesMeta) {
-    const willResolve = state.resolvesMeta.resolveOnSend !== false;
-    $('resolvingBar').hidden = false;
-    $('resolvingBar').classList.toggle('clarify', !willResolve);
-    $('resolvingTitle').textContent = willResolve
-      ? `回复并解决 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}`
-      : `追问 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}（保持待处理）`;
-    if (english) $('resolvingTitle').textContent = (willResolve ? 'Reply and resolve' : 'Follow up on') + ' #' + state.resolvesID + ' · @' + state.resolvesMeta.author;
-    $('resolvingQuote').textContent = stripMd(state.resolvesMeta.body);
-    const toggleBtn = $('toggleResolveModeBtn');
-    if (toggleBtn) toggleBtn.textContent = willResolve ? (english ? 'Ask a follow-up' : '改为仅追问') : (english ? 'Reply and resolve' : '改为回复并解决');
-    state.composerKind = 'chat';
-    syncComposerMode();
-  } else {
-    $('resolvingBar').hidden = true;
-  }
+  const target = state.resolving;
+  $('resolvingBar').hidden = !target;
+  if (!target) return;
+  $('resolvingTitle').textContent = english
+    ? `Sending will resolve #${target.id} from @${target.author}`
+    : `发送后将解决 @${target.author} 的提问 #${target.id}`;
+  $('resolvingQuote').textContent = stripMd(target.body || '');
 }
 
 export function uploadFiles(fileList) {
@@ -261,12 +246,10 @@ export async function sendMessage() {
   if (!body && ready.length === 0) return;
 
   const kind = state.composerKind || 'chat';
-  const willResolve = Boolean(state.resolvesID > 0 && state.resolvesMeta?.resolveOnSend !== false);
+  const resolvedTarget = state.resolving?.id;
   const payload = { body, kind };
   if (ready.length > 0) payload.file_ids = ready.map(f => f.meta.id);
-  if (willResolve) payload.resolves_id = state.resolvesID;
-
-  const resolvedTarget = willResolve ? state.resolvesID : 0;
+  if (resolvedTarget) payload.resolves_id = resolvedTarget;
   const sentTempIds = new Set(ready.map(f => f.tempId));
   state.sending = true;
   $('sendBtn').disabled = true;
@@ -277,8 +260,7 @@ export async function sendMessage() {
       $('msgInput').value = '';
       autoGrowInput();
       state.pendingFiles = state.pendingFiles.filter(f => !sentTempIds.has(f.tempId));
-      state.resolvesID = 0;
-      state.resolvesMeta = null;
+      state.resolving = null;
       state.composerKind = 'chat';
       saveRoomDraft(room);
       renderPendingFiles();
@@ -300,7 +282,7 @@ export async function sendMessage() {
       }
       toast(label, 4800);
     }
-    if (resolvedTarget > 0) {
+    if (resolvedTarget) {
       const orig = state.messages.find(m => m.id === resolvedTarget && m.room === room) || state.openQuestions.find(q => q.id === resolvedTarget);
       if (orig && !orig.resolved_at) {
         const updated = { ...orig, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() };
@@ -309,7 +291,7 @@ export async function sendMessage() {
       }
     }
   } catch (err) {
-    toast(`发送失败：${err.message}`);
+    toast((english ? 'Could not send. ' : '发送失败。') + err.message);
   } finally {
     state.sending = false;
     $('msgInput').readOnly = !caps().post;
@@ -513,19 +495,17 @@ function wireComposer() {
   });
 
   $('clearResolveBtn').addEventListener('click', () => {
-    state.resolvesID = 0;
-    state.resolvesMeta = null;
+    if (state.sending) return;
+    state.resolving = null;
     saveRoomDraft(state.currentRoom);
     renderResolvingBar();
-  });
-  $('toggleResolveModeBtn')?.addEventListener('click', () => {
-    if (!state.resolvesMeta) return;
-    state.resolvesMeta.resolveOnSend = state.resolvesMeta.resolveOnSend === false;
-    saveRoomDraft(state.currentRoom);
-    renderResolvingBar();
+    $('msgInput').focus();
   });
 
   $('askToggleBtn')?.addEventListener('click', () => {
+    if (state.sending) return;
+    state.resolving = null;
+    renderResolvingBar();
     state.composerKind = state.composerKind === 'ask_human' ? 'chat' : 'ask_human';
     syncComposerMode();
     saveRoomDraft(state.currentRoom);

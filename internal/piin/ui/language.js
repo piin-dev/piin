@@ -46,7 +46,7 @@ const labels = {
   "提交问题": "Ask for a decision",
   "发送": "Send",
   "回复并解决": "Reply and resolve",
-  "改为追问": "Ask a follow-up",
+  "取消解决，保留回复": "Keep the reply and leave the question open",
   "全部消息": "All messages",
   "只看提问": "Questions",
   "最近 200 条，含已解决的提问": "Latest 200, including resolved questions",

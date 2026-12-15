@@ -219,13 +219,9 @@ export function appendMessageToCurrentTimeline(m) {
 // Keep the typed draft and attachments when a question is closed or withdrawn elsewhere.
 function clearReplyTarget(room, id) {
   const draft = state.drafts.get(room);
-  if (draft?.resolvesID === id) {
-    draft.resolvesID = 0;
-    draft.resolvesMeta = null;
-  }
-  if (state.currentRoom === room && state.resolvesID === id) {
-    state.resolvesID = 0;
-    state.resolvesMeta = null;
+  if (draft?.resolving?.id === id) draft.resolving = null;
+  if (state.currentRoom === room && state.resolving?.id === id) {
+    state.resolving = null;
     invalidate('reply');
   }
 }

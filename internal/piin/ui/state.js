@@ -86,7 +86,7 @@ export const state = {
   editingDraftKind: '',
   roomLoading: false,
   sending: false,
-  drafts: new Map(), // room -> { text, replyPrefix, pendingFiles, resolvesID, resolvesMeta, kind }
+  drafts: new Map(), // room -> { text, replyPrefix, pendingFiles, resolving, kind }
   collapsedGroups: loadCollapsedGroups(),
   mentionOpen: false,
   mentionIdx: 0,
@@ -104,8 +104,7 @@ export const state = {
   boardDirty: false,
   boardEditBaseRev: 0,
   pendingFiles: [],
-  resolvesID: 0,
-  resolvesMeta: null,
+  resolving: null,
   sseAbort: null,
   sseConnected: false,
   navSeq: 0,

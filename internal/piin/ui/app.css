@@ -844,10 +844,8 @@
     background: var(--ask-bg); border: var(--rule) solid var(--ask-line); color: var(--ask-ink);
     border-radius: var(--r-ctl); padding: var(--pair-gap) 10px; font-size: var(--fs-meta); margin-bottom: var(--space-2);
   }
-  .resolving-bar.clarify { background: var(--surface); border-color: var(--line-strong); color: var(--text); }
   .resolving-bar[hidden] { display: none; }
-  .resolving-info { min-width: 0; }
-  .resolving-right { display: inline-flex; align-items: center; gap: var(--pair-gap); flex: none; }
+  .resolving-info { min-width: 0; overflow-wrap: anywhere; }
   .resolving-quote { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 
   .pending-files { display: flex; flex-wrap: wrap; gap: var(--pair-gap); margin-bottom: 8px; }

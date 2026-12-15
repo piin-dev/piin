@@ -469,13 +469,13 @@ export function renderMessageHTML(m, prev, animate) {
     bodyHTML = `<div class="md">${renderMarkdown(m.body, mdRenderOpts)}</div>`;
   }
 
-  // P0-6: Crisp 2-action ask card + ⋯ overflow popover!
+  // Follow-up is a regular reply. Only the primary action resolves the question.
   const actionsHTML = (!isEditing && canPost && m.kind === 'ask_human')
     ? (resolved
         ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="reopen" data-id="${m.id}">${english ? 'Reopen' : '重新打开'}</button></div>`
         : `<div class="msg-actions">
              <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}">${icon('reply', 'i-sm')}<span>${english ? 'Reply and resolve' : '回复并解决'}</span></button>
-             <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}">${english ? 'Follow up' : '继续追问'}</button>
+             <button type="button" class="btn btn-sm" data-action="reply-msg" data-id="${m.id}">${english ? 'Follow up' : '继续追问'}</button>
              <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="${english ? 'More question actions' : '更多提问操作'}" title="${english ? 'More question actions' : '更多提问操作'}">${icon('dots', 'i-sm')}</button>
            </div>`)
     : '';
@@ -835,7 +835,6 @@ function wireTimeline() {
     },
     'reply-msg': (btn) => hooks.primeReply(Number(btn.dataset.id)),
     'reply-resolve': (btn) => hooks.primeReply(Number(btn.dataset.id), true),
-    'clarify': (btn) => hooks.primeReply(Number(btn.dataset.id), false),
     'ask-more': (btn) => {
       const targetId = Number(btn.dataset.id);
       const targetAuthor = btn.dataset.author;
@@ -888,18 +887,17 @@ function wireTimeline() {
       const id = trigger.dataset.toolsFor;
       const moderate = trigger.dataset.moderate === 'yes';
       const names = {
-        'reply-msg': (english ? 'Reply to #' : '回复 #') + id,
         'ref-msg': (english ? 'Quote #' : '引用 #') + id,
         'copy-link': english ? 'Copy link' : '复制消息链接',
         'edit-msg': english ? 'Edit message' : '编辑消息',
         'del-msg': english ? 'Delete message' : '删除消息'
       };
-      const icons = { 'reply-msg': 'reply', 'ref-msg': 'hash', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
+      const icons = { 'ref-msg': 'hash', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
       for (const button of tools.querySelectorAll('button')) {
         const key = button.dataset.action;
         button.innerHTML = icon(icons[key], 'i-sm') + esc(names[key]);
         button.dataset.id = id;
-        button.hidden = (key === 'reply-msg' || key === 'ref-msg') ? !caps().post || Boolean(state.roomDetail?.archived_at)
+        button.hidden = key === 'ref-msg' ? !caps().post || Boolean(state.roomDetail?.archived_at)
           : !moderate && (key === 'edit-msg' || key === 'del-msg');
       }
       const rect = trigger.getBoundingClientRect();
