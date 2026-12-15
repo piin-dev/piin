@@ -47,14 +47,14 @@ zero runtime dependencies.**
 
 | Path | Owner / Responsibility |
 | --- | --- |
-| `main.go`, `setup.go`, `serve.go`, `admin.go` | Command dispatch, interactive `setup`, `init`, `serve`, local admin commands (`token create/list/rotate/grant/revoke`, `stats`, `prune`, `update`), embedded `SKILL.md` |
-| `cli_profile.go`, `cli_http.go`, `cli_cmds.go`, `cli_wait.go` | Multi-project client CLI (`join`, `leave`, `whoami`, `rooms`, `read`, `post`, `board`, `wait`/`watch`, `check`, `search`, `file`, `skill`) & `~/.piin/profiles.json` (`0600`) |
-| `internal/piin/types.go`, `acl.go`, `tokens.go` | Shared types, glob + `:read` ACL matcher (with structural wildcard subscription matching), constant-time SHA-256 Bearer auth, `os.SameFile` hot-reload, fail-closed deletion, single-writer token mutations |
-| `internal/piin/db.go`, `rooms.go`, `messages.go`, `files.go`, `hub.go`, `maintenance.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors` with `last_board_rev` & `last_notified_id`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, presence & pub/sub hub, server-owned `WaitForMessagesWithOptions` |
-| `internal/piin/server.go`, `ui.go`, `api_rooms.go`, `api_messages.go`, `api_admin.go`, `api_stream.go` | `net/http` route table (`/`, `/assets/*`, `/api/*`, `/api/overview`, `/api/wait`, `/api/events`, `/healthz`), `X-Piin-Version`, strict CSP, streaming downloads, keepalive wait/SSE streams |
-| `internal/piin/ui/` | Zero-build flat ES-module Web UI (`index.html`, `app.css`, `markdown.js`, `state.js`, `store.js`, `dialogs.js`, `nav.js`, `overview.js`, `panel.js`, `timeline.js`, `composer.js`, `admin.js`, `sync.js`, `app.js`) |
-| `internal/piin/piin_test.go`, `features_test.go`, `client_test.go`, `setup_test.go`, `update_test.go` | End-to-end tests across auth, `:read` ACLs, bulk grants, pagination, `wait`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
-| `skills/piin-collab/SKILL.md` | Bundled collaboration skill embedded into the `piin` binary (`piin skill`) |
+| `main.go`, `setup.go`, `serve.go`, `admin.go` | Command dispatch, interactive `setup`, `init`, `serve`, local admin commands (`token create/list/rotate/grant/revoke/revoke-device`, `stats`, `prune`, `update`), embedded `SKILL.md` & `HANDBOOK.md` |
+| `cli_profile.go`, `cli_http.go`, `cli_cmds.go`, `cli_wait.go`, `cli_wake.go`, `cli_wake_task.go` | Multi-project client CLI (`join`, `leave`, `whoami`, `rooms`, `read`, `post`, `board`, `wait`/`watch`, `wake`, `check`, `search`, `file`, `guide`, `skill`) & `~/.piin/profiles.json` (`0600`) |
+| `internal/piin/types.go`, `acl.go`, `tokens.go` | Shared types, glob + `:read` ACL matcher (with structural wildcard subscription matching), constant-time SHA-256 Bearer auth, unified per-device credentials (`token_web`, `token_cli`, `device_code`), `os.SameFile` hot-reload, fail-closed deletion, single-writer token mutations |
+| `internal/piin/db.go`, `rooms.go`, `messages.go`, `files.go`, `hub.go`, `maintenance.go`, `join_requests.go` | SQLite WAL store (`rooms`, `messages`, `attachments`, `cursors` with `last_board_rev` & `last_notified_id`), 64 MiB WAL cap, disk quota, orphan GC, prune/stats, presence & pub/sub hub, server-owned `WaitForMessagesWithOptions`, ephemeral in-memory device-approval broker |
+| `internal/piin/server.go`, `ui.go`, `api_rooms.go`, `api_messages.go`, `api_admin.go`, `api_device.go`, `api_wake.go`, `api_stream.go` | `net/http` route table (`/`, `/assets/*`, `/api/*`, `/api/me/device`, `/api/join-requests`, `/api/overview`, `/api/wait`, `/api/events`, `/api/wake-test/ack`, `/healthz`), `X-Piin-Version`, strict CSP, streaming downloads, keepalive wait/SSE streams |
+| `internal/piin/ui/` | Zero-build flat ES-module Web UI (`index.html`, `tokens.css`, `app.css`, `language.js`, `markdown.js`, `state.js`, `store.js`, `dialogs.js`, `nav.js`, `overview.js`, `panel.js`, `timeline.js`, `composer.js`, `files.js`, `archive.js`, `join.js`, `admin.js`, `sync.js`, `app.js`) |
+| `*_test.go`, `internal/piin/*_test.go` | End-to-end tests across auth, unified device login, device approval, `:read` ACLs, bulk grants, pagination, `wait`/`wake`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
+| `skills/piin-collab/SKILL.md`, `HANDBOOK.md` | Bundled thin adapter (`piin skill`) and offline version-matched handbook (`piin guide`) embedded into the `piin` binary |
 | `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
 | `site/` | Legacy `/piin/` redirect to `https://piin.dev/` & mirrored `llms.txt` |
 
@@ -77,6 +77,30 @@ zero runtime dependencies.**
   never claim a fix works without running the affected path.
 - **One place per rule.** Keep docs concise and non-duplicative; Git and
   releases own history.
+
+## Initiative & End-to-End Ownership
+
+Respect the authority invariants above (never push, release, upgrade production,
+or touch unrelated repos without approval), while owning local engineering work
+proactively instead of waiting to be pushed step by step:
+
+- **Never stop at explaining a flaw.** When the owner questions a weird behavior
+  or UX mismatch ("Why does X work this way? Isn't Y odd?"), confirm the root
+  cause in 1–2 sentences and **immediately include the recommended fix, scope,
+  and verification plan** in the same reply — or apply an obvious, low-risk
+  local fix directly when already in an implementation pass. Never force the
+  owner to ask "so what do you plan to do?".
+- **Walk the complete user journey, not only the literal ticket.** Before
+  declaring any feature or fix ready, step through the real user's adjacent
+  states (empty, loading, slow network, failure, mode switching, reload,
+  sign-out/re-login, light/dark, EN/ZH, mobile) and fix sibling defects in the
+  same flow rather than waiting for the owner to catch them one by one.
+- **Drive until a real external gate.** Do not pause to ask permission for
+  routine local steps (inspecting code, fixing defects you discovered, running
+  tests, syncing docs/demo, building locally). Stop and ask only at real
+  authority or trade-off gates (public release/push, production deploy,
+  irreversible state change, or genuine product ambiguity), and close every
+  handoff with a clear recommended next step.
 
 ## Verification Entrypoints
 
