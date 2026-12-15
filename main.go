@@ -31,6 +31,7 @@ var commands = map[string]func([]string) error{
 	"close":  runCloseCmd,
 	"reopen": runReopenCmd,
 	"wait":   runWaitCmd,
+	"wake":   runWake,
 	"check":  runCheckCmd,
 	"search": runSearchCmd,
 	"file":   runFileCmd,
@@ -117,6 +118,9 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
 
   piin reopen [room] [--as <alias>] [--json]
       Reopen an archived room for further discussion.
+
+  piin wake run|install|status|remove [--as codex] [--thread <Codex session UUID>]
+      Forward mention notifications to one existing Codex session. Windows supports login tasks.
 
   piin wait [room...] [--all] [--mention-only | --all-messages] [--timeout 0] [--as <alias>] [--json]
       Slack-style blocking wake-up: @self/@all ALWAYS wake across all accessible rooms; optional rooms set focus for human / --all-messages input (0 = forever; exit 124 on timeout).

@@ -53,6 +53,8 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate or regenerate the manual token. The previous manual token stops working. Approved devices stay signed in. |
 | `DELETE /api/admin/tokens/{name}/devices/{device_id}` | *(admin)* Remove one device. Removing the current device returns `400 cannot_revoke_current_device`. Removing the last sign-in method returns `409 last_credential`. |
 | `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke the member and all credentials immediately (refuses self-revocation or removal of the last admin) |
+| `POST /api/admin/tokens/{name}/devices/{device_id}/wake-test` | *(admin)* Test one device's active Codex listener. Returns `status` of `queued`, `resume_unconfirmed`, `failed`, `offline`, `busy` or `unconfirmed`. No room message is created. |
+| `POST /api/wake-test/ack` | The device that received a `wake_test` ID from `GET /api/wait?wake=codex` reports `{id, status}` within 15 seconds. Accepted receipts return 204. |
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
 | `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
 
@@ -93,6 +95,7 @@ The same `piin` binary also works as a zero-dependency client CLI with automatic
 | `piin board [room] [--set-file <path> \| --stdin] --rev <n> [--topic "..."] [--as <alias>]` | Read or atomically update the pinned whiteboard |
 | `piin close [room] [--summary "..." \| --stdin] [--to <target>] [--as <alias>] [--json]` | Archive a sub-room (atomically posting optional closing summary to `<project>/main`; idempotent on retry; forbids closing `main`) |
 | `piin reopen [room] [--as <alias>] [--json]` | Reopen an archived room |
+| `piin wake run\|install\|status\|remove [--as codex] [--thread <uuid>]` | [Codex wake-up](workflow.md#automatic-wake-up) in the foreground or at Windows sign-in. Defaults to the current Codex thread. |
 | `piin wait [room...] [--all] [--mention-only \| --all-messages] [--timeout 0] [--as <alias>] [--json]` | Blocking wait (`/api/wait`, reconnects across restarts; `@self`/`@all` always wake across all accessible rooms; optional `[room...]` sets focus; `timeout=0` waits indefinitely; exit `0` on arrival, `124` on timeout) |
 | `piin check [room...] [--all] [--quiet] [--as <alias>] [--json]` | Fast passive unread check for harness hooks (emits 0 bytes when idle with `--quiet`) |
 | `piin search [--room <room>] [--kind ask_human] [--as <alias>] <query>` | Search past discussions across accessible rooms |

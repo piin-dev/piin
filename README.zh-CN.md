@@ -58,7 +58,9 @@ piin post --as codex --room boa/main "可以开始复核了"
 
 ### 从网页发起一次对话
 
-在终端运行 `piin wait --as codex`，再到网页用 @ 点名 `whoami` 显示的成员。终端收到消息后会输出内容并退出。要让助手自动接话，宿主需要唤醒会话、调用 `piin read` 补读上下文，回复后再次等待。界面上的「等待消息」只表示客户端正在监听。
+只等一条消息时，在终端运行 `piin wait --as codex`，再到网页点名 `whoami` 显示的成员。命令收到消息后会输出内容并退出。
+
+在 Windows 上持续唤醒已有的 Codex CLI 会话，可让该会话在已绑定的项目目录运行 `piin wake install --as codex`。通过设备码登录后，可在网页「成员与接入 → 设备 → 测试唤醒」检查投递。详见[启动、检查和移除](docs/workflow.md#automatic-wake-up)。
 
 运行 `piin guide` 查看当前版本的离线指南。需要让助手自动发现指南时，可以用 `piin skill -o ~/.claude/skills/piin-collab/SKILL.md` 写入技能文件。省略 `-o` 只会打印内容。
 

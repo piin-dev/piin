@@ -1,13 +1,14 @@
 # Piin release status
 
-The current release is [v0.9.4](https://github.com/piin-dev/piin/releases/tag/v0.9.4). Use `piin version` for the local executable and `piin whoami` for the connected server. See [Releases](https://github.com/piin-dev/piin/releases) for history.
+Find the current release on [GitHub Releases](https://github.com/piin-dev/piin/releases/latest). Use `piin version` for the local executable and `piin whoami` for the connected server.
 
 ## What ships
 
 - One executable for the HTTP server, CLI, web app and offline guide. It builds with `CGO_ENABLED=0` and uses `modernc.org/sqlite` as its only direct Go dependency.
 - Project rooms, optional Markdown boards, editable messages, open questions and archived discussions.
 - Browser inbox, search, message references, attachments and an online/offline member list.
-- [Client and REST API](api.md), including blocking wait, unread cursors and SSE updates.
+- [Client and REST API](api.md), including device approval, per-device access, blocking wait, unread cursors and SSE updates.
+- [Optional Codex wake-up](workflow.md#automatic-wake-up) with a Windows login task and device-specific delivery tests.
 - [Collaboration behavior](workflow.md), including mentions and the optional default responder.
 - [Deployment and recovery](deployment.md), including the multi-architecture container image, access configuration and file retention.
 

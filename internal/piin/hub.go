@@ -487,10 +487,10 @@ func (s *Store) broadcastPresence() {
 //   - Outside focus rooms (inFocus=false), unmentioned messages stay silent so focusing a project/room
 //     never loses cross-room @mentions while avoiding cross-project noise.
 //   - Inside focus rooms (inFocus=true):
-//     * WaitModeAll wakes on every peer message.
-//     * WaitModeSmart (default) wakes on unmentioned human messages ONLY when a writable lead_agent is configured
-//       (true Slack behavior: when lead_agent is unset, unmentioned messages stay calmly as unread context instead
-//       of stampeding every listener).
+//   - WaitModeAll wakes on every peer message.
+//   - WaitModeSmart (default) wakes on unmentioned human messages ONLY when a writable lead_agent is configured
+//     (true Slack behavior: when lead_agent is unset, unmentioned messages stay calmly as unread context instead
+//     of stampeding every listener).
 func messageMatchesWait(m Message, roomLead string, isReadOnly, inFocus bool, p *Principal, mode string) bool {
 	if m.Author == p.Name {
 		return false
@@ -661,6 +661,8 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 				return res, nil
 			}
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
+		case id := <-opts.wakeTest:
+			return WaitResult{WakeTest: id, Messages: []Message{}}, nil
 		case <-timerC:
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
 		case ev := <-sub.Events:

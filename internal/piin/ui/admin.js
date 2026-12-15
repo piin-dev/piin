@@ -54,9 +54,15 @@ function memberDevices(member) {
     ${devices.map(d => {
       const label = d.label || (english ? 'Unnamed device' : '未命名设备');
       const when = d.created_at ? new Date(d.created_at).toLocaleString(english ? 'en' : 'zh-CN') : '';
-      return `<div class="device-line">
-        <div><strong>${esc(label)}</strong><div class="device-date">${esc(when)} · ${esc(d.id.slice(-6))}</div></div>
-        <button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>
+      return `<div class="device-entry">
+        <div class="device-line">
+          <div><strong>${esc(label)}</strong><div class="device-date">${esc(when)} · ${esc(d.id.slice(-6))}</div></div>
+          <div class="device-actions">
+            <button type="button" class="btn btn-sm" data-device-wake="${esc(d.id)}">${english ? 'Test wake' : '测试唤醒'}</button>
+            <button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>
+          </div>
+        </div>
+        <div class="wake-result" role="status"></div>
       </div>`;
     }).join('')}
     ${last ? `<p class="field-hint">${english ? 'To remove the last device, add another device or generate a manual token first.' : '这是唯一的登录方式。移除前请先接入另一台设备或生成手动令牌。'}</p>` : ''}
@@ -73,6 +79,41 @@ async function handleDeviceAction(e, details) {
     const cmd = buildCliCommand({room, handle:name});
     const ok = await copyText(cmd);
     toast(ok ? (english ? 'Command copied. Check the code after running it.' : '命令已复制，运行后请核对设备码。') : (english ? 'Copy failed' : '复制失败'));
+    return;
+  }
+  const wake = e.target.closest('[data-device-wake]');
+  if (wake) {
+    const result = wake.closest('.device-entry').querySelector('.wake-result');
+    const labels = english ? {
+      offline: 'No listener on this device. Run piin wake run in the bound project.',
+      busy: 'Listener busy. Try again shortly.',
+      queued: 'Codex queued the reminder. Check the session for a response.',
+      resume_unconfirmed: 'Reminder queued. Could not confirm session resume.',
+      failed: 'Delivery failed. Check the Codex session on this device.',
+      unconfirmed: 'No receipt yet. Check the device before retrying.'
+    } : {
+      offline: '未检测到唤醒监听。请在该设备的项目目录执行 piin wake run。',
+      busy: '监听器正忙，请稍后重试。',
+      queued: '提醒已进入 Codex 队列，可在对应会话查看响应。',
+      resume_unconfirmed: '提醒已排队，尚未确认会话恢复。',
+      failed: '投递失败，请检查这台设备上的 Codex 会话。',
+      unconfirmed: '尚未收到回执，请先检查设备再重试。'
+    };
+    wake.disabled = true;
+    result.textContent = english ? 'Waiting for the device…' : '等待设备回执…';
+    try {
+      const path = `/api/admin/tokens/${encodeURIComponent(name)}/devices/${encodeURIComponent(wake.dataset.deviceWake)}/wake-test`;
+      const {status, demo} = await api(path, {method:'POST', signal:AbortSignal.timeout(20000)});
+      if (demo) {
+        result.textContent = status === 'queued'
+          ? (english ? 'Demo only. Simulated queue receipt.' : '演示中模拟了队列接收，未实际投递。')
+          : (english ? 'Demo only. Simulated offline device.' : '此示例设备处于离线状态。');
+      } else {
+        result.textContent = labels[status] || labels.unconfirmed;
+      }
+    } catch {
+      result.textContent = labels.unconfirmed;
+    } finally { wake.disabled = false; }
     return;
   }
   const btn = e.target.closest('[data-device-remove]');

@@ -53,6 +53,17 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 		Timeout: time.Duration(timeoutSec) * time.Second,
 	}
 
+	if q.Get("wake") == "codex" && p.CredentialID != "" {
+		key := wakeDevice{p.Name, p.CredentialID}
+		ch := make(chan string)
+		if _, busy := a.wakeTests.listeners.LoadOrStore(key, ch); busy {
+			writeJSONError(w, http.StatusConflict, "this device already has a wake listener")
+			return
+		}
+		defer a.wakeTests.listeners.CompareAndDelete(key, ch)
+		opts.wakeTest = ch
+	}
+
 	// Short waits (<= 15s) return a standard buffered JSON response.
 	if timeoutSec > 0 && timeoutSec <= 15 {
 		res, err := a.store.WaitForMessagesWithOptions(r.Context(), p, opts)
