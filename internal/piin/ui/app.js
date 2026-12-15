@@ -343,6 +343,45 @@ $('revealTokenBtn').addEventListener('click', () => {
   $('revealTokenBtn').innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${shown ? 'eye' : 'eye-off'}"/></svg>`;
 });
 
+async function signInWeb(token, restore = false) {
+  const opts = {tokenOverride:token, skipAuthRedirect:true, cache:'no-store'};
+  const me = await api('/api/me',opts);
+  if (me.login_method !== 'manual') {
+    if (!restore) localStorage.setItem(TOKEN_KEY,token);
+    state.token = token;
+    return me;
+  }
+  // Two tabs opening an older binding should pick up the same migration.
+  const enroll = async () => {
+    if (restore && localStorage.getItem(TOKEN_KEY) !== token) {
+      const current = localStorage.getItem(TOKEN_KEY);
+      if (!current) throw new Error(english ? 'Signed out' : '已退出登录');
+      const updated = await api('/api/me',{...opts,tokenOverride:current});
+      state.token = current;
+      return updated;
+    }
+    const label = /Android|iPhone|iPad|Windows|Macintosh|Linux/.exec(navigator.userAgent)?.[0] || 'Web';
+    let session;
+    try {
+      session = await api('/api/me/device',{...opts,method:'POST',json:{client:'web',label}});
+    } catch (err) {
+      if (err.data?.code !== 'device_limit_reached') throw err;
+      if (restore) return me;
+      throw new Error(english ? 'Device limit reached. Remove an unused device first.' : '设备数已达上限，请先移除不用的设备。');
+    }
+    if (!session?.token || !session.device?.id) throw new Error(english ? 'Incomplete device sign-in' : '设备登录信息不完整');
+    try {
+      localStorage.setItem(TOKEN_KEY,session.token);
+    } catch (err) {
+      await api('/api/me/device',{...opts,method:'DELETE',tokenOverride:session.token}).catch(()=>{});
+      throw err;
+    }
+    state.token = session.token;
+    return {...me, device_id:session.device.id, login_method:session.device.method};
+  };
+  return navigator.locks ? navigator.locks.request('piin-browser-sign-in',enroll) : enroll();
+}
+
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const tok = $('tokenInput').value.trim();
@@ -352,9 +391,7 @@ $('loginForm').addEventListener('submit', async (e) => {
   const btn = $('loginSubmitBtn');
   btn.disabled = true;
   try {
-    const me = await api('/api/me', { tokenOverride: tok, skipAuthRedirect: true });
-    localStorage.setItem(TOKEN_KEY, tok);
-    state.token = tok;
+    const me = await signInWeb(tok);
     $('tokenInput').value = '';
     await enterApp(me);
   } catch (err) {
@@ -389,6 +426,15 @@ $('meMenuPopover').addEventListener('click', async (e) => {
     state.boardEditing = state.boardDirty = false;
     state.currentRoom = null;
     state.roomDetail = null;
+    stopSSE();
+    let signOutWarning = '';
+    if (state.me?.login_method === 'token_web') {
+      try {
+        await api('/api/me/device',{method:'DELETE',skipAuthRedirect:true,signal:AbortSignal.timeout(4000)});
+      } catch (err) {
+        if (err.status !== 401) signOutWarning = english ? 'Signed out locally. Check the device list when online.' : '已在本机退出，联网后请核对设备列表。';
+      }
+    }
     localStorage.removeItem(TOKEN_KEY);
     state.token = '';
     state.me = null;
@@ -396,7 +442,7 @@ $('meMenuPopover').addEventListener('click', async (e) => {
     state.openQuestions = [];
     state.drafts.clear();
     revokeThumbs();
-    showLogin();
+    showLogin(signOutWarning);
   }
 });
 $('membersFooterBtn').addEventListener('click', () => {
@@ -563,7 +609,7 @@ syncThemeUI();
     return;
   }
   try {
-    const me = await api('/api/me', { skipAuthRedirect: true });
+    const me = await signInWeb(state.token, true);
     await enterApp(me);
   } catch (err) {
     if (err.status === 401) {

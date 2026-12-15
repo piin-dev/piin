@@ -17,7 +17,16 @@ import (
 	"time"
 )
 
-// MaxDevicesPerPrincipal bounds how many device-approved credentials one member may hold concurrently.
+const (
+	loginManual = "manual"
+	loginCode   = "device_code"
+	loginWeb    = "token_web"
+	loginCLI    = "token_cli"
+)
+
+func tokenLogin(method string) bool { return method == loginWeb || method == loginCLI }
+
+// MaxDevicesPerPrincipal bounds all device credentials for a member.
 const MaxDevicesPerPrincipal = 16
 
 var (
@@ -33,6 +42,7 @@ var (
 // DeviceCredential is a single device-approved credential belonging to a principal.
 // Only its SHA-256 digest is stored on disk in tokens.json.
 type DeviceCredential struct {
+	Method      string `json:"method,omitempty"`
 	ID          string `json:"id"`
 	Label       string `json:"label,omitempty"`
 	TokenSHA256 string `json:"token_sha256"`
@@ -41,6 +51,7 @@ type DeviceCredential struct {
 
 // DeviceSummary is the admin-safe metadata view of a DeviceCredential (never exposes hashes).
 type DeviceSummary struct {
+	Method    string `json:"method"`
 	ID        string `json:"id"`
 	Label     string `json:"label,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
@@ -108,7 +119,8 @@ type compiledPrincipal struct {
 type compiledCred struct {
 	principal Principal
 	hashBytes []byte
-	deviceID  string // "" for primary manual token; "dev_..." for approved device
+	deviceID  string
+	method    string
 }
 
 type compiledState struct {
@@ -283,7 +295,7 @@ func compileRecords(records []TokenRecord) (compiledState, error) {
 			creds = append(creds, compiledCred{
 				principal: p,
 				hashBytes: hashBytes,
-				deviceID:  "",
+				method:    loginManual,
 			})
 		}
 
@@ -311,8 +323,16 @@ func compileRecords(records []TokenRecord) (compiledState, error) {
 				}
 				seenHashes[devHex] = struct{}{}
 
+				method := dev.Method
+				if method == "" {
+					method = loginCode
+				}
+				if method != loginCode && (!tokenLogin(method) || len(primaryHash) == 0) {
+					return compiledState{}, fmt.Errorf("%w: invalid login method on device %q", ErrInvalidInput, devID)
+				}
 				devices = append(devices, compiledDevice{
 					summary: DeviceSummary{
+						Method:    method,
 						ID:        devID,
 						Label:     sanitizeDeviceName(dev.Label),
 						CreatedAt: strings.TrimSpace(dev.CreatedAt),
@@ -323,6 +343,7 @@ func compileRecords(records []TokenRecord) (compiledState, error) {
 					principal: p,
 					hashBytes: devHash,
 					deviceID:  devID,
+					method:    method,
 				})
 			}
 		}
@@ -410,6 +431,7 @@ func (a *Authenticator) Authenticate(rawToken string) (*Principal, bool) {
 			p.Rooms = slices.Clone(p.Rooms)
 			p.Perms = slices.Clone(p.Perms)
 			p.CredentialID = a.creds[i].deviceID
+			p.CredentialMethod = a.creds[i].method
 			matched = &p
 		}
 	}
@@ -639,6 +661,7 @@ func (a *Authenticator) loadRecordsForWriteLocked() ([]TokenRecord, error) {
 			for _, d := range e.devices {
 				devs = append(devs, DeviceCredential{
 					ID:          d.summary.ID,
+					Method:      d.summary.Method,
 					Label:       d.summary.Label,
 					TokenSHA256: hex.EncodeToString(d.hashBytes),
 					CreatedAt:   d.summary.CreatedAt,
@@ -799,7 +822,7 @@ func (a *Authenticator) CreateDeviceOnlyMember(name, role string, rooms, perms [
 		return Principal{}, DeviceSummary{}, "", err
 	}
 	p, err := findCompiledPrincipal(st.principals, handle)
-	return p, DeviceSummary{ID: dev.ID, Label: dev.Label, CreatedAt: dev.CreatedAt}, rawTok, err
+	return p, DeviceSummary{ID: dev.ID, Label: dev.Label, CreatedAt: dev.CreatedAt, Method: loginCode}, rawTok, err
 }
 
 // AddDeviceToken appends a fresh device-approved credential to an existing principal without modifying its
@@ -807,6 +830,10 @@ func (a *Authenticator) CreateDeviceOnlyMember(name, role string, rooms, perms [
 // If verify is non-nil, it is re-evaluated atomically inside the single-writer transaction against the
 // freshly loaded principal so concurrent ACL/admin changes cannot bypass approval guards (TOCTOU-safe).
 func (a *Authenticator) AddDeviceToken(name, deviceLabel string, verify func(Principal) error) (Principal, DeviceSummary, string, error) {
+	return a.issueDevice(name, deviceLabel, loginCode, "", verify)
+}
+
+func (a *Authenticator) issueDevice(name, deviceLabel, method, expectedPrimary string, verify func(Principal) error) (Principal, DeviceSummary, string, error) {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if handle == "" {
 		return Principal{}, DeviceSummary{}, "", fmt.Errorf("%w: principal name is required", ErrInvalidInput)
@@ -830,6 +857,14 @@ func (a *Authenticator) AddDeviceToken(name, deviceLabel string, verify func(Pri
 		idx := findRecordIndex(recs, handle)
 		if idx == -1 {
 			return nil, fmt.Errorf("%w: principal %q not found", ErrNotFound, handle)
+		}
+		dev.Method = method
+		// Serialize the primary-token check with rotation and device creation.
+		if tokenLogin(method) {
+			stored := strings.ToLower(strings.TrimSpace(recs[idx].TokenSHA256))
+			if stored == "" || subtle.ConstantTimeCompare([]byte(stored), []byte(expectedPrimary)) != 1 {
+				return nil, ErrMemberChanged
+			}
 		}
 		if verify != nil {
 			singleState, cErr := compileRecords([]TokenRecord{recs[idx]})
@@ -867,7 +902,7 @@ func (a *Authenticator) AddDeviceToken(name, deviceLabel string, verify func(Pri
 		return Principal{}, DeviceSummary{}, "", err
 	}
 	p, err := findCompiledPrincipal(st.principals, handle)
-	return p, DeviceSummary{ID: dev.ID, Label: dev.Label, CreatedAt: dev.CreatedAt}, rawTok, err
+	return p, DeviceSummary{ID: dev.ID, Label: dev.Label, CreatedAt: dev.CreatedAt, Method: method}, rawTok, err
 }
 
 // RevokeDeviceToken removes a single approved device credential from an existing principal.
@@ -944,27 +979,41 @@ func (a *Authenticator) UpdateToken(name string, role *string, rooms, perms []st
 // RotateToken generates or rotates a principal's primary manual Bearer token (shown once),
 // immediately invalidating any previous primary manual token while preserving all approved devices.
 func (a *Authenticator) RotateToken(name string) (Principal, string, error) {
+	p, raw, _, err := a.rotateToken(name, "")
+	return p, raw, err
+}
+
+// Keep only the initiating web session and independently approved devices.
+func (a *Authenticator) rotateToken(name, keepID string) (Principal, string, []string, error) {
 	handle := strings.ToLower(strings.TrimSpace(name))
 	if handle == "" {
-		return Principal{}, "", fmt.Errorf("%w: principal name is required", ErrInvalidInput)
+		return Principal{}, "", nil, fmt.Errorf("%w: principal name is required", ErrInvalidInput)
 	}
-	rawTok, err := GenerateToken()
+	raw, err := GenerateToken()
 	if err != nil {
-		return Principal{}, "", err
+		return Principal{}, "", nil, err
 	}
+	var revoked []string
 	st, err := a.mutate(false, func(recs []TokenRecord) ([]TokenRecord, error) {
 		idx := findRecordIndex(recs, handle)
-		if idx == -1 {
+		if idx < 0 {
 			return nil, fmt.Errorf("%w: principal %q not found", ErrNotFound, handle)
 		}
-		recs[idx].TokenSHA256 = HashToken(rawTok)
+		recs[idx].TokenSHA256 = HashToken(raw)
+		recs[idx].Devices = slices.DeleteFunc(recs[idx].Devices, func(d DeviceCredential) bool {
+			if !tokenLogin(d.Method) || (d.Method == loginWeb && d.ID == keepID) {
+				return false
+			}
+			revoked = append(revoked, d.ID)
+			return true
+		})
 		return recs, nil
 	})
 	if err != nil {
-		return Principal{}, "", err
+		return Principal{}, "", nil, err
 	}
 	p, err := findCompiledPrincipal(st.principals, handle)
-	return p, rawTok, err
+	return p, raw, revoked, err
 }
 
 // RevokeToken removes a principal and ALL of its credentials (primary manual token + all approved devices);

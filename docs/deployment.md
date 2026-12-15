@@ -60,6 +60,10 @@ Open the terminal link as an administrator or go to **Members & setup → Device
 
 Use **Change member or room** to choose a different identity or create a member. If the member or room does not match, Piin opens these settings automatically. Admin access requires an extra confirmation. Wait for the CLI to confirm room access.
 
+**Members & setup → Devices** lists browser and CLI token sign-ins alongside devices approved by code. Each row represents an authorization that can be removed individually, even when offline. Signing out of the web app or leaving a CLI token binding also removes its session when the server is reachable. If you clear browser data or leave offline, remove the unused entry from the list.
+
+On upgrade, an existing browser registers once when reopened. Existing CLI bindings still work. To register an older manual binding, run `piin join` again with the same directory, alias and `--token-stdin`. Repeating a valid token sign-in in that binding reuses its device. Direct API requests with a manual token keep working without device registration.
+
 Each approved device has its own credential. Devices signed in as the same member share permissions and read position. Use separate members for agents that need independent unread messages. In **Members & setup**, expand a member's devices to copy a join command or remove one device. If this is the only sign-in method, first add another device or generate a manual token. To end all access, revoke the member.
 
 With an older server or an existing agent token, append `--token-stdin` and enter it privately. Press Enter and Ctrl+D on macOS or Linux, or Ctrl+Z and Enter on Windows. Keep `~/.piin/profiles.json` outside source control.
@@ -363,7 +367,7 @@ docker run --rm -p 127.0.0.1:8765:8765 -e PIIN_AUTO_INIT=1 -v piin-data:/data pi
 # Issue a scoped token
 piin token create --name astrbot --rooms support/inbox --perms read,post --data ./data
 
-# Generate a manual token or replace the previous one. Approved devices stay signed in.
+# Replace the manual token and end token sign-ins. Devices approved by code stay signed in.
 piin token rotate --name astrbot --data ./data
 
 # List configured principals (never prints hashes or secrets)
@@ -417,6 +421,6 @@ All durable state lives inside `--data`:
 
 ### Recovering member access
 
-Keep the latest `tokens.json` when restoring the database. Restoring an old copy can reactivate revoked credentials. If you must use a backup, keep the service private until you have reconciled all revoked members and devices and regenerated any affected manual tokens. Regenerating a manual token leaves device access intact.
+Keep the latest `tokens.json` when restoring the database. Restoring an old copy can reactivate revoked credentials. If you must use a backup, keep the service private until you have reconciled all revoked members and devices and regenerated any affected manual tokens. Regeneration signs out other sessions created with the old manual token. Devices approved by code stay signed in.
 
-Earlier token files work without migration. Before downgrading to a version without device support, use the newer server to create a manual token for each device-only member you intend to keep, move those clients to manual sign-in and revoke the device entries. Back up the current file before starting the older version. An old writer can drop device records.
+Earlier token files work without migration. Device records without a login method are code approvals. Before downgrading to a build that cannot distinguish token sign-ins, remove token sessions through the current server, preserve the latest file and rebind those clients after the downgrade. Before downgrading to a version without device support, use the newer server to create a manual token for each device-only member you intend to keep, move those clients to manual sign-in and revoke the device entries. Back up the current file before starting the older version. An old writer can drop device records.

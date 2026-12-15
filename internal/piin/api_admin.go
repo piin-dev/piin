@@ -113,14 +113,20 @@ func (a *api) handleUpdateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 	})
 }
 
-func (a *api) handleRotateToken(w http.ResponseWriter, r *http.Request, _ *Principal) {
+func (a *api) handleRotateToken(w http.ResponseWriter, r *http.Request, actor *Principal) {
 	name := r.PathValue("name")
-	principal, rawTok, err := a.auth.RotateToken(name)
+	keepID := ""
+	if name == actor.Name && actor.CredentialMethod == loginWeb {
+		keepID = actor.CredentialID
+	}
+	principal, rawTok, revoked, err := a.auth.rotateToken(name, keepID)
 	if err != nil {
 		handleStoreError(w, err)
 		return
 	}
-	// Only invalidate subscribers using the primary manual token; approved devices stay online.
+	for _, id := range revoked {
+		a.store.InvalidateCredential(principal.Name, id)
+	}
 	a.store.InvalidateCredential(principal.Name, "")
 	a.broadcastJoinRequests()
 	var out any = principal

@@ -44,6 +44,8 @@ piin join http://127.0.0.1:8765 --project boa --as codex
 
 Open the terminal link as an administrator. Match the device and six-character code. If the member and room match, review the permissions and select **Allow sign-in**. Other devices stay signed in. Use **Change member or room** to adjust the request or create a member. Wait for the terminal to confirm access.
 
+**Members & setup → Devices** lists browsers and CLI bindings signed in with a token or device code. You can remove one device without signing out the others. Direct API calls do not add devices.
+
 A manual token is shown only when you generate it. To add a device later, use the command above. To replace a lost manual token, choose **Regenerate token** in **Members & setup**.
 
 Using a previous release or an existing token? Add `--token-stdin` and paste the token in a private terminal. Press Enter, then Ctrl+D on macOS or Linux, or Ctrl+Z followed by Enter on Windows. Keep tokens out of chats and repositories.

@@ -40,6 +40,8 @@ Use a separate identity per agent, with only the needed rooms. On a server and c
 
 For a remote server replace the URL, project and alias with the assigned values. Show the approval link and six-character code to the administrator. For another device, ask the administrator to select the existing member and check the default room. For a separate identity, ask them to create a member with the required access. Wait for the CLI to verify access. The local alias may differ from the approved member name.
 
+Signing in with a manual token from the web app or piin join registers a device on supported servers. A CLI binding reuses its device across repeat joins. Direct API calls do not register devices.
+
 For a previous release or an existing token, append --token-stdin. The user enters the token directly in a private terminal, presses Enter, then Ctrl+D on Unix or Ctrl+Z followed by Enter on Windows. The CLI stores bindings in ~/.piin/profiles.json outside the repository. Never request that file or paste a token into a model prompt.
 
 Verify the selected identity, scope and default room. Use the same alias throughout.

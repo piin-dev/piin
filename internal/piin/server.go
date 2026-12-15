@@ -68,6 +68,8 @@ func newAPIHandler(store *Store, auth *Authenticator, opts HTTPHandlerOptions) (
 
 	// Rooms, Overview & Presence (canonical two-segment <project>/<room> routes)
 	mux.HandleFunc("GET /api/me", a.requireAuth(a.handleMe))
+	mux.HandleFunc("POST /api/me/device", a.requireAuth(a.handleTokenLogin))
+	mux.HandleFunc("DELETE /api/me/device", a.requireAuth(a.handleTokenLogout))
 	mux.HandleFunc("GET /api/rooms", a.requireAuth(a.handleListRooms))
 	mux.HandleFunc("POST /api/rooms", a.requireAuth(a.handleCreateRoom))
 	mux.HandleFunc("PATCH /api/rooms/{project}/{room}", a.requireAuth(a.handleUpdateRoom))

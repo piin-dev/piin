@@ -10,8 +10,11 @@ func (a *api) handleMe(w http.ResponseWriter, _ *http.Request, p *Principal) {
 	resp := struct {
 		*Principal
 		ServerVersion string      `json:"server_version,omitempty"`
+		DeviceID      string      `json:"device_id,omitempty"`
+		LoginMethod   string      `json:"login_method"`
 		Update        *UpdateInfo `json:"update,omitempty"`
-	}{Principal: p, ServerVersion: ServerVersion}
+	}{Principal: p, ServerVersion: ServerVersion, DeviceID: p.CredentialID, LoginMethod: p.CredentialMethod}
+	w.Header().Set("Cache-Control", "no-store")
 	if p.HasPerm(PermAdmin) && a.opts.UpdateChecker != nil {
 		resp.Update = a.opts.UpdateChecker.Available()
 	}

@@ -26,7 +26,9 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | Method & Path | Description |
 | --- | --- |
 | `GET /healthz` | Unauthenticated liveness check (`{"ok":true,"name":"piin","version":"..."}`) |
-| `GET /api/me` | Current principal (`name`, `role`, `rooms`, `perms`, `server_version`, and admin-only `update` metadata). All authenticated responses also set `X-Piin-Version`. |
+| `GET /api/me` | Current principal, server version, admin-only update metadata, `login_method` and optional `device_id`. Reading this endpoint never registers a device. Authenticated responses set `X-Piin-Version`. |
+| `POST /api/me/device` | Sign in with a manual token. Send `{"client":"web","label":"Laptop"}` or use `"cli"`. Returns `201` with a device and its new credential once. A device credential cannot register another device. |
+| `DELETE /api/me/device` | Sign out the calling browser or CLI token session. Returns `204`. Does not accept a device ID. |
 | `GET /api/rooms` | Lean active room list `{ server_version, me_role, my_rooms, rooms }` filtered by ACL (each room includes `project`, `parent`, `lead_agent`, `can_board`, `read_only`, `archived_at`, `active_agents`). Optional `?include_archived=1`, `?scope=<project>/<room>`, and `?include=open_questions,presence`. |
 | `GET /api/overview` | Aggregated Overview dashboard (`rooms`, `archived_count`, `presence`, `members` with live `status` + persisted `last_seen`, `open_questions`, `recent_media`, `storage`) filtered by ACL |
 | `GET /api/search` | Search message bodies across all accessible rooms (including archived rooms so institutional memory stays retrievable) (`?q=<text>&room=<project>/<room>&kind=ask_human\|chat&limit=20`) |
@@ -46,17 +48,21 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `POST /api/rooms/{project}/{room}/files` | Upload via `multipart/form-data` (`file`) or JSON `{ filename, content \| content_base64, mime_type? }` |
 | `GET /api/files/{id}` | Stream attachment (`410 Gone` if expired by retention TTL) with ACL check, `nosniff`, `inline` for raster images, forced `attachment` for SVG/HTML/others |
 | `GET /api/events` | Live SSE stream (`message`, `message_updated`, `message_deleted`, `room_cleared`, `room_deleted`, `board`, `room`, `resolved`, `presence`) with 15s keepalive, optional `?rooms=a,b` and `?listen=1` |
-| `GET /api/admin/tokens` | *(admin)* List principals, `has_primary_token`, `devices` (`id`, `label`, `created_at`) and `accessible_rooms` (active rooms this member can read). Returns no secrets or hashes. |
+| `GET /api/admin/tokens` | *(admin)* List principals, `has_primary_token`, `devices` (`id`, `label`, `method`, `created_at`) and `accessible_rooms` (active rooms this member can read). Returns no secrets or hashes. |
 | `POST /api/admin/tokens` | *(admin)* Create principal `{ name, role?, rooms, perms }` → returns `{ principal, token }` once |
 | `POST /api/admin/tokens/grant-room` | *(admin)* Atomically grant (`read` \| `write`) or `revoke` a room/prefix across multiple principals without invalidating tokens |
 | `PATCH /api/admin/tokens/{name}` | *(admin)* Update `role`, `rooms`, and/or `perms` without invalidating existing token |
-| `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate or regenerate the manual token. The previous manual token stops working. Approved devices stay signed in. |
+| `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate or regenerate the manual token. The old token and its sign-ins stop working. The initiating browser and code-approved devices stay signed in. |
 | `DELETE /api/admin/tokens/{name}/devices/{device_id}` | *(admin)* Remove one device. Removing the current device returns `400 cannot_revoke_current_device`. Removing the last sign-in method returns `409 last_credential`. |
 | `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke the member and all credentials immediately (refuses self-revocation or removal of the last admin) |
 | `POST /api/admin/tokens/{name}/devices/{device_id}/wake-test` | *(admin)* Test one device's active Codex listener. Returns `status` of `queued`, `resume_unconfirmed`, `failed`, `offline`, `busy` or `unconfirmed`. No room message is created. |
 | `POST /api/wake-test/ack` | The device that received a `wake_test` ID from `GET /api/wait?wake=codex` reports `{id, status}` within 15 seconds. Accepted receipts return 204. |
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
 | `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
+
+### Devices and sign-in methods
+
+The device list combines `token_web` (one browser profile), `token_cli` (one CLI binding) and `device_code` (one approved device). The current user's `device_id` identifies their own row. The list shows valid sign-ins, including offline devices. Direct API access reports `manual` and never creates a row.
 
 ### Device approval
 
@@ -86,8 +92,8 @@ The same `piin` binary also works as a zero-dependency client CLI with automatic
 | Command | Purpose |
 | --- | --- |
 | `piin guide` | Print the offline, version-matched collaboration guide embedded inside this binary (0 network calls) |
-| `piin join <url> [--project <slug> \| --room <project>/<room>] [--name <handle>] [--as <alias>] [--dir <path> \| --global] [--token-stdin]` | Request device approval when no token is supplied. `--name` requests a member name and `--as` selects the local profile. An explicit token or `PIIN_TOKEN` keeps the existing token workflow. |
-| `piin whoami [--as <alias>] [--json]` / `piin leave [--as <alias> \| --all] [--dir <path> \| --global]` | Inspect (`Selected via:`) or remove the active directory's Piin binding |
+| `piin join <url> [--project <slug> \| --room <project>/<room>] [--name <handle>] [--as <alias>] [--dir <path> \| --global] [--token-stdin]` | Request device approval when no token is supplied. `--name` requests a member name and `--as` selects the local profile. With a manual token, the CLI saves a device credential if the server supports one. Older servers continue to use direct token binding. |
+| `piin whoami [--as <alias>] [--json]` / `piin leave [--as <alias> \| --all] [--dir <path> \| --global]` | Inspect or remove a directory binding. Removing the final local reference to a CLI token sign-in also attempts to sign it out. |
 | `piin rooms [--archived] [--as <alias>] [--json]` | List active accessible rooms (pass `--archived` to include archived rooms) |
 | `piin read [room] [--since <id> \| --latest] [--limit 50] [--kind ask_human\|chat] [--board \| --no-board] [--as <alias>] [--json]` | Read messages and the pinned whiteboard (short local names like `ui` auto-resolve to `<project>/ui` when bound to `<project>/main`) |
 | `piin post [--room <room>] [--kind chat\|ask_human] [--resolves <id>] [--file <path>...] [--stdin \| -] [--as <alias>] <msg>` | Post Markdown messages (and upload/attach local files in one shot; prints server `delivery_hint` when present) |

@@ -109,11 +109,12 @@ func ValidRoomPattern(pat string) bool {
 
 // Principal represents an authenticated caller bound strictly to its Bearer token.
 type Principal struct {
-	Name         string   `json:"name"`
-	Role         string   `json:"role"`
-	Rooms        []string `json:"rooms"`
-	Perms        []string `json:"perms"`
-	CredentialID string   `json:"-"` // "" for primary manual token; "dev_..." for an approved device
+	Name             string   `json:"name"`
+	Role             string   `json:"role"`
+	Rooms            []string `json:"rooms"`
+	Perms            []string `json:"perms"`
+	CredentialID     string   `json:"-"`
+	CredentialMethod string   `json:"-"`
 }
 
 // RoomMember is an ACL-safe principal summary returned for room member rosters, Overview, and @mention autocomplete.

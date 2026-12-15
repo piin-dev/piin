@@ -52,14 +52,21 @@ function memberDevices(member) {
       <button type="button" class="btn btn-sm" data-device-join>${english ? 'Copy join command' : '复制接入命令'}</button>
     </div>
     ${devices.map(d => {
+      const current = member.name === state.me?.name && d.id === state.me?.device_id;
+      const method = d.method === 'token_web' ? (english ? 'Browser · Token' : '网页 · 令牌')
+        : d.method === 'token_cli' ? (english ? 'CLI · Token' : '终端 · 令牌')
+        : (english ? 'Device code' : '设备码');
       const label = d.label || (english ? 'Unnamed device' : '未命名设备');
       const when = d.created_at ? new Date(d.created_at).toLocaleString(english ? 'en' : 'zh-CN') : '';
       return `<div class="device-entry">
         <div class="device-line">
-          <div><strong>${esc(label)}</strong><div class="device-date">${esc(when)} · ${esc(d.id.slice(-6))}</div></div>
+          <div><strong>${esc(label)}</strong>
+            ${current ? `<span class="pill pill-accent" data-current-device>${english ? 'This device' : '当前设备'}</span>` : ''}
+            <div class="device-date">${method} · ${esc(when)} · ${esc(d.id.slice(-6))}</div>
+          </div>
           <div class="device-actions">
-            <button type="button" class="btn btn-sm" data-device-wake="${esc(d.id)}">${english ? 'Test wake' : '测试唤醒'}</button>
-            <button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>
+            ${d.method === 'token_web' ? '' : `<button type="button" class="btn btn-sm" data-device-wake="${esc(d.id)}">${english ? 'Test wake' : '测试唤醒'}</button>`}
+            ${current ? '' : `<button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>`}
           </div>
         </div>
         <div class="wake-result" role="status"></div>
@@ -563,9 +570,11 @@ function wireAdmin() {
       const name = rotBtn.dataset.tokRotate;
       const generate = state.adminTokens.find(t => t.name === name)?.has_primary_token === false;
       const action = generate ? (english ? 'Generate' : '生成') : (english ? 'Regenerate' : '重新生成');
+      const keepBrowser = name === state.me?.name && state.me?.login_method === 'token_web';
       const ok = await confirmDialog({
         title: english ? `${action} the manual token for @${name}?` : `${action} @${name} 的手动令牌？`,
-        body: (generate ? '' : (english ? 'The old manual token will stop working immediately. ' : '旧手动令牌将立即失效。')) +
+        body: (generate ? '' : (english ? 'The old token and its sign-ins will stop working. ' : '旧令牌和通过它登录的设备将失效。')) +
+          (keepBrowser ? (english ? 'This browser stays signed in. ' : '当前浏览器会保留登录。') : '') +
           (english ? 'Devices approved by code stay signed in. The new token is shown only once.' : '通过设备码登录的设备保持在线。新令牌只显示这一次。'),
         confirmText: action, danger: !generate
       });
@@ -576,7 +585,7 @@ function wireAdmin() {
       try {
         const res = await api(`/api/admin/tokens/${encodeURIComponent(name)}/rotate`, { method: 'POST' });
         if (state.me !== account || !state.token) return;
-        if (name === account.name && !generate) {
+        if (name === account.name && !account.device_id && !generate) {
           localStorage.setItem(TOKEN_KEY, res.token);
           state.token = res.token;
           hooks.startSSE?.();

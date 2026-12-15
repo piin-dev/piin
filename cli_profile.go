@@ -25,13 +25,14 @@ import (
 // to a Piin server, project-scoped Bearer token, and optional default room.
 // Stored outside Git repos in ~/.piin/profiles.json (mode 0600).
 type ClientProfile struct {
-	Dir   string   `json:"dir"`
-	Agent string   `json:"agent,omitempty"`
-	URL   string   `json:"url"`
-	Token string   `json:"token"`
-	Room  string   `json:"room,omitempty"`
-	Name  string   `json:"name,omitempty"`
-	Rooms []string `json:"rooms,omitempty"` // legacy field kept readable; live my_rooms comes from /api/rooms
+	TokenDevice bool     `json:"token_device,omitempty"` // this binding owns a CLI token sign-in
+	Dir         string   `json:"dir"`
+	Agent       string   `json:"agent,omitempty"`
+	URL         string   `json:"url"`
+	Token       string   `json:"token"`
+	Room        string   `json:"room,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Rooms       []string `json:"rooms,omitempty"` // legacy field kept readable; live my_rooms comes from /api/rooms
 }
 
 type clientProfilesFile struct {
@@ -449,25 +450,94 @@ func inferDefaultRoomFromGrants(rooms []string) string {
 	return readOnlyFallback
 }
 
+func sameBinding(a, b ClientProfile) bool {
+	return (a.Dir == b.Dir || (runtime.GOOS == "windows" && strings.EqualFold(a.Dir, b.Dir))) && strings.EqualFold(a.Agent, b.Agent)
+}
+
+// A saved CLI sign-in belongs to one local binding. Leave old profiles,
+// API credentials and devices approved by code untouched.
+func releaseCLIDevice(old ClientProfile, kept []ClientProfile) {
+	if !old.TokenDevice {
+		return
+	}
+	for _, p := range kept {
+		if p.URL == old.URL && p.Token == old.Token {
+			return
+		}
+	}
+	cli := resolvedClient{URL: old.URL, Token: old.Token, SilentHints: true}
+	status, _, err := cli.doJSON(http.MethodDelete, "/api/me/device", nil, 5*time.Second)
+	if err != nil || (status != http.StatusNoContent && status != http.StatusUnauthorized && status != http.StatusNotFound) {
+		fmt.Fprintln(os.Stderr, "Could not confirm CLI sign-out. Check the device list in Members.")
+	}
+}
+
 func upsertLocalProfile(pPath string, entry ClientProfile) error {
 	pf, err := loadProfiles(pPath)
 	if err != nil {
 		return err
 	}
-	replaced := false
-	for i := range pf.Profiles {
-		sameDir := pf.Profiles[i].Dir == entry.Dir || (runtime.GOOS == "windows" && strings.EqualFold(pf.Profiles[i].Dir, entry.Dir))
-		sameAgent := strings.EqualFold(pf.Profiles[i].Agent, entry.Agent)
-		if sameDir && sameAgent {
-			pf.Profiles[i] = entry
-			replaced = true
+	for i, old := range pf.Profiles {
+		if !sameBinding(old, entry) {
+			continue
+		}
+		pf.Profiles[i] = entry
+		if err := saveProfilesAtomic(pPath, pf); err != nil {
+			return err
+		}
+		releaseCLIDevice(old, pf.Profiles)
+		return nil
+	}
+	pf.Profiles = append(pf.Profiles, entry)
+	return saveProfilesAtomic(pPath, pf)
+}
+
+// Re-joining a working binding must not consume another device slot.
+func joinTokenDevice(cli resolvedClient, entry *ClientProfile, pPath string) (bool, error) {
+	pf, err := loadProfiles(pPath)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range pf.Profiles {
+		if !pr.TokenDevice || !sameBinding(pr, *entry) || pr.URL != entry.URL || pr.Name != entry.Name {
+			continue
+		}
+		prior := resolvedClient{URL: pr.URL, Token: pr.Token, SilentHints: true}
+		status, data, err := prior.doJSON(http.MethodGet, "/api/me", nil, 10*time.Second)
+		if err != nil {
+			return false, err
+		}
+		if status == http.StatusUnauthorized {
 			break
 		}
+		var me struct {
+			Name   string `json:"name"`
+			Method string `json:"login_method"`
+		}
+		if status != http.StatusOK || json.Unmarshal(data, &me) != nil || me.Name != entry.Name || me.Method != "token_cli" {
+			return false, errors.New("cannot verify previous device binding")
+		}
+		entry.Token = pr.Token
+		entry.TokenDevice = true
+		return false, nil
 	}
-	if !replaced {
-		pf.Profiles = append(pf.Profiles, entry)
+	host, _ := os.Hostname()
+	status, data, err := cli.doJSON(http.MethodPost, "/api/me/device", map[string]string{"client": "cli", "label": host}, 15*time.Second)
+	if err != nil {
+		return false, err
 	}
-	return saveProfilesAtomic(pPath, pf)
+	if status != http.StatusCreated {
+		return false, parseAPIError(status, data)
+	}
+	var res struct {
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(data, &res) != nil || res.Token == "" {
+		return false, errors.New("incomplete device login response")
+	}
+	entry.Token = res.Token
+	entry.TokenDevice = true
+	return true, nil
 }
 
 func runDirectTokenJoin(normURL, tok, project, room, agentAlias, bindDir, pPath string) error {
@@ -485,6 +555,7 @@ func runDirectTokenJoin(normURL, tok, project, room, agentAlias, bindDir, pPath 
 		Rooms         []string `json:"rooms"`
 		Perms         []string `json:"perms"`
 		ServerVersion string   `json:"server_version"`
+		LoginMethod   string   `json:"login_method"`
 	}
 	if err := json.Unmarshal(raw, &me); err != nil {
 		return fmt.Errorf("decode /api/me: %w", err)
@@ -508,7 +579,17 @@ func runDirectTokenJoin(normURL, tok, project, room, agentAlias, bindDir, pPath 
 		Room:  defRoom,
 		Name:  me.Name,
 	}
+	created := false
+	if me.LoginMethod == "manual" {
+		created, err = joinTokenDevice(cli, &entry, pPath)
+		if err != nil {
+			return fmt.Errorf("sign in this CLI device: %w", err)
+		}
+	}
 	if err := upsertLocalProfile(pPath, entry); err != nil {
+		if created {
+			releaseCLIDevice(entry, nil)
+		}
 		return err
 	}
 
@@ -934,6 +1015,7 @@ func runLeave(args []string) error {
 	wantAs := strings.ToLower(strings.TrimSpace(*asAlias))
 	kept := make([]ClientProfile, 0, len(pf.Profiles))
 	removed := 0
+	var signedOut []ClientProfile
 	var remainingAliases []string
 	for _, pr := range pf.Profiles {
 		sameDir := pr.Dir == bindDir || (runtime.GOOS == "windows" && strings.EqualFold(pr.Dir, bindDir))
@@ -951,6 +1033,9 @@ func runLeave(args []string) error {
 			shouldRemove = pr.Agent == ""
 		}
 		if shouldRemove {
+			if pr.TokenDevice {
+				signedOut = append(signedOut, pr)
+			}
 			removed++
 			continue
 		}
@@ -971,6 +1056,9 @@ func runLeave(args []string) error {
 	pf.Profiles = kept
 	if err := saveProfilesAtomic(pPath, pf); err != nil {
 		return err
+	}
+	for _, pr := range signedOut {
+		releaseCLIDevice(pr, kept)
 	}
 	if wantAs != "" {
 		fmt.Printf("Removed Piin binding (--as %s) for %s\n", wantAs, bindDir)

@@ -110,7 +110,7 @@ func runToken(args []string) error {
 				if label == "" {
 					label = "unnamed"
 				}
-				fmt.Printf("  └─ device %s  (%s, %s)\n", d.ID, label, d.CreatedAt)
+				fmt.Printf("  └─ device %s  (%s, %s, %s)\n", d.ID, label, d.Method, d.CreatedAt)
 			}
 		}
 		return nil
@@ -135,7 +135,7 @@ func runToken(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Rotated manual token for %s (previous manual token invalidated; approved devices kept online)\n", p.Name)
+		fmt.Printf("Rotated manual token for %s (previous token and token sign-ins invalidated, code-approved devices kept online)\n", p.Name)
 		fmt.Printf("Bearer Token (shown ONCE): %s\n", rawTok)
 		return nil
 
