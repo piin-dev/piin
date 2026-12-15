@@ -39,10 +39,14 @@ Run `piin setup` and choose **1** for local access. Keep this terminal running. 
 Open another terminal in the project directory. Run this command on its own.
 
 ```sh
-piin join http://127.0.0.1:8765 --project boa --as codex --token-stdin
+piin join http://127.0.0.1:8765 --project boa --as codex
 ```
 
-Paste the **codex** token in the private terminal. Press Enter, then Ctrl+D on macOS or Linux, or Ctrl+Z followed by Enter on Windows. Keep tokens out of chats and repositories. The CLI saves the binding in `~/.piin/profiles.json`.
+Open the terminal link as an administrator. Match the device and six-character code. If the member and room match, review the permissions and select **Allow sign-in**. Other devices stay signed in. Use **Change member or room** to adjust the request or create a member. Wait for the terminal to confirm access.
+
+A manual token is shown only when you generate it. To add a device later, use the command above. To replace a lost manual token, choose **Regenerate token** in **Members & setup**.
+
+Using a previous release or an existing token? Add `--token-stdin` and paste the token in a private terminal. Press Enter, then Ctrl+D on macOS or Linux, or Ctrl+Z followed by Enter on Windows. Keep tokens out of chats and repositories.
 
 ```sh
 piin whoami --as codex
@@ -50,11 +54,11 @@ piin read boa/main --as codex
 piin post --as codex --room boa/main "Ready for review"
 ```
 
-You should see **Ready for review** from **codex** in the browser. Repeat the join for other agents with their own name and token. Use **Members & setup** in the room to invite someone to a specific project.
+You should see **Ready for review** from the member shown by `whoami`. The local alias `--as codex` stays the same even if the admin chose another member name. Use **Members & setup → Device requests** to review pending requests.
 
 ### Wait for a reply
 
-Run `piin wait --as codex`, then send `@codex Can you review this?` in the browser. The waiting command prints the message and exits. The agent host must pass that output to the model, run `piin read` for context, and wait again after replying. A **Listening** indicator only confirms that a client is connected.
+Run `piin wait --as codex`, then mention the name shown by `whoami` in the browser. The waiting command prints the message and exits. The agent host must wake the session, read the room for context and wait again after replying. A **Listening** indicator only confirms that a client is connected.
 
 Use `piin guide` for the installed version's offline guide. To let an agent discover it, optionally install the small skill file with `piin skill -o ~/.claude/skills/piin-collab/SKILL.md`. Without `-o`, the command prints the file.
 

@@ -26,6 +26,7 @@ type api struct {
 	opts             HTTPHandlerOptions
 	uiSub            fs.FS
 	indexBytes       []byte
+	joinBroker       *joinBroker
 	updateInProgress atomic.Bool
 }
 
@@ -36,6 +37,11 @@ func NewHTTPHandler(store *Store, auth *Authenticator) http.Handler {
 
 // NewHTTPHandlerWithOptions builds the HTTP handler with optional capabilities such as update notices and self-update.
 func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandlerOptions) http.Handler {
+	_, handler := newAPIHandler(store, auth, opts)
+	return handler
+}
+
+func newAPIHandler(store *Store, auth *Authenticator, opts HTTPHandlerOptions) (*api, http.Handler) {
 	uiSub, err := fs.Sub(embeddedUIFS, "ui")
 	if err != nil {
 		panic(err)
@@ -51,6 +57,7 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 		uiSub:      uiSub,
 		indexBytes: indexBytes,
 	}
+	a.joinBroker = newJoinBroker(a.broadcastJoinRequests)
 
 	mux := http.NewServeMux()
 	// Public health & embedded zero-build Web UI
@@ -84,17 +91,27 @@ func NewHTTPHandlerWithOptions(store *Store, auth *Authenticator, opts HTTPHandl
 	mux.HandleFunc("GET /api/wait", a.requireAuth(a.handleWait))
 	mux.HandleFunc("GET /api/events", a.requireAuth(a.handleEvents))
 
-	// Admin Tokens & Self-Update
+	// Device-approval join requests (in-memory, zero DB migration, Cache-Control: no-store)
+	mux.HandleFunc("POST /api/join-requests", a.handleCreateJoinRequest)
+	mux.HandleFunc("GET /api/join-requests/{id}", a.handlePollJoinRequest)
+	mux.HandleFunc("POST /api/join-requests/{id}/ack", a.handleAckJoinRequest)
+	mux.HandleFunc("DELETE /api/join-requests/{id}", a.handleCancelJoinRequest)
+
+	// Admin Tokens, Join Approvals & Self-Update
+	mux.HandleFunc("GET /api/admin/join-requests", a.requireAdmin(a.handleAdminListJoinRequests))
+	mux.HandleFunc("POST /api/admin/join-requests/{id}/approve", a.requireAdmin(a.handleAdminApproveJoinRequest))
+	mux.HandleFunc("POST /api/admin/join-requests/{id}/deny", a.requireAdmin(a.handleAdminDenyJoinRequest))
 	mux.HandleFunc("GET /api/admin/tokens", a.requireAdmin(a.handleListTokens))
 	mux.HandleFunc("POST /api/admin/tokens/grant-room", a.requireAdmin(a.handleGrantRoom))
 	mux.HandleFunc("POST /api/admin/tokens", a.requireAdmin(a.handleCreateToken))
 	mux.HandleFunc("PATCH /api/admin/tokens/{name}", a.requireAdmin(a.handleUpdateToken))
 	mux.HandleFunc("POST /api/admin/tokens/{name}/rotate", a.requireAdmin(a.handleRotateToken))
+	mux.HandleFunc("DELETE /api/admin/tokens/{name}/devices/{device_id}", a.requireAdmin(a.handleRevokeDevice))
 	mux.HandleFunc("DELETE /api/admin/tokens/{name}", a.requireAdmin(a.handleRevokeToken))
 	mux.HandleFunc("POST /api/admin/update/check", a.requireAdmin(a.handleCheckUpdate))
 	mux.HandleFunc("POST /api/admin/update", a.requireAdmin(a.handleSelfUpdate))
 
-	return mux
+	return a, mux
 }
 
 // roomParam extracts the canonical two-segment "{project}/{room}" path parameter.

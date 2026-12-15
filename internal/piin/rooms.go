@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -84,6 +85,53 @@ func (s *Store) allRoomNames() ([]string, error) {
 		out = append(out, name)
 	}
 	return out, rows.Err()
+}
+
+// ActiveRoomNames returns sorted names of all non-archived rooms in SQLite.
+func (s *Store) ActiveRoomNames() ([]string, error) {
+	names, err := s.activeRoomNames()
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// RoomExists reports whether a room with the canonical name exists in SQLite (active or archived).
+func (s *Store) RoomExists(name string) bool {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM rooms WHERE name = ? LIMIT 1`, strings.ToLower(strings.TrimSpace(name))).Scan(&one)
+	return err == nil
+}
+
+// FirstMatchingRoom returns the first existing room matching patterns (preferring non-archived
+// rooms and "<project>/main" when present), or ("", false) if no existing room matches.
+func (s *Store) FirstMatchingRoom(patterns []string) (string, bool) {
+	if len(patterns) == 0 {
+		return "", false
+	}
+	active, err := s.activeRoomNames()
+	if err == nil {
+		for _, r := range active {
+			if IsMainRoom(r) && RoomMatchesPatterns(patterns, r) {
+				return r, true
+			}
+		}
+		for _, r := range active {
+			if RoomMatchesPatterns(patterns, r) {
+				return r, true
+			}
+		}
+	}
+	all, err := s.allRoomNames()
+	if err == nil {
+		for _, r := range all {
+			if RoomMatchesPatterns(patterns, r) {
+				return r, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (s *Store) activeRoomNames() ([]string, error) {

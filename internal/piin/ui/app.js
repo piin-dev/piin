@@ -1,4 +1,5 @@
 import { initFilePicker } from './files.js';
+import { initJoinReview, openJoinReview, resetJoinReview, receiveJoinRequests } from './join.js';
 import { english, localizeShell } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
 // global shortcuts (Ctrl/Cmd+K, Esc, Ctrl/Cmd+S), drag-drop, and module orchestration.
@@ -241,6 +242,9 @@ async function jumpToMessage(room, msgId) {
 
 function showLogin(errMsg = '') {
   stopSSE();
+  resetJoinReview();
+  if ($('membersDlg').open) $('membersDlg').close();
+  $('joinLoginHint').hidden = parseHash()?.view !== 'join';
   closeSheet(false);
   $('appView').hidden = true;
   $('loginView').hidden = false;
@@ -268,7 +272,10 @@ async function enterApp(me) {
   startSSE();
 
   const target = parseHash();
-  if (target?.view === 'overview') {
+  if (target?.view === 'join') {
+    await selectOverview({ fromHash: true });
+    if (parseHash()?.code === target.code) openJoinReview(target.code);
+  } else if (target?.view === 'overview') {
     await selectOverview({ fromHash: true });
   } else if (target?.view === 'room' && state.rooms.some(r => r.name === target.room)) {
     if (await selectRoom(target.room, { fromHash: true }) && target.msgId) {
@@ -290,6 +297,7 @@ async function enterApp(me) {
 
 const sharedHooks = {
   openFilePicker,
+  receiveJoinRequests,
   selectRoom,
   selectOverview,
   jumpToMessage,
@@ -304,6 +312,7 @@ const sharedHooks = {
 };
 
 initDialogs(sharedHooks);
+initJoinReview();
 initNav(sharedHooks);
 initOverview(sharedHooks);
 initPanel(sharedHooks);
@@ -526,7 +535,16 @@ document.addEventListener('visibilitychange', () => {
 });
 async function handleHistoryNav() {
   const t = parseHash();
-  if (!t || !state.me) return;
+  if (!state.me) {
+    $('joinLoginHint').hidden = t?.view !== 'join';
+    return;
+  }
+  if (!t) return;
+  if (t.view === 'join') {
+    openJoinReview(t.code);
+    return;
+  }
+  if ($('joinDlg').open) $('joinDlg').close();
   if (t.view === 'overview' && state.view !== 'overview') {
     selectOverview({ fromHash: true });
   } else if (t.view === 'room' && t.room) {

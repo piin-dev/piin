@@ -191,13 +191,76 @@ type PresenceEntry struct {
 
 // Event is pushed over live SSE streams and wakes up waiting clients.
 type Event struct {
-	Type      string          `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "room_deleted" | "board" | "room" | "resolved" | "presence"
-	Room      string          `json:"room,omitempty"`
-	RoomLead  string          `json:"-"`
-	Message   *Message        `json:"message,omitempty"`
-	MessageID int64           `json:"message_id,omitempty"`
-	RoomInfo  *RoomDetail     `json:"room_info,omitempty"`
-	Presence  []PresenceEntry `json:"presence,omitempty"`
+	Type         string               `json:"type"` // "message" | "message_updated" | "message_deleted" | "room_cleared" | "room_deleted" | "board" | "room" | "resolved" | "presence" | "join_requests"
+	Room         string               `json:"room,omitempty"`
+	RoomLead     string               `json:"-"`
+	Message      *Message             `json:"message,omitempty"`
+	MessageID    int64                `json:"message_id,omitempty"`
+	RoomInfo     *RoomDetail          `json:"room_info,omitempty"`
+	Presence     []PresenceEntry      `json:"presence,omitempty"`
+	JoinRequests *JoinRequestsPayload `json:"join_requests,omitempty"`
+}
+
+// Device-approval join request statuses (in-memory only; tokens.json stays SHA-256 hash-only).
+const (
+	JoinStatusPending     = "pending"     // awaiting admin approval (5m TTL)
+	JoinStatusApproved    = "approved"    // approved; raw token held in RAM during 2m claim grace
+	JoinStatusClaimed     = "claimed"     // device saved profile and acked; raw token wiped from RAM
+	JoinStatusVerified    = "verified"    // device saved profile and verified target room access
+	JoinStatusUnconfirmed = "unconfirmed" // 2m claim grace elapsed without ack; raw token wiped, issued token still active
+	JoinStatusDenied      = "denied"      // admin denied pending request
+	JoinStatusCancelled   = "cancelled"   // device cancelled pending request (Ctrl+C / DELETE)
+	JoinStatusExpired     = "expired"     // pending 5m TTL elapsed without approval
+)
+
+// ExistingMemberInfo summarizes an already-configured principal for approval-time member inspection.
+type ExistingMemberInfo struct {
+	Name            string   `json:"name"`
+	Role            string   `json:"role"`
+	Rooms           []string `json:"rooms"`
+	Perms           []string `json:"perms"`
+	Status          string   `json:"status"`
+	LastSeen        string   `json:"last_seen,omitempty"`
+	HasPrimaryToken bool     `json:"has_primary_token"`
+	DeviceCount     int      `json:"device_count"`
+}
+
+// AdminJoinRequest is the admin-safe view of a join request (never exposes poll_secret or raw token).
+type AdminJoinRequest struct {
+	ID                  string              `json:"id"`
+	Code                string              `json:"code"`
+	Status              string              `json:"status"`
+	RequestedName       string              `json:"requested_name"`
+	RequestedProject    string              `json:"requested_project,omitempty"`
+	RequestedRoom       string              `json:"requested_room,omitempty"`
+	RequestedRoomExists *bool               `json:"requested_room_exists,omitempty"`
+	DeviceName          string              `json:"device_name,omitempty"`
+	CreatedAt           string              `json:"created_at"`
+	ExpiresAt           string              `json:"expires_at"`
+	NameConflict        bool                `json:"name_conflict,omitempty"`
+	ExistingMember      *ExistingMemberInfo `json:"existing_member,omitempty"`
+	SuggestedName       string              `json:"suggested_name,omitempty"`
+	ApprovedMode        string              `json:"approved_mode,omitempty"`
+	ApprovedBy          string              `json:"approved_by,omitempty"`
+	ApprovedAt          string              `json:"approved_at,omitempty"`
+	DeviceID            string              `json:"device_id,omitempty"`
+	ClaimExpiresAt      string              `json:"claim_expires_at,omitempty"`
+	ClaimedAt           string              `json:"claimed_at,omitempty"`
+	VerifiedAt          string              `json:"verified_at,omitempty"`
+	DeniedBy            string              `json:"denied_by,omitempty"`
+	DeniedAt            string              `json:"denied_at,omitempty"`
+	DenyReason          string              `json:"deny_reason,omitempty"`
+	Principal           *Principal          `json:"principal,omitempty"`
+	DefaultRoom         string              `json:"default_room,omitempty"`
+	VerifiedRoom        string              `json:"verified_room,omitempty"`
+	CanPost             *bool               `json:"can_post,omitempty"`
+	VerifyError         string              `json:"verify_error,omitempty"`
+}
+
+// JoinRequestsPayload wraps the admin join-request list and pending count for REST and admin SSE.
+type JoinRequestsPayload struct {
+	Requests     []AdminJoinRequest `json:"requests"`
+	PendingCount int                `json:"pending_count"`
 }
 
 // Subscription represents a live stream subscription.

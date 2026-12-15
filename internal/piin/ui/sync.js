@@ -173,6 +173,11 @@ function handleSSEChunk(chunk) {
   let ev;
   try { ev = JSON.parse(dataLines.join('\n')); } catch (_) { return; }
 
+  if (ev.type === 'join_requests' && ev.join_requests) {
+    hooks.receiveJoinRequests(ev.join_requests);
+    return;
+  }
+
   if (ev.type === 'presence' && Array.isArray(ev.presence)) {
     applyPresence(ev.presence);
     return;

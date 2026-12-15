@@ -2,14 +2,30 @@ package piin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 )
 
+func (a *api) adminTokenViews() []AdminTokenView {
+	activeRooms, _ := a.store.ActiveRoomNames()
+	return a.auth.ListAdminTokens(activeRooms)
+}
+
+func (a *api) adminTokenViewByName(name string) *AdminTokenView {
+	for _, v := range a.adminTokenViews() {
+		if strings.EqualFold(v.Name, name) {
+			cp := v
+			return &cp
+		}
+	}
+	return nil
+}
+
 func (a *api) handleListTokens(w http.ResponseWriter, _ *http.Request, _ *Principal) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tokens": a.auth.ListPrincipals(),
+		"tokens": a.adminTokenViews(),
 	})
 }
 
@@ -23,18 +39,19 @@ func (a *api) handleGrantRoom(w http.ResponseWriter, r *http.Request, _ *Princip
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	tokens, updated, err := a.auth.GrantRoomAccess(req.Room, req.Mode, req.Principals)
+	_, updated, err := a.auth.GrantRoomAccess(req.Room, req.Mode, req.Principals)
 	if err != nil {
 		handleStoreError(w, err)
 		return
 	}
 	if updated > 0 {
 		a.store.InvalidateSubscribers(req.Principals...)
+		a.broadcastJoinRequests()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"updated": updated,
-		"tokens":  tokens,
+		"tokens":  a.adminTokenViews(),
 	})
 }
 
@@ -55,8 +72,16 @@ func (a *api) handleCreateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 		handleStoreError(w, err)
 		return
 	}
+	if req.Replace {
+		a.store.InvalidateSubscribers(principal.Name)
+	}
+	a.broadcastJoinRequests()
+	var out any = principal
+	if v := a.adminTokenViewByName(principal.Name); v != nil {
+		out = v
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"principal": principal,
+		"principal": out,
 		"token":     rawTok,
 	})
 }
@@ -78,8 +103,13 @@ func (a *api) handleUpdateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 		return
 	}
 	a.store.InvalidateSubscribers(principal.Name)
+	a.broadcastJoinRequests()
+	var out any = principal
+	if v := a.adminTokenViewByName(principal.Name); v != nil {
+		out = v
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"principal": principal,
+		"principal": out,
 	})
 }
 
@@ -90,10 +120,45 @@ func (a *api) handleRotateToken(w http.ResponseWriter, r *http.Request, _ *Princ
 		handleStoreError(w, err)
 		return
 	}
-	a.store.InvalidateSubscribers(principal.Name)
+	// Only invalidate subscribers using the primary manual token; approved devices stay online.
+	a.store.InvalidateCredential(principal.Name, "")
+	a.broadcastJoinRequests()
+	var out any = principal
+	if v := a.adminTokenViewByName(principal.Name); v != nil {
+		out = v
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"principal": principal,
+		"principal": out,
 		"token":     rawTok,
+	})
+}
+
+func (a *api) handleRevokeDevice(w http.ResponseWriter, r *http.Request, p *Principal) {
+	name := r.PathValue("name")
+	deviceID := r.PathValue("device_id")
+	activeRooms, _ := a.store.ActiveRoomNames()
+	view, err := a.auth.RevokeDeviceToken(name, deviceID, p.Name, p.CredentialID, activeRooms)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "member_not_found"})
+		case errors.Is(err, ErrDeviceNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "device_not_found"})
+		case errors.Is(err, ErrCannotRevokeCurrentDevice):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "cannot_revoke_current_device"})
+		case errors.Is(err, ErrLastCredential):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "last_credential"})
+		default:
+			handleStoreError(w, err)
+		}
+		return
+	}
+	a.store.InvalidateCredential(view.Name, strings.TrimSpace(deviceID))
+	a.broadcastJoinRequests()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"revoked_device_id": strings.TrimSpace(deviceID),
+		"principal":         view,
 	})
 }
 
@@ -105,6 +170,7 @@ func (a *api) handleRevokeToken(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	revoked := strings.ToLower(strings.TrimSpace(name))
 	a.store.InvalidateSubscribers(revoked)
+	a.broadcastJoinRequests()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"revoked": revoked,

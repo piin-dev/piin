@@ -10,6 +10,7 @@ import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
 import { confirmDialog } from './dialogs.js';
 
 let hooks = {};
+let memberSession = 0;
 export function initAdmin(h) {
   hooks = h;
   wireAdmin();
@@ -39,6 +40,69 @@ export function renderUpdateBanner(upd) {
   banner.hidden = false;
 }
 
+function memberDevices(member) {
+  const devices = member.devices || [];
+  const last = devices.length === 1 && !member.has_primary_token;
+  const count = devices.length ? (english ? `Devices (${devices.length})` : `设备（${devices.length}）`)
+    : (english ? 'Connect a device' : '接入新设备');
+  return `<details class="member-devices" data-devices="${esc(member.name)}">
+    <summary>${count}</summary>
+    <div class="device-line">
+      <span>${english ? 'Run on the new device to sign in as' : '在新设备上登录'} @${esc(member.name)}</span>
+      <button type="button" class="btn btn-sm" data-device-join>${english ? 'Copy join command' : '复制接入命令'}</button>
+    </div>
+    ${devices.map(d => {
+      const label = d.label || (english ? 'Unnamed device' : '未命名设备');
+      const when = d.created_at ? new Date(d.created_at).toLocaleString(english ? 'en' : 'zh-CN') : '';
+      return `<div class="device-line">
+        <div><strong>${esc(label)}</strong><div class="device-date">${esc(when)} · ${esc(d.id.slice(-6))}</div></div>
+        <button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>
+      </div>`;
+    }).join('')}
+    ${last ? `<p class="field-hint">${english ? 'To remove the last device, add another device or generate a manual token first.' : '这是唯一的登录方式。移除前请先接入另一台设备或生成手动令牌。'}</p>` : ''}
+  </details>`;
+}
+
+async function handleDeviceAction(e, details) {
+  const name = details.dataset.devices;
+  const member = state.adminTokens.find(t => t.name === name);
+  if (!member) return;
+  if (e.target.closest('[data-device-join]')) {
+    const room = member.accessible_rooms?.includes(state.currentRoom) ? state.currentRoom : member.accessible_rooms?.[0];
+    if (!room) return toast(english ? 'Grant access to an active room first.' : '请先授予一个活跃房间的读取权限。');
+    const cmd = buildCliCommand({room, handle:name});
+    const ok = await copyText(cmd);
+    toast(ok ? (english ? 'Command copied. Check the code after running it.' : '命令已复制，运行后请核对设备码。') : (english ? 'Copy failed' : '复制失败'));
+    return;
+  }
+  const btn = e.target.closest('[data-device-remove]');
+  if (!btn) return;
+  const device = member.devices.find(d => d.id === btn.dataset.deviceRemove);
+  if (!device) return;
+  const label = (device.label || name) + ' · ' + device.id.slice(-6);
+  const ok = await confirmDialog({
+    title:english ? `Remove ${label}?` : `移除 ${label}？`,
+    body:english ? `Only this device will lose access as @${name}. Other devices and the manual token will still work.`
+      : `仅此设备会退出 @${name}。其他设备和手动令牌仍可使用。`,
+    confirmText:english ? 'Remove device' : '移除设备', danger:true
+  });
+  if (!ok || !btn.isConnected) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/admin/tokens/${encodeURIComponent(name)}/devices/${encodeURIComponent(device.id)}`, {method:'DELETE'});
+    await loadAdminTokens();
+    toast(english ? 'Device removed' : '设备已移除');
+  } catch (err) {
+    if (err.data?.code === 'cannot_revoke_current_device')
+      toast(english ? 'Use a different admin device to remove this one.' : '请在另一台管理员设备上移除此设备。');
+    else if (err.data?.code === 'last_credential')
+      toast(english ? 'Add another device or generate a manual token first.' : '请先添加其他设备或生成手动令牌。');
+    else toast(english ? 'Could not remove this device. Refresh and try again.' : '移除设备失败，请刷新后重试。');
+    await loadAdminTokens();
+    btn.disabled = false;
+  }
+}
+
 export function renderTokensList() {
   const el = $('tokensList');
   if (!el) return;
@@ -47,9 +111,11 @@ export function renderTokensList() {
     el.innerHTML = `<div class="nav-empty">暂无已配置的 Token。</div>`;
     return;
   }
+  const expanded = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.devices));
   const myName = state.me?.name || '';
   el.innerHTML = list.map(t => {
     const isSelf = t.name === myName;
+    const issueLabel = t.has_primary_token === false ? (english ? 'Generate token' : '生成令牌') : (english ? 'Regenerate token' : '重新生成令牌');
     const roleLabel = t.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
     const roomsHTML = (t.rooms || []).map(r => {
       if (r.endsWith(':read')) {
@@ -77,24 +143,32 @@ export function renderTokensList() {
         </div>
         <div class="token-row-actions">
           <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}">${icon('edit', 'i-sm')}<span>${english ? 'Edit' : '编辑'}</span></button>
-          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}" title="生成全新 Token 并立即作废旧 Token">${icon('refresh', 'i-sm')}<span>${english ? 'Rotate' : '重置'}</span></button>
-          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled title="不能吊销当前正在使用的账号"' : ''}>${icon('trash', 'i-sm')}<span>${english ? 'Revoke' : '吊销'}</span></button>
+          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}">${icon('refresh', 'i-sm')}<span>${issueLabel}</span></button>
+          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled' : ''}>${icon('trash', 'i-sm')}<span>${english ? 'Revoke' : '吊销'}</span></button>
         </div>
+        ${memberDevices(t)}
       </div>
     `;
   }).join('');
+  el.querySelectorAll('[data-devices]').forEach(d => { d.open = expanded.has(d.dataset.devices); });
 }
 
-export function renderIssuedTokenBox() {
+function clearIssuedToken() {
+  state.issuedToken = null;
+  $('issuedTokenBox').hidden = true;
+  $('issuedTokenValue').replaceChildren();
+  $('issuedTokenTitle').replaceChildren();
+}
+
+function renderIssuedTokenBox() {
   const box = $('issuedTokenBox');
-  if (!box) return;
-  if (!state.issuedToken) {
-    box.hidden = true;
-    return;
-  }
+  const {principal,token} = state.issuedToken;
+  const name = '@' + principal.name;
+  $('issuedTokenTitle').textContent = english ? `Manual token for ${name} · Shown once` : `${name} 的手动令牌 · 仅本次显示`;
+  $('issuedTokenValue').textContent = token;
   box.hidden = false;
-  $('issuedTokenTitle').textContent = `已为 ${state.issuedToken.principal.name} 签发一次性 Bearer Token`;
-  $('issuedTokenValue').textContent = state.issuedToken.token;
+  $('copyIssuedTokBtn').focus({preventScroll:true});
+  box.scrollIntoView({block:'nearest'});
 }
 
 export function renderGrantMembersList() {
@@ -197,8 +271,8 @@ export async function openMembersDialog(startCreate = false) {
   const isAdmin = caps().admin;
   $('membersAdminSection').hidden = !isAdmin;
   if (isAdmin) {
-    state.issuedToken = null;
-    renderIssuedTokenBox();
+    memberSession++;
+    clearIssuedToken();
     $('tokenForm').hidden = true;
     $('grantRoomForm').hidden = true;
   }
@@ -209,10 +283,17 @@ export async function openMembersDialog(startCreate = false) {
   }
 }
 
-async function loadAdminTokens() {
+export async function fetchAdminTokens() {
+  const data = await api('/api/admin/tokens', {cache:'no-store'});
+  return data.tokens || [];
+}
+
+export async function loadAdminTokens() {
+  const session = memberSession;
   try {
-    const data = await api('/api/admin/tokens');
-    state.adminTokens = data.tokens || [];
+    const members = await fetchAdminTokens();
+    if (session !== memberSession || !$('membersDlg').open) return;
+    state.adminTokens = members;
     renderTokensList();
     renderGrantMembersList();
   } catch (err) {
@@ -294,13 +375,24 @@ async function applySelfUpdate() {
 }
 
 function wireAdmin() {
+  $('membersDlg').addEventListener('close', () => {
+    memberSession++;
+    clearIssuedToken();
+    state.adminTokens = [];
+    $('tokensList').replaceChildren();
+    $('grantMembersChecks').replaceChildren();
+  });
+  window.addEventListener('pagehide', () => {
+    memberSession++;
+    clearIssuedToken();
+  });
   $('copyJoinPromptBtn')?.addEventListener('click', async () => {
     const ok = await copyText($('joinPromptBox').textContent);
-    toast(ok ? '已复制协作说明，请先完成终端绑定' : '复制失败，请手动复制');
+    toast(ok ? (english ? 'Instructions copied' : '已复制接入说明') : (english ? 'Copy failed' : '复制失败，请手动复制'));
   });
   $('copyCfgBtn')?.addEventListener('click', async () => {
     const ok = await copyText($('cfgCli').textContent);
-    toast(ok ? '已复制命令。在终端粘贴令牌并按 Ctrl+D，Windows 按 Ctrl+Z 再回车。' : '复制失败，请手动复制');
+    toast(ok ? (english ? 'Run the copied command on the new device.' : '已复制命令，请在新设备上运行。') : (english ? 'Copy failed' : '复制失败，请手动复制'));
   });
 
   $('newTokenToggleBtn').addEventListener('click', () => openTokenForm(null));
@@ -361,10 +453,7 @@ function wireAdmin() {
     $('tokenForm').hidden = true;
     state.tokenEditName = null;
   });
-  $('closeIssuedBtn').addEventListener('click', () => {
-    state.issuedToken = null;
-    renderIssuedTokenBox();
-  });
+  $('closeIssuedBtn').addEventListener('click', clearIssuedToken);
   $('tokRoomsInput').addEventListener('input', () => {
     $('inviteProjectSelect').value = '';
     $('inviteReadRoomsWrap').hidden = true;
@@ -388,6 +477,7 @@ function wireAdmin() {
       errEl.hidden = false;
       return;
     }
+    const session = memberSession;
     const btn = $('saveTokenBtn');
     btn.disabled = true;
     try {
@@ -402,9 +492,9 @@ function wireAdmin() {
           method: 'POST',
           json: { name, role, rooms, perms }
         });
+        if (session !== memberSession || !$('membersDlg').open) return;
         state.issuedToken = res;
         renderIssuedTokenBox();
-        toast(`已签发 ${res.principal.name} 的 Token`);
       }
       $('tokenForm').hidden = true;
       state.tokenEditName = null;
@@ -419,6 +509,8 @@ function wireAdmin() {
   });
 
   $('tokensList').addEventListener('click', async (e) => {
+    const details = e.target.closest('[data-devices]');
+    if (details) return handleDeviceAction(e, details);
     const editBtn = e.target.closest('[data-tok-edit]');
     if (editBtn) {
       const target = state.adminTokens.find(t => t.name === editBtn.dataset.tokEdit);
@@ -428,44 +520,48 @@ function wireAdmin() {
     const rotBtn = e.target.closest('[data-tok-rotate]');
     if (rotBtn) {
       const name = rotBtn.dataset.tokRotate;
+      const generate = state.adminTokens.find(t => t.name === name)?.has_primary_token === false;
+      const action = generate ? (english ? 'Generate' : '生成') : (english ? 'Regenerate' : '重新生成');
       const ok = await confirmDialog({
-        title: `重置 ${name} 的 Token？`,
-        body: '旧 Token 将立即失效，使用该 Token 的 Agent 需要重新运行 `piin join`。',
-        confirmText: '确认重置',
-        danger: true
+        title: english ? `${action} the manual token for @${name}?` : `${action} @${name} 的手动令牌？`,
+        body: (generate ? '' : (english ? 'The old manual token will stop working immediately. ' : '旧手动令牌将立即失效。')) +
+          (english ? 'Devices approved by code stay signed in. The new token is shown only once.' : '通过设备码登录的设备保持在线。新令牌只显示这一次。'),
+        confirmText: action, danger: !generate
       });
-      if (!ok) return;
+      if (!ok || !rotBtn.isConnected) return;
+      const session = memberSession;
+      const account = state.me;
+      rotBtn.disabled = true;
       try {
         const res = await api(`/api/admin/tokens/${encodeURIComponent(name)}/rotate`, { method: 'POST' });
-        state.issuedToken = res;
-        if (state.me && name === state.me.name) {
+        if (state.me !== account || !state.token) return;
+        if (name === account.name && !generate) {
           localStorage.setItem(TOKEN_KEY, res.token);
           state.token = res.token;
           hooks.startSSE?.();
         }
+        if (session !== memberSession || !$('membersDlg').open) return;
+        state.issuedToken = res;
         renderIssuedTokenBox();
-        toast(`已重置 ${name} 的 Token`);
+        await loadAdminTokens();
       } catch (err) {
-        toast(`重置失败：${err.message}`);
-      }
+        toast(english ? `Could not issue token. ${err.message}` : `生成令牌失败。${err.message}`);
+      } finally { rotBtn.disabled = false; }
       return;
     }
     const revBtn = e.target.closest('[data-tok-revoke]');
     if (revBtn) {
       const name = revBtn.dataset.tokRevoke;
       const ok = await confirmDialog({
-        title: `永久吊销 ${name}？`,
-        body: `成员 ${name} 将立即失去所有房间访问权限且无法恢复。`,
-        confirmText: '永久吊销',
+        title: english ? `Revoke access for @${name}?` : `吊销 @${name} 的全部访问权限？`,
+        body: english ? 'All devices and the manual token for this member will stop working immediately.' : '该成员的所有设备和手动令牌将立即失效。',
+        confirmText: english ? 'Revoke access' : '吊销全部访问权限',
         danger: true
       });
       if (!ok) return;
       try {
         await api(`/api/admin/tokens/${encodeURIComponent(name)}`, { method: 'DELETE' });
-        if (state.issuedToken?.principal?.name === name) {
-          state.issuedToken = null;
-          renderIssuedTokenBox();
-        }
+        if (state.issuedToken?.principal?.name === name) clearIssuedToken();
         await loadAdminTokens();
         if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
         toast(`已吊销 ${name}`);
@@ -477,19 +573,19 @@ function wireAdmin() {
 
   $('copyIssuedTokBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
-    if (await copyText(state.issuedToken.token)) toast('Token 已复制');
+    if (await copyText(state.issuedToken.token)) toast(english ? 'Token copied' : '令牌已复制');
   });
   $('copyIssuedPromptBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
     const p = state.issuedToken.principal;
     const prompt = buildJoinPrompt({ url: location.origin, rooms: p.rooms, handle: p.name });
-    if (await copyText(prompt)) toast('已复制协作说明，不含令牌');
+    if (await copyText(prompt)) toast(english ? 'Instructions copied without token' : '已复制协作说明，不含令牌');
   });
   $('copyIssuedCliBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
     const p = state.issuedToken.principal;
-    const cmd = buildCliCommand({ url: location.origin, rooms: p.rooms, handle: p.name });
-    if (await copyText(cmd)) toast('已复制命令。在终端粘贴令牌并按 Ctrl+D，Windows 按 Ctrl+Z 再回车。');
+    const cmd = buildCliCommand({ url: location.origin, rooms: p.rooms, handle: p.name, manual: true });
+    if (await copyText(cmd)) toast(english ? 'Command copied. Enter the token in your terminal.' : '命令已复制。请在终端输入令牌。');
   });
 
   $('dismissUpdateBtn').addEventListener('click', () => {

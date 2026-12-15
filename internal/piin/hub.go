@@ -39,7 +39,7 @@ func (sub *subscriber) signalReset() {
 
 // InvalidateSubscribers forces active wait/SSE subscribers to terminate and reconnect/re-authenticate.
 // When principals is empty, all subscribers are invalidated (e.g., after online namespace migration);
-// otherwise only subscribers matching the named principal(s) are invalidated (e.g., token revoke/update/rotate).
+// otherwise only subscribers matching the named principal(s) are invalidated (e.g., token revoke/update/grant).
 func (s *Store) InvalidateSubscribers(principals ...string) {
 	s.hubMu.Lock()
 	var targets []*subscriber
@@ -59,6 +59,27 @@ func (s *Store) InvalidateSubscribers(principals ...string) {
 					break
 				}
 			}
+		}
+	}
+	s.hubMu.Unlock()
+	for _, sub := range targets {
+		sub.signalReset()
+	}
+}
+
+// InvalidateCredential resets only active subscribers authenticated with a specific credential of principalName:
+// credentialID == "" targets only the primary manual token; non-empty targets only that single approved device.
+func (s *Store) InvalidateCredential(principalName, credentialID string) {
+	wantName := strings.TrimSpace(principalName)
+	wantCred := strings.TrimSpace(credentialID)
+	s.hubMu.Lock()
+	var targets []*subscriber
+	for _, sub := range s.subscribers {
+		if sub.principal == nil {
+			continue
+		}
+		if strings.EqualFold(sub.principal.Name, wantName) && sub.principal.CredentialID == wantCred {
+			targets = append(targets, sub)
 		}
 	}
 	s.hubMu.Unlock()
@@ -403,6 +424,26 @@ func (s *Store) publish(ev Event) {
 				continue
 			}
 		}
+		select {
+		case sub.ch <- ev:
+		default:
+			sub.signalOverflow()
+		}
+	}
+}
+
+// PublishAdmin delivers an event exclusively to admin SSE subscribers (never to non-admins or `piin wait`).
+func (s *Store) PublishAdmin(ev Event) {
+	s.hubMu.Lock()
+	subs := make([]*subscriber, 0, len(s.subscribers))
+	for _, sub := range s.subscribers {
+		if sub.wantPresence && sub.principal != nil && sub.principal.HasPerm(PermAdmin) {
+			subs = append(subs, sub)
+		}
+	}
+	s.hubMu.Unlock()
+
+	for _, sub := range subs {
 		select {
 		case sub.ch <- ev:
 		default:

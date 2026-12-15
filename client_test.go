@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -937,5 +938,264 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 		return runEditCmd([]string{"--as", "beta", idToken, "--kind", "chat"})
 	}); err == nil {
 		t.Fatalf("expected beta editing alpha's message to fail")
+	}
+}
+
+func TestClientCLIDeviceApprovalJoinReadWriteReadOnlyCancelAndDeny(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "server-data")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dataDir, "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	ownerTok := "piin_owner_cli_device_join_0001"
+	tokensPath := filepath.Join(dataDir, "tokens.json")
+	if err := piin.WriteTokensAtomic(tokensPath, piin.TokensFile{
+		Tokens: []piin.TokenRecord{
+			{Name: "owner", Role: piin.RoleHuman, TokenSHA256: piin.HashToken(ownerTok), Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}},
+		},
+	}); err != nil {
+		t.Fatalf("WriteTokensAtomic: %v", err)
+	}
+	auth, err := piin.NewFileAuthenticator(tokensPath)
+	if err != nil {
+		t.Fatalf("NewFileAuthenticator: %v", err)
+	}
+	ownerP := &piin.Principal{Name: "owner", Role: piin.RoleHuman, Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost, piin.PermBoard, piin.PermAdmin}}
+	if _, _, err := store.CreateRoom(ownerP, piin.RoomUpsertInput{Name: "piik/main"}); err != nil {
+		t.Fatalf("CreateRoom piik/main: %v", err)
+	}
+
+	ts := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer ts.Close()
+
+	profilesPath := filepath.Join(root, "profiles.json")
+	t.Setenv("PIIN_PROFILES_PATH", profilesPath)
+	t.Setenv("PIIN_TOKEN", "")
+
+	adminDo := func(method, path string, body any) (int, []byte) {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, r)
+		req.Header.Set("Authorization", "Bearer "+ownerTok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("admin %s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw
+	}
+
+	waitForPending := func(wantName string) piin.AdminJoinRequest {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			st, raw := adminDo(http.MethodGet, "/api/admin/join-requests", nil)
+			if st == http.StatusOK {
+				var payload piin.JoinRequestsPayload
+				if json.Unmarshal(raw, &payload) == nil {
+					for _, jr := range payload.Requests {
+						if jr.Status == piin.JoinStatusPending && jr.RequestedName == wantName {
+							return jr
+						}
+					}
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for pending join request %q", wantName)
+		return piin.AdminJoinRequest{}
+	}
+
+	// 1. Read/Write device-approval join: saves 0600 profile, verifies non-destructively (0 messages posted), never prints token.
+	rwDir := filepath.Join(root, "repo-rw")
+	_ = os.MkdirAll(rwDir, 0o755)
+	joinDone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, err := captureStdout(t, func() error {
+			return runJoinWithContext(context.Background(), []string{ts.URL, "--name", "laptop-codex", "--project", "piik", "--dir", rwDir})
+		})
+		joinDone <- struct {
+			out string
+			err error
+		}{out, err}
+	}()
+
+	pendingRW := waitForPending("laptop-codex")
+	st, raw := adminDo(http.MethodPost, "/api/admin/join-requests/"+pendingRW.ID+"/approve", map[string]any{
+		"mode":         "new",
+		"name":         "laptop-codex",
+		"role":         piin.RoleAgent,
+		"rooms":        []string{"piik/*"},
+		"perms":        []string{piin.PermRead, piin.PermPost, piin.PermBoard},
+		"default_room": "piik/main",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("approve rw failed: %d %s", st, raw)
+	}
+	resRW := <-joinDone
+	if resRW.err != nil {
+		t.Fatalf("device-approval join rw failed: %v\nout:\n%s", resRW.err, resRW.out)
+	}
+	if !strings.Contains(resRW.out, "Joined Piin") || !strings.Contains(resRW.out, "Verified: #piik/main (read/write)") {
+		t.Fatalf("unexpected rw join output:\n%s", resRW.out)
+	}
+	if strings.Contains(resRW.out, "piin_") {
+		t.Fatalf("device-approval join stdout must NEVER print raw bearer token:\n%s", resRW.out)
+	}
+
+	// Verify 0 junk messages were posted into piik/main during verification.
+	readRes, err := store.ReadRoom(ownerP, "piik/main", piin.ReadOptions{Latest: true, Limit: 10})
+	if err != nil || len(readRes.Messages) != 0 {
+		t.Fatalf("expected 0 messages in piik/main after non-destructive verify, got %d (err=%v)", len(readRes.Messages), err)
+	}
+
+	// Admin now sees status="verified", can_post=true.
+	_, listRaw := adminDo(http.MethodGet, "/api/admin/join-requests", nil)
+	var listPayload piin.JoinRequestsPayload
+	_ = json.Unmarshal(listRaw, &listPayload)
+	if len(listPayload.Requests) == 0 || listPayload.Requests[0].Status != piin.JoinStatusVerified || listPayload.Requests[0].CanPost == nil || !*listPayload.Requests[0].CanPost {
+		t.Fatalf("expected verified can_post=true in admin list, got %+v", listPayload.Requests)
+	}
+
+	// Saved profile immediately works with `piin whoami`.
+	origWD, _ := os.Getwd()
+	defer func() { _ = os.Chdir(origWD) }()
+	_ = os.Chdir(rwDir)
+	whoOut, err := captureStdout(t, func() error { return runWhoami(nil) })
+	if err != nil || !strings.Contains(whoOut, "laptop-codex") || strings.Contains(whoOut, "piin_") {
+		t.Fatalf("whoami after device join failed: err=%v out=%s", err, whoOut)
+	}
+
+	// 2. Read-only device-approval join reports [read-only] and can_post=false.
+	roDir := filepath.Join(root, "repo-ro")
+	_ = os.MkdirAll(roDir, 0o755)
+	joinRODone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, err := captureStdout(t, func() error {
+			return runJoinWithContext(context.Background(), []string{ts.URL, "--name", "observer-bot", "--project", "piik", "--dir", roDir})
+		})
+		joinRODone <- struct {
+			out string
+			err error
+		}{out, err}
+	}()
+	pendingRO := waitForPending("observer-bot")
+	st, raw = adminDo(http.MethodPost, "/api/admin/join-requests/"+pendingRO.ID+"/approve", map[string]any{
+		"mode":         "new",
+		"name":         "observer-bot",
+		"role":         piin.RoleAgent,
+		"rooms":        []string{"piik/main:read"},
+		"perms":        []string{piin.PermRead},
+		"default_room": "piik/main",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("approve ro failed: %d %s", st, raw)
+	}
+	resRO := <-joinRODone
+	if resRO.err != nil || !strings.Contains(resRO.out, "[read-only]") || !strings.Contains(resRO.out, "Verified: #piik/main (read-only)") {
+		t.Fatalf("unexpected ro join result: err=%v out=%s", resRO.err, resRO.out)
+	}
+
+	// 2b. Second device joining an EXISTING member (mode="existing") keeps first device working too!
+	rwDir2 := filepath.Join(root, "repo-rw-2")
+	_ = os.MkdirAll(rwDir2, 0o755)
+	joinExistDone := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		out, err := captureStdout(t, func() error {
+			return runJoinWithContext(context.Background(), []string{ts.URL, "--name", "laptop-codex", "--project", "piik", "--dir", rwDir2})
+		})
+		joinExistDone <- struct {
+			out string
+			err error
+		}{out, err}
+	}()
+	pendingExist := waitForPending("laptop-codex")
+	st, raw = adminDo(http.MethodPost, "/api/admin/join-requests/"+pendingExist.ID+"/approve", map[string]any{
+		"mode":         "existing",
+		"name":         "laptop-codex",
+		"default_room": "piik/main",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("approve existing failed: %d %s", st, raw)
+	}
+	resExist := <-joinExistDone
+	if resExist.err != nil || !strings.Contains(resExist.out, "Verified: #piik/main (read/write)") || strings.Contains(resExist.out, "piin_") {
+		t.Fatalf("unexpected existing-member join result: err=%v out=%s", resExist.err, resExist.out)
+	}
+	// Both the original rwDir device and the new rwDir2 device authenticate cleanly!
+	_ = os.Chdir(rwDir)
+	if out1, err := captureStdout(t, func() error { return runWhoami(nil) }); err != nil || !strings.Contains(out1, "laptop-codex") {
+		t.Fatalf("original device stopped working after second device joined: err=%v out=%s", err, out1)
+	}
+	_ = os.Chdir(rwDir2)
+	if out2, err := captureStdout(t, func() error { return runWhoami(nil) }); err != nil || !strings.Contains(out2, "laptop-codex") {
+		t.Fatalf("second device failed whoami: err=%v out=%s", err, out2)
+	}
+
+	// 3. Ctrl+C (context cancel) sends DELETE and transitions server record to cancelled.
+	cancelDir := filepath.Join(root, "repo-cancel")
+	_ = os.MkdirAll(cancelDir, 0o755)
+	joinCtx, cancelJoin := context.WithCancel(context.Background())
+	cancelDone := make(chan error, 1)
+	go func() {
+		_, err := captureStdout(t, func() error {
+			return runJoinWithContext(joinCtx, []string{ts.URL, "--name", "cancel-bot", "--project", "piik", "--dir", cancelDir})
+		})
+		cancelDone <- err
+	}()
+	pendingCancel := waitForPending("cancel-bot")
+	cancelJoin()
+	if err := <-cancelDone; err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("expected cancelled error, got %v", err)
+	}
+	_, listRaw = adminDo(http.MethodGet, "/api/admin/join-requests", nil)
+	_ = json.Unmarshal(listRaw, &listPayload)
+	foundCancelled := false
+	for _, jr := range listPayload.Requests {
+		if jr.ID == pendingCancel.ID && jr.Status == piin.JoinStatusCancelled {
+			foundCancelled = true
+		}
+	}
+	if !foundCancelled {
+		t.Fatalf("expected server record %s to be cancelled, got %+v", pendingCancel.ID, listPayload.Requests)
+	}
+
+	// 4. Admin deny terminates CLI with reason.
+	denyDir := filepath.Join(root, "repo-deny")
+	_ = os.MkdirAll(denyDir, 0o755)
+	denyDone := make(chan error, 1)
+	go func() {
+		_, err := captureStdout(t, func() error {
+			return runJoinWithContext(context.Background(), []string{ts.URL, "--name", "deny-bot", "--project", "piik", "--dir", denyDir})
+		})
+		denyDone <- err
+	}()
+	pendingDeny := waitForPending("deny-bot")
+	st, raw = adminDo(http.MethodPost, "/api/admin/join-requests/"+pendingDeny.ID+"/deny", map[string]any{"reason": "wrong room"})
+	if st != http.StatusOK {
+		t.Fatalf("deny failed: %d %s", st, raw)
+	}
+	if err := <-denyDone; err == nil || !strings.Contains(err.Error(), "wrong room") {
+		t.Fatalf("expected denial error with reason 'wrong room', got %v", err)
 	}
 }

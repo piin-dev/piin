@@ -183,6 +183,14 @@ func (a *api) handleEvents(w http.ResponseWriter, r *http.Request, p *Principal)
 			return
 		}
 	}
+	if p.HasPerm(PermAdmin) && a.joinBroker != nil {
+		jr := a.adminJoinRequestsSnapshot()
+		if jrBytes, err := json.Marshal(Event{Type: "join_requests", JoinRequests: &jr}); err == nil {
+			if err := writeSSE("event: join_requests\ndata: %s\n\n", jrBytes); err != nil {
+				return
+			}
+		}
+	}
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()

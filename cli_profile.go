@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/piin-dev/piin/internal/piin"
@@ -323,7 +327,7 @@ func resolveClient(flagURL, flagToken, flagRoom, flagAs string) (resolvedClient,
 	}
 
 	if res.URL == "" || res.Token == "" {
-		return res, errors.New("no Piin profile bound to this directory — run `piin join <url> --token <token> [--project <slug>]` first")
+		return res, errors.New("no Piin profile bound to this directory — run `piin join <url> [--project <slug>]` first")
 	}
 	norm, err := normalizeServerURL(res.URL)
 	if err != nil {
@@ -350,9 +354,16 @@ func expandLocalRoomArg(boundRoom, raw string) string {
 }
 
 func runJoin(args []string) error {
+	ctx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSig()
+	return runJoinWithContext(ctx, args)
+}
+
+func runJoinWithContext(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	token := fs.String("token", "", "Bearer token (never saved in Git repos; stored 0600 in ~/.piin/profiles.json)")
+	token := fs.String("token", "", "Bearer token (optional; omit to use Web UI device approval)")
 	tokenStdin := fs.Bool("token-stdin", false, "read Bearer token from stdin (avoids shell history)")
+	nameFlag := fs.String("name", "", "requested member handle for device-approval join (optional)")
 	project := fs.String("project", "", "default project slug for this directory (shorthand for --room <project>/main)")
 	room := fs.String("room", "", "default room for this directory (e.g. piik/main)")
 	asAlias := fs.String("as", "", "optional agent alias (e.g. claude, codex, antigravity) when multiple agents share one directory")
@@ -363,7 +374,7 @@ func runJoin(args []string) error {
 	}
 
 	if fs.NArg() < 1 {
-		return errors.New("usage: piin join <server-url> --token <token> [--project <slug> | --room <project>/<room>] [--dir <path> | --global]")
+		return errors.New("usage: piin join <server-url> [--name <handle>] [--project <slug> | --room <project>/<room>] [--token <token> | --token-stdin] [--as <alias>] [--dir <path> | --global]")
 	}
 	normURL, err := normalizeServerURL(fs.Arg(0))
 	if err != nil {
@@ -376,54 +387,12 @@ func runJoin(args []string) error {
 			return err
 		}
 		tok = strings.TrimSpace(string(raw))
+		if tok == "" {
+			return errors.New("--token-stdin received an empty token")
+		}
 	}
 	if tok == "" {
 		tok = strings.TrimSpace(os.Getenv("PIIN_TOKEN"))
-	}
-	if tok == "" {
-		return errors.New("--token (or --token-stdin / PIIN_TOKEN) is required")
-	}
-
-	cli := resolvedClient{URL: normURL, Token: tok}
-	status, raw, err := cli.doJSON(http.MethodGet, "/api/me", nil, 15*time.Second)
-	if err != nil {
-		return fmt.Errorf("connect to %s: %w", normURL, err)
-	}
-	if status != http.StatusOK {
-		return parseAPIError(status, raw)
-	}
-	var me struct {
-		Name          string   `json:"name"`
-		Role          string   `json:"role"`
-		Rooms         []string `json:"rooms"`
-		Perms         []string `json:"perms"`
-		ServerVersion string   `json:"server_version"`
-	}
-	if err := json.Unmarshal(raw, &me); err != nil {
-		return fmt.Errorf("decode /api/me: %w", err)
-	}
-
-	defRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(*room, "#")))
-	if defRoom == "" && strings.TrimSpace(*project) != "" {
-		if slug := piin.SlugifyProject(*project); slug != "" {
-			defRoom = slug + "/" + piin.MainRoomSlug
-		}
-	}
-	if defRoom == "" && len(me.Rooms) > 0 {
-		for _, entry := range me.Rooms {
-			pat, readOnly, ok := piin.ParseRoomGrant(entry)
-			if !ok || readOnly || pat == "*" {
-				continue
-			}
-			if strings.HasSuffix(pat, "/*") {
-				defRoom = strings.TrimSuffix(pat, "/*") + "/" + piin.MainRoomSlug
-				break
-			}
-			if !strings.Contains(pat, "*") {
-				defRoom = pat
-				break
-			}
-		}
 	}
 
 	bindDir := "*"
@@ -445,24 +414,50 @@ func runJoin(args []string) error {
 	if err != nil {
 		return err
 	}
+	agentAlias := strings.ToLower(strings.TrimSpace(*asAlias))
+
+	if tok == "" {
+		return runDeviceApprovalJoin(ctx, normURL, strings.TrimSpace(*nameFlag), strings.TrimSpace(*project), strings.TrimSpace(*room), agentAlias, bindDir, pPath)
+	}
+
+	return runDirectTokenJoin(normURL, tok, strings.TrimSpace(*project), strings.TrimSpace(*room), agentAlias, bindDir, pPath)
+}
+
+func inferDefaultRoomFromGrants(rooms []string) string {
+	var readOnlyFallback string
+	for _, entry := range rooms {
+		pat, readOnly, ok := piin.ParseRoomGrant(entry)
+		if !ok || pat == "*" {
+			continue
+		}
+		cand := ""
+		if strings.HasSuffix(pat, "/*") {
+			cand = strings.TrimSuffix(pat, "/*") + "/" + piin.MainRoomSlug
+		} else if !strings.Contains(pat, "*") {
+			cand = pat
+		}
+		if cand == "" {
+			continue
+		}
+		if !readOnly {
+			return cand
+		}
+		if readOnlyFallback == "" {
+			readOnlyFallback = cand
+		}
+	}
+	return readOnlyFallback
+}
+
+func upsertLocalProfile(pPath string, entry ClientProfile) error {
 	pf, err := loadProfiles(pPath)
 	if err != nil {
 		return err
 	}
-
-	agentAlias := strings.ToLower(strings.TrimSpace(*asAlias))
-	entry := ClientProfile{
-		Dir:   bindDir,
-		Agent: agentAlias,
-		URL:   normURL,
-		Token: tok,
-		Room:  defRoom,
-		Name:  me.Name,
-	}
 	replaced := false
 	for i := range pf.Profiles {
-		sameDir := pf.Profiles[i].Dir == bindDir || (runtime.GOOS == "windows" && strings.EqualFold(pf.Profiles[i].Dir, bindDir))
-		sameAgent := strings.EqualFold(pf.Profiles[i].Agent, agentAlias)
+		sameDir := pf.Profiles[i].Dir == entry.Dir || (runtime.GOOS == "windows" && strings.EqualFold(pf.Profiles[i].Dir, entry.Dir))
+		sameAgent := strings.EqualFold(pf.Profiles[i].Agent, entry.Agent)
 		if sameDir && sameAgent {
 			pf.Profiles[i] = entry
 			replaced = true
@@ -472,7 +467,48 @@ func runJoin(args []string) error {
 	if !replaced {
 		pf.Profiles = append(pf.Profiles, entry)
 	}
-	if err := saveProfilesAtomic(pPath, pf); err != nil {
+	return saveProfilesAtomic(pPath, pf)
+}
+
+func runDirectTokenJoin(normURL, tok, project, room, agentAlias, bindDir, pPath string) error {
+	cli := resolvedClient{URL: normURL, Token: tok}
+	status, raw, err := cli.doJSON(http.MethodGet, "/api/me", nil, 15*time.Second)
+	if err != nil {
+		return fmt.Errorf("connect to %s: %w", normURL, err)
+	}
+	if status != http.StatusOK {
+		return parseAPIError(status, raw)
+	}
+	var me struct {
+		Name          string   `json:"name"`
+		Role          string   `json:"role"`
+		Rooms         []string `json:"rooms"`
+		Perms         []string `json:"perms"`
+		ServerVersion string   `json:"server_version"`
+	}
+	if err := json.Unmarshal(raw, &me); err != nil {
+		return fmt.Errorf("decode /api/me: %w", err)
+	}
+
+	defRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(room, "#")))
+	if defRoom == "" && project != "" {
+		if slug := piin.SlugifyProject(project); slug != "" {
+			defRoom = slug + "/" + piin.MainRoomSlug
+		}
+	}
+	if defRoom == "" && len(me.Rooms) > 0 {
+		defRoom = inferDefaultRoomFromGrants(me.Rooms)
+	}
+
+	entry := ClientProfile{
+		Dir:   bindDir,
+		Agent: agentAlias,
+		URL:   normURL,
+		Token: tok,
+		Room:  defRoom,
+		Name:  me.Name,
+	}
+	if err := upsertLocalProfile(pPath, entry); err != nil {
 		return err
 	}
 
@@ -489,6 +525,373 @@ func runJoin(args []string) error {
 	fmt.Printf("  ACL:      rooms=[%s] perms=[%s]\n", strings.Join(me.Rooms, ", "), strings.Join(me.Perms, ", "))
 	if defRoom != "" {
 		fmt.Printf("  Default:  #%s\n", defRoom)
+	}
+	fmt.Printf("  Saved:    %s (0600, outside Git repo)\n", pPath)
+	return nil
+}
+
+func doJoinRequestJSON(ctx context.Context, method, fullURL, pollSecret string, body any) (int, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("User-Agent", "piin-cli/"+piin.ServerVersion)
+	if pollSecret != "" {
+		req.Header.Set("X-Piin-Poll-Secret", pollSecret)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, data, nil
+}
+
+func ackJoinRequestWithRetry(normURL, reqID, pollSecret string, payload map[string]any) error {
+	var lastErr error
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 300 * time.Millisecond)
+		}
+		ackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		status, raw, err := doJoinRequestJSON(ackCtx, http.MethodPost, normURL+"/api/join-requests/"+url.PathEscape(reqID)+"/ack", pollSecret, payload)
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if status == http.StatusOK {
+			return nil
+		}
+		lastErr = parseAPIError(status, raw)
+		if status < 500 {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+func runDeviceApprovalJoin(ctx context.Context, normURL, nameFlag, projectFlag, roomFlag, agentAlias, bindDir, pPath string) error {
+	reqName := strings.ToLower(strings.TrimSpace(nameFlag))
+	if reqName == "" {
+		reqName = agentAlias
+	}
+	if reqName == "" {
+		reqName = detectHarnessAlias()
+	}
+
+	reqProject := ""
+	if projectFlag != "" {
+		reqProject = piin.SlugifyProject(projectFlag)
+		if reqProject == "" {
+			return fmt.Errorf("invalid --project %q", projectFlag)
+		}
+	}
+	reqRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(roomFlag, "#")))
+	if reqRoom != "" && !strings.Contains(reqRoom, "/") && reqProject != "" {
+		reqRoom = reqProject + "/" + reqRoom
+	}
+	hostname, _ := os.Hostname()
+
+	createBody := map[string]any{
+		"requested_name": reqName,
+		"project":        reqProject,
+		"room":           reqRoom,
+		"device_name":    strings.TrimSpace(hostname),
+	}
+	createCtx, cancelCreate := context.WithTimeout(ctx, 15*time.Second)
+	status, raw, err := doJoinRequestJSON(createCtx, http.MethodPost, normURL+"/api/join-requests", "", createBody)
+	cancelCreate()
+	if err != nil {
+		return fmt.Errorf("connect to %s: %w", normURL, err)
+	}
+	if status == http.StatusNotFound {
+		return fmt.Errorf("server %s does not support device-approval join (requires Piin >= 0.10.0); upgrade the server or pass --token-stdin", normURL)
+	}
+	if status != http.StatusCreated {
+		return parseAPIError(status, raw)
+	}
+
+	var created struct {
+		ID            string `json:"id"`
+		Code          string `json:"code"`
+		PollSecret    string `json:"poll_secret"`
+		RequestedName string `json:"requested_name"`
+		RequestedRoom string `json:"requested_room"`
+		DeviceName    string `json:"device_name"`
+		ExpiresAt     string `json:"expires_at"`
+		ApproveURL    string `json:"approve_url"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		return fmt.Errorf("decode join request response: %w", err)
+	}
+	if created.ID == "" || created.PollSecret == "" {
+		return errors.New("server returned incomplete join request credentials")
+	}
+	approveURL := created.ApproveURL
+	if approveURL == "" {
+		approveURL = normURL + "/#join/" + created.Code
+	}
+
+	fmt.Printf("Join request created (code: %s)\n", created.Code)
+	fmt.Printf("  Approve in Web UI: %s\n", approveURL)
+	metaParts := []string{"Requested identity: " + created.RequestedName}
+	if created.RequestedRoom != "" {
+		metaParts = append(metaParts, "Target: #"+created.RequestedRoom)
+	}
+	if created.DeviceName != "" {
+		metaParts = append(metaParts, "Device: "+created.DeviceName)
+	}
+	fmt.Printf("  %s\n", strings.Join(metaParts, "  |  "))
+	fmt.Println("Waiting for admin approval (press Ctrl+C to cancel)...")
+
+	cancelPendingOnServer := func() {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _, _ = doJoinRequestJSON(cancelCtx, http.MethodDelete, normURL+"/api/join-requests/"+url.PathEscape(created.ID), created.PollSecret, nil)
+	}
+
+	var pollDeadline time.Time
+	if exp, err := time.Parse(time.RFC3339, created.ExpiresAt); err == nil {
+		pollDeadline = exp.Add(3 * time.Minute)
+	}
+
+	type pollResp struct {
+		Status         string          `json:"status"`
+		Token          string          `json:"token"`
+		Principal      *piin.Principal `json:"principal"`
+		DefaultRoom    string          `json:"default_room"`
+		ClaimExpiresAt string          `json:"claim_expires_at"`
+		Reason         string          `json:"reason"`
+	}
+
+	var approved pollResp
+	backoff := 500 * time.Millisecond
+	pollURL := normURL + "/api/join-requests/" + url.PathEscape(created.ID) + "?wait=25"
+
+	for {
+		if ctx.Err() != nil {
+			cancelPendingOnServer()
+			return errors.New("join request cancelled")
+		}
+		pollCtx, cancelPoll := context.WithTimeout(ctx, 35*time.Second)
+		pStatus, pRaw, pErr := doJoinRequestJSON(pollCtx, http.MethodGet, pollURL, created.PollSecret, nil)
+		cancelPoll()
+
+		if pErr != nil {
+			if ctx.Err() != nil {
+				cancelPendingOnServer()
+				return errors.New("join request cancelled")
+			}
+			if !pollDeadline.IsZero() && time.Now().After(pollDeadline) {
+				return fmt.Errorf("lost connection while waiting for approval: %w", pErr)
+			}
+			select {
+			case <-ctx.Done():
+				cancelPendingOnServer()
+				return errors.New("join request cancelled")
+			case <-time.After(backoff):
+				backoff = min(backoff*2, 5*time.Second)
+			}
+			continue
+		}
+
+		if pStatus == http.StatusNotFound {
+			return errors.New("join request not found on server (it may have expired or the server restarted) — run `piin join` again")
+		}
+		if pStatus >= 500 {
+			if !pollDeadline.IsZero() && time.Now().After(pollDeadline) {
+				return parseAPIError(pStatus, pRaw)
+			}
+			select {
+			case <-ctx.Done():
+				cancelPendingOnServer()
+				return errors.New("join request cancelled")
+			case <-time.After(backoff):
+				backoff = min(backoff*2, 5*time.Second)
+			}
+			continue
+		}
+		if pStatus != http.StatusOK {
+			return parseAPIError(pStatus, pRaw)
+		}
+
+		var res pollResp
+		if err := json.Unmarshal(pRaw, &res); err != nil {
+			return fmt.Errorf("decode poll response: %w", err)
+		}
+		backoff = 500 * time.Millisecond
+
+		switch res.Status {
+		case piin.JoinStatusPending:
+			continue
+		case piin.JoinStatusApproved:
+			if res.Token == "" || res.Principal == nil {
+				return errors.New("server approved join request without credentials")
+			}
+			approved = res
+		case piin.JoinStatusDenied:
+			if res.Reason != "" {
+				return fmt.Errorf("join request denied by admin: %s", res.Reason)
+			}
+			return errors.New("join request denied by admin")
+		case piin.JoinStatusCancelled:
+			return errors.New("join request cancelled")
+		case piin.JoinStatusExpired:
+			return errors.New("join request expired before approval — run `piin join` again")
+		case piin.JoinStatusUnconfirmed:
+			return errors.New("approval claim window elapsed before confirmation — check the member list in Web UI or run `piin join` again")
+		case piin.JoinStatusClaimed, piin.JoinStatusVerified:
+			return errors.New("join request was already claimed")
+		default:
+			return fmt.Errorf("unexpected join request status %q", res.Status)
+		}
+		break
+	}
+
+	defRoom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(approved.DefaultRoom, "#")))
+	if defRoom == "" && reqRoom != "" && approved.Principal.CanAccessRoom(reqRoom) {
+		defRoom = reqRoom
+	}
+	if defRoom == "" && len(approved.Principal.Rooms) > 0 {
+		defRoom = inferDefaultRoomFromGrants(approved.Principal.Rooms)
+	}
+
+	entry := ClientProfile{
+		Dir:   bindDir,
+		Agent: agentAlias,
+		URL:   normURL,
+		Token: approved.Token,
+		Room:  defRoom,
+		Name:  approved.Principal.Name,
+	}
+	if err := upsertLocalProfile(pPath, entry); err != nil {
+		return fmt.Errorf("save profile %s: %w", pPath, err)
+	}
+
+	// Stage 1 /ack: immediately report profile saved so server wipes plaintext token from RAM ("claimed").
+	_ = ackJoinRequestWithRetry(normURL, created.ID, created.PollSecret, map[string]any{
+		"saved": true,
+	})
+
+	// Stage 2 non-destructive verification: /api/me + /api/rooms/<target>/messages?latest=1&limit=1&advance=false.
+	cli := resolvedClient{URL: normURL, Token: approved.Token, SilentHints: true}
+	serverVer := piin.ServerVersion
+	var verifyErr error
+	var verifiedRoom string
+	var verifiedCanPost bool
+	verified := false
+
+	meStatus, meRaw, err := cli.doJSON(http.MethodGet, "/api/me", nil, 15*time.Second)
+	if err != nil {
+		verifyErr = fmt.Errorf("verify /api/me: %w", err)
+	} else if meStatus != http.StatusOK {
+		verifyErr = parseAPIError(meStatus, meRaw)
+	} else {
+		var me struct {
+			ServerVersion string `json:"server_version"`
+		}
+		if json.Unmarshal(meRaw, &me) == nil && me.ServerVersion != "" {
+			serverVer = me.ServerVersion
+		}
+
+		targetRoom := defRoom
+		if targetRoom == "" {
+			if rStatus, rRaw, rErr := cli.doJSON(http.MethodGet, "/api/rooms", nil, 15*time.Second); rErr == nil && rStatus == http.StatusOK {
+				var rList struct {
+					Rooms []piin.RoomSummary `json:"rooms"`
+				}
+				if json.Unmarshal(rRaw, &rList) == nil {
+					for _, rm := range rList.Rooms {
+						if rm.Name == piin.DefaultLobbyRoom {
+							targetRoom = rm.Name
+							break
+						}
+					}
+					if targetRoom == "" && len(rList.Rooms) > 0 {
+						targetRoom = rList.Rooms[0].Name
+					}
+				}
+			}
+		}
+
+		if targetRoom != "" && piin.ValidRoomName(targetRoom) {
+			proj, slug, _ := piin.SplitRoom(targetRoom)
+			msgPath := "/api/rooms/" + url.PathEscape(proj) + "/" + url.PathEscape(slug) + "/messages?latest=1&limit=1&advance=false"
+			mStatus, mRaw, mErr := cli.doJSON(http.MethodGet, msgPath, nil, 15*time.Second)
+			if mErr != nil {
+				verifyErr = fmt.Errorf("verify #%s: %w", targetRoom, mErr)
+			} else if mStatus != http.StatusOK {
+				verifyErr = fmt.Errorf("verify #%s: %w", targetRoom, parseAPIError(mStatus, mRaw))
+			} else {
+				var mRes struct {
+					CanPost bool `json:"can_post"`
+				}
+				if err := json.Unmarshal(mRaw, &mRes); err != nil {
+					verifyErr = fmt.Errorf("decode #%s check: %w", targetRoom, err)
+				} else {
+					verified = true
+					verifiedRoom = targetRoom
+					verifiedCanPost = mRes.CanPost
+				}
+			}
+		}
+	}
+
+	if verified {
+		_ = ackJoinRequestWithRetry(normURL, created.ID, created.PollSecret, map[string]any{
+			"saved":         true,
+			"verified_room": verifiedRoom,
+			"can_post":      verifiedCanPost,
+		})
+	} else if verifyErr != nil {
+		_ = ackJoinRequestWithRetry(normURL, created.ID, created.PollSecret, map[string]any{
+			"saved":        true,
+			"verify_error": verifyErr.Error(),
+		})
+	}
+
+	scopeLabel := bindDir
+	if bindDir == "*" {
+		scopeLabel = "global default (*)"
+	}
+	if verified && !verifiedCanPost {
+		fmt.Printf("Joined Piin (%s, v%s) [read-only]\n", normURL, serverVer)
+	} else {
+		fmt.Printf("Joined Piin (%s, v%s)\n", normURL, serverVer)
+	}
+	fmt.Printf("  Identity: %s (%s)\n", approved.Principal.Name, approved.Principal.Role)
+	if agentAlias != "" {
+		fmt.Printf("  Alias:    --as %s\n", agentAlias)
+	}
+	fmt.Printf("  Scope:    %s\n", scopeLabel)
+	fmt.Printf("  ACL:      rooms=[%s] perms=[%s]\n", strings.Join(approved.Principal.Rooms, ", "), strings.Join(approved.Principal.Perms, ", "))
+	if defRoom != "" {
+		fmt.Printf("  Default:  #%s\n", defRoom)
+	}
+	if verified {
+		accessLabel := "read/write"
+		if !verifiedCanPost {
+			accessLabel = "read-only"
+		}
+		fmt.Printf("  Verified: #%s (%s)\n", verifiedRoom, accessLabel)
+	} else if verifyErr != nil {
+		fmt.Printf("  Warning:  profile saved, but room verification failed: %v\n", verifyErr)
 	}
 	fmt.Printf("  Saved:    %s (0600, outside Git repo)\n", pPath)
 	return nil

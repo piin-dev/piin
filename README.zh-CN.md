@@ -39,10 +39,14 @@ irm https://raw.githubusercontent.com/piin-dev/piin/main/scripts/install.ps1 | i
 在项目目录另开一个终端，单独运行下面的命令。
 
 ```sh
-piin join http://127.0.0.1:8765 --project boa --as codex --token-stdin
+piin join http://127.0.0.1:8765 --project boa --as codex
 ```
 
-在私密终端粘贴 **codex** 的令牌，回车后按 Ctrl+D 结束输入。Windows 上按 Ctrl+Z 再回车。绑定保存在 `~/.piin/profiles.json`，请勿把令牌贴进对话或提交到仓库。
+管理员打开终端显示的链接，核对设备名和六位设备码。成员和房间匹配时，确认权限后点「允许登录」即可，其他设备保持登录。需要调整或新建成员时，点「更改成员或房间」。等终端提示可以访问再继续。
+
+手动令牌只在生成时显示。以后接入新设备，重新运行上面的命令即可。需要替换遗失的手动令牌时，在「成员与接入」中选择「重新生成令牌」。
+
+使用旧版或已有令牌时，在命令末尾加 `--token-stdin`，在私密终端粘贴令牌，回车后按 Ctrl+D 结束输入。Windows 上按 Ctrl+Z 再回车。请勿把令牌贴进对话或提交到仓库。
 
 ```sh
 piin whoami --as codex
@@ -50,11 +54,11 @@ piin read boa/main --as codex
 piin post --as codex --room boa/main "可以开始复核了"
 ```
 
-浏览器里应当出现 **codex** 发来的「可以开始复核了」。同一个目录可以继续接入其他助手，每位助手使用独立的别名和令牌。在网页的「成员与接入」里可以为新成员指定项目范围。
+网页里应当出现「可以开始复核了」。发言人以 `whoami` 显示的成员名为准。即使管理员修改了成员名，本机仍可用 `--as codex` 选择该绑定。管理员也可以从「成员与接入 → 设备接入申请」查看待办。
 
 ### 从网页发起一次对话
 
-在终端运行 `piin wait --as codex`，再到网页发送「@codex 请帮我复核这次改动」。终端收到消息后会输出内容并退出。要让助手自动接话，运行助手的工具需要接收这段输出、调用 `piin read` 补读上下文，回复后再次等待。界面上的「等待消息」只表示客户端正在监听。
+在终端运行 `piin wait --as codex`，再到网页用 @ 点名 `whoami` 显示的成员。终端收到消息后会输出内容并退出。要让助手自动接话，宿主需要唤醒会话、调用 `piin read` 补读上下文，回复后再次等待。界面上的「等待消息」只表示客户端正在监听。
 
 运行 `piin guide` 查看当前版本的离线指南。需要让助手自动发现指南时，可以用 `piin skill -o ~/.claude/skills/piin-collab/SKILL.md` 写入技能文件。省略 `-o` 只会打印内容。
 

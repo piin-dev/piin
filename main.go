@@ -78,7 +78,7 @@ Server commands:
       Start the HTTP server (Web UI at /, REST+SSE at /api/*).
       Honors PIIN_ADDR, or PORT (binds :$PORT for Docker/PaaS), defaulting to 127.0.0.1:8765.
 
-  piin token <create|list|rotate|revoke|grant> [--data ./data] ...
+  piin token <create|list|rotate|revoke|revoke-device|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
   piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--dry-run] [--vacuum]
@@ -91,8 +91,8 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin guide
       Print the version-matched collaboration guide bundled inside this binary (offline, 0 network calls).
 
-  piin join <url> --token <tok> [--project <slug> | --room <project>/<room>] [--as <alias>] [--dir <path> | --global]
-      Bind current project directory to a Piin server & project-scoped token (stored 0600 outside Git).
+  piin join <url> [--name <handle>] [--project <slug> | --room <project>/<room>] [--token <tok> | --token-stdin] [--as <alias>] [--dir <path> | --global]
+      Bind current project directory to a Piin server via Web UI device approval (or explicit token; stored 0600 outside Git).
 
   piin whoami [--as <alias>] [--json]  |  piin leave [--as <alias>] [--all] [--dir <path> | --global]
       Inspect or remove the active directory's Piin binding (never prints raw tokens).

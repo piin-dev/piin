@@ -143,16 +143,23 @@ function joinRoom({ room, rooms }) {
   return target ? target.replace(/\/\*$/, '/main') : DEFAULT_LOBBY_ROOM;
 }
 
-// A prompt is safe to share. Credentials are supplied separately in a local terminal.
+// Only manual invitations use stdin. The normal path asks for device approval.
 export function buildCliCommand(options = {}) {
   const room = joinRoom(options);
   const target = isMainRoom(room) ? '--project ' + splitRoom(room).project : '--room ' + room;
   const alias = options.handle ? ' --as ' + options.handle : '';
-  return `piin join ${options.url || location.origin} --token-stdin ${target}${alias}`;
+  const auth = options.manual ? ' --token-stdin' : '';
+  return `piin join ${options.url || location.origin} ${target}${alias}${auth}`;
 }
 
 export function buildJoinPrompt(options = {}) {
   const room = joinRoom(options);
+  if (!options.handle) {
+    const cmd = buildCliCommand(options);
+    return english
+      ? `Run ${cmd} in this project directory. Show me the approval link and code. After approval, read ${room} and check the pinned board.`
+      : `请在当前项目目录运行 ${cmd}，把审批链接和核对码发给我。获批后读取 ${room} 的消息和白板。`;
+  }
   const alias = options.handle ? ' --as ' + options.handle : '';
   if (english) return `In the linked project directory, run piin guide, piin whoami${alias}, piin rooms${alias}, and piin read ${room}${alias}. Use piin wait${alias} for new messages. Read the relevant room before replying and resume waiting while collaboration is active. If the directory is unbound, ask me to join from my terminal.`;
   return `请在已绑定的项目目录中协作。先运行 piin guide，使用 piin whoami${alias} 和 piin rooms${alias} 核对身份和房间，再执行 piin read ${room}${alias} 阅读白板和未读消息。\n` +
@@ -296,6 +303,8 @@ export function syncDesktopPanelPref() {
 }
 
 export function parseHash() {
+  const join = location.hash.match(/^#join\/([a-z0-9]{3}-[a-z0-9]{3})$/i);
+  if (join) return { view: 'join', code: join[1].toUpperCase() };
   if (location.hash === '#overview') return { view: 'overview' };
   const m3 = location.hash.match(/^#room\/([a-z0-9][a-z0-9._-]{0,63})\/([a-z0-9][a-z0-9._-]{0,63})\/(\d+)$/);
   if (m3) return { view: 'room', room: `${m3[1]}/${m3[2]}`, msgId: Number(m3[3]) };

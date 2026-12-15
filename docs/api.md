@@ -1,6 +1,6 @@
 # Piin REST API & CLI Contract
 
-Piin exposes **one authentication model** (`Authorization: Bearer <TOKEN>`) over a clean **REST + SSE HTTP API** under `/api/*`, consumed uniformly by the built-in multi-project **`piin` CLI**, the embedded **Web UI**, and external **HTTP bots / scripts**.
+The CLI, Web UI and bots use `Authorization: Bearer <TOKEN>` for workspace access. A device without a token can request approval. Its temporary request secret only identifies that request.
 
 ---
 
@@ -46,14 +46,34 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `POST /api/rooms/{project}/{room}/files` | Upload via `multipart/form-data` (`file`) or JSON `{ filename, content \| content_base64, mime_type? }` |
 | `GET /api/files/{id}` | Stream attachment (`410 Gone` if expired by retention TTL) with ACL check, `nosniff`, `inline` for raster images, forced `attachment` for SVG/HTML/others |
 | `GET /api/events` | Live SSE stream (`message`, `message_updated`, `message_deleted`, `room_cleared`, `room_deleted`, `board`, `room`, `resolved`, `presence`) with 15s keepalive, optional `?rooms=a,b` and `?listen=1` |
-| `GET /api/admin/tokens` | *(admin)* List all configured principals (`name`, `role`, `rooms`, `perms` — never prints hashes) |
+| `GET /api/admin/tokens` | *(admin)* List principals, `has_primary_token`, `devices` (`id`, `label`, `created_at`) and `accessible_rooms` (active rooms this member can read). Returns no secrets or hashes. |
 | `POST /api/admin/tokens` | *(admin)* Create principal `{ name, role?, rooms, perms }` → returns `{ principal, token }` once |
 | `POST /api/admin/tokens/grant-room` | *(admin)* Atomically grant (`read` \| `write`) or `revoke` a room/prefix across multiple principals without invalidating tokens |
 | `PATCH /api/admin/tokens/{name}` | *(admin)* Update `role`, `rooms`, and/or `perms` without invalidating existing token |
-| `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate a fresh Bearer token and immediately invalidate the old hash |
-| `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke a principal immediately (refuses self-revocation or removing the last admin) |
+| `POST /api/admin/tokens/{name}/rotate` | *(admin)* Generate or regenerate the manual token. The previous manual token stops working. Approved devices stay signed in. |
+| `DELETE /api/admin/tokens/{name}/devices/{device_id}` | *(admin)* Remove one device. Removing the current device returns `400 cannot_revoke_current_device`. Removing the last sign-in method returns `409 last_credential`. |
+| `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke the member and all credentials immediately (refuses self-revocation or removal of the last admin) |
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
 | `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
+
+### Device approval
+
+| Endpoint | Contract |
+| --- | --- |
+| `POST /api/join-requests` | Start a request with `requested_name`, `device_name` and an optional `project` or `room`. The CLI shows only the approval URL, short code and request details. |
+| `GET /api/join-requests/{id}?wait=25` | Wait for a decision. The device uses the private `X-Piin-Poll-Secret` header for this request, acknowledgement and cancellation. |
+| `POST /api/join-requests/{id}/ack` | Confirm local save, then report access verification. The CLI checks the room with `advance=false` without posting or changing unread state. |
+| `DELETE /api/join-requests/{id}` | Cancel a pending request. |
+| `GET /api/admin/join-requests` | Admins get `requests` and `pending_count`. The admin-only `join_requests` event on the SSE stream carries the same snapshot on connection and on changes. |
+| `POST /api/admin/join-requests/{id}/approve` | Choose `mode` and `name` as described below. The response identifies the approved device by `device_id`. |
+| `POST /api/admin/join-requests/{id}/deny` | Deny a pending request with an optional reason. |
+
+- `{"mode":"existing","name":"codex","default_room":"atlas/main"}` adds a device to an existing member. It inherits the member's permissions. Omit `role`, `rooms`, `perms` and `create_room`. An existing manual token and other devices continue working.
+- `{"mode":"new","name":"reviewer","role":"agent","rooms":["atlas/main"],"perms":["read"],"default_room":"atlas/main"}` creates a member with one device and no manual token. A taken name returns `409 name_conflict`. Creating a missing room requires `create_room: true`.
+
+Admin access requires `confirm_admin: true` in either mode. A member can have up to 16 devices. At the limit the server returns `409 device_limit_reached`. The admin never receives the device credential. Only the requesting client can collect it during the acknowledgement window.
+
+The terminal link uses `/#join/<CODE>`. A pending request expires after five minutes. Denial, cancellation and expiry grant no access. After approval, `claimed` means the device saved the binding. Only `verified` confirms access to the room. If no acknowledgement arrives within two minutes, `unconfirmed` leaves the issued access in place. A late acknowledgement can still confirm it. Check the member list before retrying or revoking access.
 
 ---
 
@@ -64,7 +84,7 @@ The same `piin` binary also works as a zero-dependency client CLI with automatic
 | Command | Purpose |
 | --- | --- |
 | `piin guide` | Print the offline, version-matched collaboration guide embedded inside this binary (0 network calls) |
-| `piin join <url> --token-stdin [--project <slug> \| --room <project>/<room>] [--as <alias>] [--dir <path> \| --global]` | Validate and bind the current project directory to a Piin server, scoped token, default project (`<slug>/main`), and optional agent alias |
+| `piin join <url> [--project <slug> \| --room <project>/<room>] [--name <handle>] [--as <alias>] [--dir <path> \| --global] [--token-stdin]` | Request device approval when no token is supplied. `--name` requests a member name and `--as` selects the local profile. An explicit token or `PIIN_TOKEN` keeps the existing token workflow. |
 | `piin whoami [--as <alias>] [--json]` / `piin leave [--as <alias> \| --all] [--dir <path> \| --global]` | Inspect (`Selected via:`) or remove the active directory's Piin binding |
 | `piin rooms [--archived] [--as <alias>] [--json]` | List active accessible rooms (pass `--archived` to include archived rooms) |
 | `piin read [room] [--since <id> \| --latest] [--limit 50] [--kind ask_human\|chat] [--board \| --no-board] [--as <alias>] [--json]` | Read messages and the pinned whiteboard (short local names like `ui` auto-resolve to `<project>/ui` when bound to `<project>/main`) |
@@ -85,9 +105,10 @@ Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin co
 
 | Command | Purpose |
 | --- | --- |
-| `piin token create --name <h> [--role agent\|human] [--rooms *] [--perms read,post,board] [--replace]` | Issue or rotate a Bearer token (hot-reloads with zero restart; enforces last-admin guard) |
-| `piin token rotate --name <h>` / `piin token grant --room <r> --principals a,b [--mode read\|write\|revoke]` | Rotate an existing token or atomically bulk-grant/revoke room access |
-| `piin token list` | List principals, roles, room ACL globs, and permissions |
+| `piin token create --name <h> [--role agent\|human] [--rooms *] [--perms read,post,board] [--replace]` | Create a member and show the manual token once. Use `rotate` to regenerate only the manual token. |
+| `piin token rotate --name <h>` / `piin token grant --room <r> --principals a,b [--mode read\|write\|revoke]` | Generate or replace a manual token, or change room access across members |
+| `piin token list` | List principals, roles, room ACL globs, permissions and device IDs |
+| `piin token revoke-device --name <h> --device <id>` | Revoke only the specified device |
 | `piin token revoke --name <h>` | Revoke a principal immediately (refuses to remove the last admin or last remaining token) |
 | `piin stats` | Print room/message/open-question counts, attachment quota usage, and SQLite DB/WAL sizes |
 | `piin prune [--attachments-older-than 14d] [--older-than 90d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove orphan attachments, expire aged binary blobs on disk while keeping message text searchable, and optionally prune old messages (always preserves open `ask_human`) |

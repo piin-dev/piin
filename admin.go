@@ -25,7 +25,7 @@ func resolveTokensPath(dataDir, tokensPath string) string {
 // and enforce the exact same validation + last-admin invariant.
 func runToken(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: piin token <create|list|rotate|revoke|grant> [flags]")
+		return errors.New("usage: piin token <create|list|rotate|revoke|revoke-device|grant> [flags]")
 	}
 	switch args[0] {
 	case "create":
@@ -93,9 +93,25 @@ func runToken(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%-16s %-8s %-24s %s\n", "NAME", "ROLE", "ROOMS", "PERMS")
-		for _, p := range auth.ListPrincipals() {
-			fmt.Printf("%-16s %-8s %-24s %s\n", p.Name, p.Role, strings.Join(p.Rooms, ","), strings.Join(p.Perms, ","))
+		fmt.Printf("%-16s %-8s %-24s %-20s %s\n", "NAME", "ROLE", "ROOMS", "PERMS", "CREDENTIALS")
+		for _, v := range auth.ListAdminTokens(nil) {
+			creds := ""
+			switch {
+			case v.HasPrimaryToken && len(v.Devices) > 0:
+				creds = fmt.Sprintf("manual + %d device(s)", len(v.Devices))
+			case v.HasPrimaryToken:
+				creds = "manual"
+			default:
+				creds = fmt.Sprintf("%d device(s)", len(v.Devices))
+			}
+			fmt.Printf("%-16s %-8s %-24s %-20s %s\n", v.Name, v.Role, strings.Join(v.Rooms, ","), strings.Join(v.Perms, ","), creds)
+			for _, d := range v.Devices {
+				label := d.Label
+				if label == "" {
+					label = "unnamed"
+				}
+				fmt.Printf("  └─ device %s  (%s, %s)\n", d.ID, label, d.CreatedAt)
+			}
 		}
 		return nil
 
@@ -119,7 +135,7 @@ func runToken(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Rotated token for %s (previous token invalidated immediately)\n", p.Name)
+		fmt.Printf("Rotated manual token for %s (previous manual token invalidated; approved devices kept online)\n", p.Name)
 		fmt.Printf("Bearer Token (shown ONCE): %s\n", rawTok)
 		return nil
 
@@ -142,7 +158,26 @@ func runToken(args []string) error {
 		if err := auth.RevokeToken(target, ""); err != nil {
 			return err
 		}
-		fmt.Printf("Revoked token for %s. Running piin servers will reject it immediately.\n", strings.ToLower(target))
+		fmt.Printf("Revoked %s (manual token and all approved devices invalidated immediately).\n", strings.ToLower(target))
+		return nil
+
+	case "revoke-device":
+		fs := flag.NewFlagSet("token revoke-device", flag.ContinueOnError)
+		name := fs.String("name", "", "principal handle")
+		deviceID := fs.String("device", "", "device id (e.g. dev_...)")
+		dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
+		tokensPath := fs.String("tokens", envOr("PIIN_TOKENS", ""), "path to tokens.json")
+		if err := parseFlagsFlexible(fs, args[1:]); err != nil {
+			return err
+		}
+		auth, err := piin.NewFileAuthenticator(resolveTokensPath(*dataDir, *tokensPath))
+		if err != nil {
+			return err
+		}
+		if _, err := auth.RevokeDeviceToken(*name, *deviceID, "", "", nil); err != nil {
+			return err
+		}
+		fmt.Printf("Revoked device %s from %s. Running piin servers will reject it immediately.\n", strings.TrimSpace(*deviceID), strings.ToLower(strings.TrimSpace(*name)))
 		return nil
 
 	case "grant":
@@ -167,7 +202,7 @@ func runToken(args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown token subcommand %q (expected create, list, rotate, revoke, or grant)", args[0])
+		return fmt.Errorf("unknown token subcommand %q (expected create, list, rotate, revoke, revoke-device, or grant)", args[0])
 	}
 }
 

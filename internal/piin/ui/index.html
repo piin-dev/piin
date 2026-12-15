@@ -72,6 +72,7 @@
       </div>
     </div>
     <button type="button" class="btn btn-ghost btn-sm login-language" data-language-toggle>English</button>
+    <p id="joinLoginHint" class="field-hint" hidden>请使用管理员身份登录，查看设备接入申请。</p>
     <form id="loginForm" autocomplete="on">
       <h1 class="sr-only">登录 Piin</h1>
       <input type="text" name="username" autocomplete="username" value="piin" hidden />
@@ -203,6 +204,10 @@
       </div>
     </header>
 
+    <div id="joinNotice" class="join-notice" hidden>
+      <span id="joinCount" role="status"></span>
+      <button id="reviewDevices" type="button" class="btn btn-sm" aria-haspopup="dialog">查看申请</button>
+    </div>
     <div id="offlineBanner" class="offline-banner" role="status" hidden>
       <span>实时连接中断，正在自动重连… 发送消息仍可用</span>
       <button id="retryConnBtn" type="button" class="btn btn-sm">立即重连</button>
@@ -518,7 +523,7 @@
           </button>
         </div>
       </div>
-      <p class="field-hint">在项目目录的终端完成绑定。令牌在命令运行后粘贴，另起一行按 Ctrl+D 结束输入（Windows 按 Ctrl+Z 再回车）。请在私密终端操作。绑定后再发送协作说明。</p>
+      <p class="field-hint">在新设备上运行命令，核对终端和网页上的设备码。管理员可选择已有成员登录，也可以新建成员。</p>
       <div id="cfgCli" class="code-block mt-0 mb-0"></div>
       <details class="connect-more">
         <summary>查看协作说明和 Tailscale 命令</summary>
@@ -529,6 +534,7 @@
 
     <!-- Admin Token & ACL Section -->
     <div id="membersAdminSection" hidden>
+      <button type="button" class="btn btn-block" id="joinHistory" aria-haspopup="dialog">设备接入申请</button>
       <div class="members-admin-head">
         <h3>成员和访问权限</h3>
         <div class="inline-row">
@@ -546,7 +552,7 @@
       <div id="issuedTokenBox" class="issued-box" hidden>
         <div class="issued-head">
           <strong id="issuedTokenTitle"></strong>
-          <button id="closeIssuedBtn" type="button" class="icon-btn icon-btn-xs" aria-label="关闭一次性令牌提示">
+          <button id="closeIssuedBtn" type="button" class="icon-btn icon-btn-xs" aria-label="关闭并清除令牌">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
           </button>
         </div>
@@ -556,16 +562,16 @@
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
             <span>复制协作说明</span>
           </button>
-          <button id="copyIssuedTokBtn" type="button" class="btn btn-sm">
+          <button id="copyIssuedTokBtn" type="button" class="btn btn-sm btn-primary">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
             <span>复制令牌</span>
           </button>
-          <button id="copyIssuedCliBtn" type="button" class="btn btn-sm btn-primary">
+          <button id="copyIssuedCliBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制 CLI 命令</span>
+            <span>复制手动登录命令</span>
           </button>
         </div>
-        <div class="issued-note">服务端只保存 SHA-256 哈希，关闭后无法再次查看明文；如遗忘可随时点该成员的「重置」生成新 Token。</div>
+        <div class="issued-note">关闭后无法再次查看。接入新设备可直接使用设备码。需要新的手动令牌时，请选择「重新生成令牌」。</div>
       </div>
 
       <form id="grantRoomForm" class="token-form" hidden>
@@ -746,6 +752,24 @@
     <div class="dlg-foot">
       <span id="fileProgress" role="status"></span>
       <button type="button" class="btn btn-primary" id="saveFilesBtn" disabled>下载</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="joinDlg" class="dlg" aria-labelledby="joinTitle">
+  <div class="dlg-inner">
+    <div class="dlg-head">
+      <h2 id="joinTitle">设备接入申请</h2>
+      <button type="button" class="icon-btn" data-close-dlg="joinDlg" aria-label="关闭">
+        <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <select id="joinSelect" class="input" aria-label="切换设备申请" hidden></select>
+    <div id="joinReview"></div>
+    <p class="field-error" id="joinError" role="alert" hidden></p>
+    <div class="dlg-foot" id="joinFoot">
+      <button type="button" class="btn btn-ghost" id="joinRefresh">刷新</button>
+      <button type="button" class="btn" data-close-dlg="joinDlg">关闭</button>
     </div>
   </div>
 </dialog>
