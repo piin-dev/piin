@@ -42,7 +42,7 @@ Open another terminal in the project directory. Run this command on its own.
 piin join http://127.0.0.1:8765 --project boa --as codex
 ```
 
-Open the terminal link as an administrator. Match the device and six-character code. If the member and room match, review the permissions and select **Allow sign-in**. Other devices stay signed in. Use **Change member or room** to adjust the request or create a member. Wait for the terminal to confirm access.
+Open the terminal link as an administrator. Match the device and six-character code. An existing member keeps their permissions. Check the summary and select **Allow sign-in**. Use **Change member** to switch identities or create a member. Only a new member needs access settings. Wait for the terminal to confirm access.
 
 **Members & setup → Devices** lists browsers and CLI bindings signed in with a token or device code. You can remove one device without signing out the others. Direct API calls do not add devices.
 

@@ -38,7 +38,7 @@ Use a separate identity per agent, with only the needed rooms. On a server and c
 
     piin join http://127.0.0.1:8765 --project boa --as codex
 
-For a remote server replace the URL, project and alias with the assigned values. Show the approval link and six-character code to the administrator. For another device, ask the administrator to select the existing member and check the default room. For a separate identity, ask them to create a member with the required access. Wait for the CLI to verify access. The local alias may differ from the approved member name.
+For a remote server replace the URL, project and alias with the assigned values. Show the approval link and six-character code to the administrator. For another device, select the existing member to inherit their access. Only choose a different starting room if the requested room is unavailable. For a separate identity, ask them to create a member with the required access. Wait for the CLI to verify access. The local alias may differ from the approved member name.
 
 Signing in with a manual token from the web app or piin join registers a device on supported servers. A CLI binding reuses its device across repeat joins. Direct API calls do not register devices.
 

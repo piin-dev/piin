@@ -132,7 +132,7 @@ function renderPending(r, head, device, room) {
   const active = state.rooms.filter(item => !item.archived_at);
   const initial = room || active.find(item => item.name === state.currentRoom)?.name || '';
   const matched = members.find(m => m.name === r.requested_name);
-  const direct = Boolean(room && matched?.accessible_rooms?.includes(room));
+  const direct = Boolean(matched);
   const adminLabel = text('管理员', 'Admin');
   const isAdmin = m => m.perms.includes('admin');
   $('joinReview').innerHTML = head + `
@@ -140,9 +140,9 @@ function renderPending(r, head, device, room) {
       ${text('有效至', 'Expires at')} ${esc(time(r.expires_at))}</p>
     <form id="joinForm" data-request="${esc(r.id)}" autocomplete="off">
       <div id="joinSummary" ${direct ? '' : 'hidden'}>
-        <strong>${text('将授予的权限', 'Device access')}</strong>
-        <button class="btn btn-ghost btn-sm" type="button" id="joinAdjust" aria-controls="joinIdentity joinRoomChoice">
-          ${text('更改成员或房间', 'Change member or room')}
+        <strong>${text('沿用已有权限', 'Existing access')}</strong>
+        <button class="btn btn-ghost btn-sm" type="button" id="joinAdjust" aria-controls="joinIdentity">
+          ${text('更改成员', 'Change member')}
         </button>
       </div>
       <div id="joinIdentity" ${direct ? 'hidden' : ''}>
@@ -156,11 +156,14 @@ function renderPending(r, head, device, room) {
       </div>
       <div id="joinExisting" hidden>
         <p class="join-access" id="joinGrants"></p>
-        <div id="joinRoomChoice" ${direct ? 'hidden' : ''}>
-          <label class="field-label" for="joinDefault">${text('默认房间', 'Default room')}</label>
-          <select class="input" id="joinDefault"></select>
-        </div>
         <p class="field-hint" id="joinExistingHint"></p>
+        <button type="button" class="btn btn-sm" id="joinChooseRoom" aria-controls="joinRoomChoice" hidden>
+          ${text('更换起始房间', 'Choose another starting room')}
+        </button>
+        <div id="joinRoomChoice" hidden>
+          <label class="field-label" for="joinDefault">${text('登录后打开', 'Open after sign-in')}</label>
+          <select class="input" id="joinDefault" disabled></select>
+        </div>
       </div>
       <div id="joinNew">
         <label class="field-label" for="joinName">${text('成员名','Member name')}</label>
@@ -195,13 +198,21 @@ function renderPending(r, head, device, room) {
   $('joinAdjust').onclick = () => {
     $('joinSummary').hidden = true;
     $('joinIdentity').hidden = false;
-    $('joinRoomChoice').hidden = false;
     picker.focus();
   };
+  $('joinChooseRoom').onclick = () => {
+    $('joinChooseRoom').hidden = true;
+    $('joinRoomChoice').hidden = false;
+    target.disabled = false;
+    target.focus();
+  };
+  target.onchange = () => { submit.disabled = !target.value; };
   function identityChanged() {
     const member = current();
     $('joinError').hidden = true;
     $('joinNew').hidden = Boolean(member);
+    $('joinRoomChoice').hidden = $('joinChooseRoom').hidden = target.disabled = true;
+    target.replaceChildren();
     $('joinExisting').hidden = !member;
     submit.disabled = false;
     if (!member) {
@@ -213,24 +224,22 @@ function renderPending(r, head, device, room) {
       .replace(/:read$/, text('（只读）', ' (read only)'))).join(', ');
     $('joinGrants').textContent = `${scope}\n${member.perms.map(p => perms[p] || p).join(' · ')}`;
     const rooms = member.accessible_rooms || [];
-    target.replaceChildren(...rooms.map(name => new Option(name, name)));
-    const unavailable = Boolean(room && !rooms.includes(room));
-    if (!rooms.length || unavailable) {
-      target.prepend(new Option(text('选择可访问的房间', 'Choose an accessible room'), ''));
-      target.value = '';
-    } else if (rooms.includes(initial)) target.value = initial;
-    target.disabled = submit.disabled = !rooms.length;
-    target.onchange = () => {
-      if (target.value) {
-        $('joinError').hidden = true;
-        $('joinExistingHint').textContent = inherited;
-      }
-    };
-    const inherited = text('该设备将沿用成员的全部权限，其他设备保持登录。', 'This device gets full member access. Other devices stay signed in.');
-    $('joinExistingHint').textContent = !rooms.length
-      ? text('该成员没有可读的活跃房间，请先在成员列表调整权限。', 'This member has no readable active rooms. Update access in Members first.')
-      : unavailable ? text(`无法进入 ${room}，请另选默认房间。`, `No access to ${room}. Choose another room.`)
-      : inherited;
+    const unavailable = room && !rooms.includes(room);
+    const hint = $('joinExistingHint');
+    if (!rooms.length) {
+      submit.disabled = true;
+      hint.textContent = text('该成员没有可读的活跃房间，请先在成员列表调整权限。', 'No readable active rooms. Update access in Members first.');
+    } else if (unavailable) {
+      submit.disabled = true;
+      $('joinChooseRoom').hidden = false;
+      target.append(new Option(text('请选择起始房间', 'Choose a starting room'), ''),
+        ...rooms.map(name => new Option(name, name)));
+      hint.textContent = text(`@${member.name} 无法进入 ${room}。更换起始房间不会改变成员权限。`,
+        `@${member.name} cannot open ${room}. Changing the starting room keeps their permissions.`);
+    } else {
+      hint.textContent = text(`沿用 @${member.name} 的全部权限，其他设备保持登录。`,
+        `This device inherits all permissions of @${member.name}. Other devices stay signed in.`);
+    }
     submit.textContent = isAdmin(member) ? text('确认管理员登录…', 'Review admin access…') : text('允许登录', 'Allow sign-in');
   }
   picker.onchange = identityChanged;
@@ -254,8 +263,15 @@ function renderPending(r, head, device, room) {
     e.preventDefault();
     const member = current();
     if (member) {
-      if (!target.value) return showError(text('请选择可访问的默认房间。','Select a room this member can access.'));
-      const json = {mode:'existing', name:member.name, default_room:target.value};
+      const json = {mode:'existing', name:member.name};
+      // Pin a requested or corrected destination so an ACL change cannot
+      // silently move this sign-in to a different project.
+      if (room) {
+        const destination = member.accessible_rooms?.includes(room) ? room : target.value;
+        if (!destination || !member.accessible_rooms?.includes(destination))
+          return showError(text('请先选择可打开的起始房间。','Choose an available starting room.'));
+        json.default_room = destination;
+      }
       if (isAdmin(member)) {
         const ok = await confirmDialog({
           title:text(`以管理员 @${member.name} 登录？`, `Sign in as admin @${member.name}?`),

@@ -58,7 +58,7 @@ piin join https://piin.example.com --project atlas --as codex
 
 Open the terminal link as an administrator or go to **Members & setup → Device requests**. Compare the six-character code with the new device. When the member can read the requested room, check the full access shown and select **Allow sign-in** or **Deny**. The default room only sets where the device starts. The device inherits all of the member's permissions.
 
-Use **Change member or room** to choose a different identity or create a member. If the member or room does not match, Piin opens these settings automatically. Admin access requires an extra confirmation. Wait for the CLI to confirm room access.
+Use **Change member** to switch identities or create a member. Existing permissions are read-only during approval. If the requested room is unavailable, select **Choose another starting room** and pick a room the member can already read. This only changes where the CLI opens. If no room was requested, the server chooses an accessible room. Only new members need access settings. Admin sign-in requires an extra confirmation. Wait for the CLI to confirm access.
 
 **Members & setup → Devices** lists browser and CLI token sign-ins alongside devices approved by code. Each row represents an authorization that can be removed individually, even when offline. Signing out of the web app or leaving a CLI token binding also removes its session when the server is reachable. If you clear browser data or leave offline, remove the unused entry from the list.
 
