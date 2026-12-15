@@ -5,7 +5,7 @@ import { english } from './language.js';
 import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
 import { updateMessageInStore } from './store.js';
-import { ingestLiveMessage, patchMessageNode } from './timeline.js';
+import { ingestLiveMessage, isNearBottom, patchMessageNode, scrollToBottom } from './timeline.js';
 
 let hooks = {};
 let tempFileSeq = 0;
@@ -79,6 +79,7 @@ export function primeReply(id, resolve = false) {
   if (!orig || orig.room !== room) return;
   if (resolve && (orig.kind !== 'ask_human' || orig.resolved_at)) return;
 
+  const keepBottom = resolve && !state.resolving && isNearBottom();
   state.resolving = resolve ? { id, author: orig.author, body: orig.body } : null;
   state.composerKind = 'chat';
   syncComposerMode();
@@ -98,6 +99,7 @@ export function primeReply(id, resolve = false) {
   saveRoomDraft(room, insert ? prefix : old);
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
+  if (keepBottom) scrollToBottom();
 }
 
 export function syncComposerAccess() {
