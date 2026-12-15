@@ -248,6 +248,7 @@ export function renderHeaderBadges() {
 }
 
 export function renderTimelineFull(preserveScroll = false) {
+  if ($('msgToolsPopover').matches(':popover-open')) $('msgToolsPopover').hidePopover();
   const anchor = preserveScroll ? captureScrollAnchor() : null;
   const filtered = activeMessagesList();
   const parts = [];
@@ -473,17 +474,22 @@ export function renderMessageHTML(m, prev, animate) {
     ? (resolved
         ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="reopen" data-id="${m.id}">${english ? 'Reopen' : '重新打开'}</button></div>`
         : `<div class="msg-actions">
-             <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}" data-author="${esc(m.author)}">${icon('reply', 'i-sm')}<span>${english ? 'Reply and resolve' : '回复并解决'}</span></button>
-             <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}" data-author="${esc(m.author)}">${english ? 'Follow up' : '继续追问'}</button>
+             <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}">${icon('reply', 'i-sm')}<span>${english ? 'Reply and resolve' : '回复并解决'}</span></button>
+             <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}">${english ? 'Follow up' : '继续追问'}</button>
              <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="${english ? 'More question actions' : '更多提问操作'}" title="${english ? 'More question actions' : '更多提问操作'}">${icon('dots', 'i-sm')}</button>
            </div>`)
     : '';
 
+  const replyLabel = (english ? 'Reply to ' : '回复 ') + (m.author === state.me?.name ? '' : '@' + m.author + ' ') + '#' + m.id;
   const tools = isEditing ? '' : `
-    <button type="button" class="icon-btn msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
-      aria-label="${english ? 'Message actions' : '消息操作'} #${m.id}" data-moderate="${canModerate ? 'yes' : 'no'}">
-      ${icon('dots', 'i-sm')}
-    </button>`;
+    <div class="msg-shortcuts">
+      ${canPost ? `<button type="button" class="icon-btn msg-tools" data-action="reply-msg" data-id="${m.id}"
+        aria-label="${esc(replyLabel)}" title="${esc(replyLabel)}">${icon('reply')}</button>` : ''}
+      <button type="button" class="icon-btn msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
+        aria-label="${english ? 'Message actions' : '消息操作'} #${m.id}" data-moderate="${canModerate ? 'yes' : 'no'}">
+        ${icon('dots', 'i-sm')}
+      </button>
+    </div>`;
 
   if (grouped) {
     return `
@@ -827,8 +833,9 @@ function wireTimeline() {
         toast(err.message);
       }
     },
-    'reply-resolve': (btn) => hooks.primeAskReply?.(Number(btn.dataset.id), btn.dataset.author, true),
-    'clarify': (btn) => hooks.primeAskReply?.(Number(btn.dataset.id), btn.dataset.author, false),
+    'reply-msg': (btn) => hooks.primeReply(Number(btn.dataset.id)),
+    'reply-resolve': (btn) => hooks.primeReply(Number(btn.dataset.id), true),
+    'clarify': (btn) => hooks.primeReply(Number(btn.dataset.id), false),
     'ask-more': (btn) => {
       const targetId = Number(btn.dataset.id);
       const targetAuthor = btn.dataset.author;
@@ -881,17 +888,18 @@ function wireTimeline() {
       const id = trigger.dataset.toolsFor;
       const moderate = trigger.dataset.moderate === 'yes';
       const names = {
+        'reply-msg': (english ? 'Reply to #' : '回复 #') + id,
         'ref-msg': (english ? 'Quote #' : '引用 #') + id,
         'copy-link': english ? 'Copy link' : '复制消息链接',
         'edit-msg': english ? 'Edit message' : '编辑消息',
         'del-msg': english ? 'Delete message' : '删除消息'
       };
-      const icons = { 'ref-msg': 'reply', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
+      const icons = { 'reply-msg': 'reply', 'ref-msg': 'hash', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
       for (const button of tools.querySelectorAll('button')) {
         const key = button.dataset.action;
         button.innerHTML = icon(icons[key], 'i-sm') + esc(names[key]);
         button.dataset.id = id;
-        button.hidden = key === 'ref-msg' ? !caps().post || Boolean(state.roomDetail?.archived_at)
+        button.hidden = (key === 'reply-msg' || key === 'ref-msg') ? !caps().post || Boolean(state.roomDetail?.archived_at)
           : !moderate && (key === 'edit-msg' || key === 'del-msg');
       }
       const rect = trigger.getBoundingClientRect();

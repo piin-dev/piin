@@ -205,7 +205,7 @@ export function renderOverview() {
                     <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
                   </button>
                   <div class="ov-ask-actions">
-                    <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}" data-ov-reply-author="${esc(q.author)}">${english ? 'Reply' : '回复'}</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}">${english ? 'Reply and resolve' : '回复并解决'}</button>
                     <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="无需回复，标记为已解决">${english ? 'Mark resolved' : '标记解决'}</button>
                   </div>
                 </div>
@@ -353,8 +353,7 @@ function wireOverview() {
     if (repBtn) {
       const room = repBtn.dataset.ovReplyRoom;
       const id = Number(repBtn.dataset.ovReplyId);
-      const author = repBtn.dataset.ovReplyAuthor;
-      if (await hooks.jumpToMessage?.(room, id)) hooks.primeAskReply?.(id, author, true);
+      if (await hooks.jumpToMessage?.(room, id)) hooks.primeReply(id, true);
       return;
     }
     const jump = e.target.closest('[data-jump-room]');

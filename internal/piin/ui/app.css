@@ -534,7 +534,7 @@
   .msg-head .msg-author-row { min-width: 0; }
   .msg-author { overflow-wrap: anywhere; }
   .grouped .msg-grid { grid-template-columns: var(--avatar) minmax(0, 1fr) auto; }
-  .grouped .msg-tools { align-self: start; }
+  .msg-shortcuts { display: flex; align-self: start; flex: none; }
   #msgToolsPopover { inset: auto; }
   #msgToolsPopover .pop-item { min-height: 39px; align-items: center; }
   .msg-edit-box {
@@ -554,7 +554,7 @@
     box-shadow: 0 0 0 2px var(--surface);
   }
   @media (pointer: coarse), (max-width: 680px) {
-    .msg-tools { opacity: 1; }
+    .msg-tools { opacity: 1; min-width: var(--target); min-height: var(--target); }
     .msg-edit-foot select, .msg-edit-foot .btn, .msg-actions .btn,
     #askMorePopover .pop-item, #msgToolsPopover .pop-item { min-height: var(--target); }
     .msg-edit-foot .inline-row { margin-inline-start: auto; }

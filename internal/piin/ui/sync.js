@@ -75,6 +75,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     const data = await api(`${roomApi(room, '/messages')}?${q}`);
     if (state.currentRoom !== room) return;
 
+    const couldPost = state.roomCanPost;
     state.roomMembers = data.members || [];
     state.roomCanPost = data.can_post !== false;
     state.roomCanBoard = data.can_board !== false;
@@ -90,8 +91,9 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     } else if (data.has_more) {
       // Gap exceeds 100 messages (e.g. after long sleep): reload latest tail cleanly.
       return catchUpOpenRoom(true);
-    } else if (data.messages && data.messages.length > 0) {
-      for (const m of data.messages) ingestLiveMessage(m, false);
+    } else {
+      if (couldPost !== state.roomCanPost) renderTimelineFull(true);
+      for (const m of data.messages || []) ingestLiveMessage(m, false);
     }
     if (!document.hidden) markRoomLocallyRead(room);
   } catch (_) {}
@@ -234,7 +236,13 @@ function handleSSEChunk(chunk) {
 
   if ((ev.type === 'board' || ev.type === 'room') && ev.room_info) {
     const prevRev = state.roomDetail?.board_rev || 0;
+    const wasArchived = Boolean(state.roomDetail?.archived_at);
     applyRoomDetail(ev.room_info);
+    if (ev.room_info.name === state.currentRoom && wasArchived !== Boolean(state.roomDetail?.archived_at)) {
+      // Reopening needs the server's per-member access before enabling actions.
+      if (wasArchived) catchUpOpenRoom();
+      else renderTimelineFull(true);
+    }
     if (ev.room_info.name === state.currentRoom && state.boardEditing) {
       $('boardMeta').textContent = `rev ${ev.room_info.board_rev} · ${ev.room_info.board_updated_by || 'system'}`;
       if (ev.type === 'board' && ev.room_info.board_rev > state.boardEditBaseRev && ev.room_info.board_rev !== prevRev) {

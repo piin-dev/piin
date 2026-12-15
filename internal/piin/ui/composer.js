@@ -15,7 +15,7 @@ export function initComposer(h) {
   wireComposer();
 }
 
-export function saveRoomDraft(room) {
+export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyPrefix) {
   if (!room) return;
   const kind = state.composerKind || 'chat';
   const text = $('msgInput')?.value || '';
@@ -25,6 +25,7 @@ export function saveRoomDraft(room) {
   }
   state.drafts.set(room, {
     text,
+    replyPrefix: replyPrefix && text.startsWith(replyPrefix) ? replyPrefix : '',
     pendingFiles: state.pendingFiles.slice(),
     resolvesID: state.resolvesID,
     resolvesMeta: state.resolvesMeta ? { ...state.resolvesMeta } : null,
@@ -49,7 +50,7 @@ export function restoreRoomDraft(room) {
 
 function insertComposerToken(token) {
   const ta = $('msgInput');
-  if (!ta || !token || !caps().post || state.roomDetail?.archived_at) return;
+  if (!ta || !token || state.sending || !caps().post || state.roomDetail?.archived_at) return;
   const start = ta.selectionStart ?? ta.value.length;
   const end = ta.selectionEnd ?? ta.value.length;
   const before = ta.value.slice(0, start);
@@ -73,21 +74,36 @@ export function insertMsgRef(id) {
   if (id) insertComposerToken(`#${id} `);
 }
 
-export function primeAskReply(id, author, resolveOnSend = true) {
+export function primeReply(id, resolveOnSend = null) {
+  const room = state.currentRoom;
+  if (!room || state.sending || !caps().post || state.roomDetail?.archived_at) return;
   const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
-  if (!orig || orig.room !== state.currentRoom || orig.kind !== 'ask_human' || orig.resolved_at || !caps().post || state.roomDetail?.archived_at) return;
-  state.resolvesID = id;
-  state.resolvesMeta = { author, body: orig?.body || '', resolveOnSend };
-  renderResolvingBar();
-  const ta = $('msgInput');
-  if (!ta.value.trim() && author) {
-    ta.value = resolveOnSend ? `@${author} ` : `@${author} #${id} `;
+  if (!orig || orig.room !== room) return;
+  const question = resolveOnSend !== null;
+  if (question && (orig.kind !== 'ask_human' || orig.resolved_at)) return;
+
+  state.resolvesID = question ? id : 0;
+  state.resolvesMeta = question ? { author: orig.author, body: orig.body || '', resolveOnSend } : null;
+  if (!question) {
+    state.composerKind = 'chat';
+    syncComposerMode();
   }
+  renderResolvingBar();
+
+  // Replace only a prefix we inserted and the writer left intact.
+  const ta = $('msgInput');
+  const old = state.drafts.get(room)?.replyPrefix;
+  const mention = !question && orig.author === state.me?.name ? '' : `@${orig.author} `;
+  const prefix = resolveOnSend === true ? mention : `${mention}#${id} `;
+  if ((old && old !== prefix) || !ta.value.startsWith(prefix)) {
+    ta.setRangeText(prefix, 0, old && ta.value.startsWith(old) ? old.length : 0, 'end');
+  }
+  closeMentionMenu();
   autoGrowInput();
   syncSendState();
+  saveRoomDraft(room, prefix);
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
-  saveRoomDraft(state.currentRoom);
 }
 
 export function syncComposerAccess() {

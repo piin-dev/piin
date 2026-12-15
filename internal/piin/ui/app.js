@@ -21,7 +21,7 @@ import {
   hasMessageChanges, leaveMessageEdit, applyFilter
 } from './timeline.js';
 import {
-  initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeAskReply,
+  initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeReply,
   syncComposerAccess, uploadFiles, closeMentionMenu, renderResolvingBar
 } from './composer.js';
 import { initAdmin, openMembersDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
@@ -303,7 +303,7 @@ const sharedHooks = {
   jumpToMessage,
   insertMention,
   insertMsgRef,
-  primeAskReply,
+  primeReply,
   openMembersDialog,
   catchUpOpenRoom,
   scheduleMarkRead,
