@@ -1,0 +1,61 @@
+/* Shared by the workspace, public site and design handbook. */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --pair-gap: 6px;
+
+  --fs-micro: 11px;
+  --fs-meta: 12px;
+  --fs-small: 13px;
+  --fs-ui: 14px;
+  --fs-body: 15px;
+  --fs-title: 16px;
+  --fs-heading: 20px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --weight-bold: 700;
+  --leading-ui: 1.5;
+  --leading-reading: 1.65;
+
+  --rule: 1px;
+  --stroke: 1.5;
+  --focus-ring: 2px;
+  --indicator: 3px;
+  --r-ctl: 8px;
+  --r-card: 12px;
+  --r-dlg: 16px;
+  --icon-sm: 14px;
+  --icon: 16px;
+  --icon-lg: 18px;
+  --brand-day: #b6411c;
+  --brand-night: #e5794f;
+
+  --target: 44px;
+  --hit: 36px;
+  --hit-sm: 28px;
+  --hit-inline: 24px;
+  --head-height: 52px;
+  --pane-inset: var(--space-3);
+  --room-inset: clamp(16px, 2.4vw, 36px);
+  --dialog-inset: var(--space-5);
+  --avatar: 28px;
+  --rail-width: 232px;
+}
+
+@media (max-width: 899px) {
+  :root { --room-inset: var(--space-3); }
+}
+@media (pointer: coarse), (max-width: 680px) {
+  :root {
+    --hit: var(--target);
+    --hit-sm: var(--target);
+    --hit-inline: var(--target);
+    --dialog-inset: var(--space-4);
+  }
+}

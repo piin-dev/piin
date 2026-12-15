@@ -1,8 +1,10 @@
+import { initFilePicker } from './files.js';
+import { english, localizeShell } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
 // global shortcuts (Ctrl/Cmd+K, Esc, Ctrl/Cmd+S), drag-drop, and module orchestration.
 
 import {
-  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps,
+  $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps, totalOpenAsks,
   roomApi, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
   openSheet, closeSheet, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
@@ -14,35 +16,71 @@ import { initOverview, renderOverview, patchOverviewPresence } from './overview.
 import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges,
-  renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages
+  renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages,
+  hasMessageChanges, leaveMessageEdit, applyFilter
 } from './timeline.js';
 import {
   initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeAskReply,
-  syncComposerAccess, uploadFiles, closeMentionMenu
+  syncComposerAccess, uploadFiles, closeMentionMenu, renderResolvingBar
 } from './composer.js';
 import { initAdmin, openMembersDialog, renderUpdateBanner, checkForUpdates } from './admin.js';
 import { initSync, refreshRooms, refreshOverview, catchUpOpenRoom, scheduleMarkRead, startSSE, stopSSE } from './sync.js';
 
-// Single dirty-board guard used by ALL view transitions (selectRoom, selectOverview, logout).
-async function guardDirtyBoard() {
-  if (!state.boardEditing || !state.boardDirty) return true;
-  const ok = await confirmDialog({
-    title: '白板有未保存修改',
-    body: '切换视图会放弃当前未保存的白板改动，确定要继续吗？',
-    confirmText: '放弃并切换',
-    danger: true
+localizeShell();
+const openFilePicker = initFilePicker();
+
+// The timeline reserves a native scrollbar. Its sibling must match that edge
+// without clipping the mention menu above the composer.
+new ResizeObserver(() => {
+  const timeline = $('timeline');
+  const gutter = timeline.offsetWidth - timeline.clientWidth;
+  $('composerWrap').style.setProperty('--scroll-gutter', gutter + 'px');
+}).observe($('timeline'));
+
+for (const btn of document.querySelectorAll('[data-language-toggle]')) {
+  btn.textContent = english ? '中文' : 'English';
+  btn.addEventListener('click', () => {
+    const hasDraft = state.boardDirty || state.editingMsgId || state.pendingFiles.length ||
+      $('msgInput').value.trim() || [...state.drafts.values()].some(d => d.text || d.pendingFiles?.length);
+    if (hasDraft) {
+      toast(english ? 'Save or discard your drafts before switching languages.' : '请先保存或清空草稿，再切换语言。');
+      return;
+    }
+    const url = new URL(location.href);
+    const lang = english ? 'zh' : 'en';
+    localStorage.setItem('piin_language',lang);
+    url.searchParams.set('lang',lang);
+    location.replace(url);
   });
-  if (ok) {
-    state.boardEditing = false;
-    state.boardDirty = false;
+}
+
+async function mayLeaveRoom(fromHash = false) {
+  if (state.boardEditing && state.boardDirty) {
+    const ok = await confirmDialog({
+      title: english ? 'Discard whiteboard edits?' : '放弃白板修改？',
+      body: english ? 'Your changes to the whiteboard have not been saved.' : '白板上的修改还没有保存。',
+      cancelText: english ? 'Keep editing' : '继续编辑',
+      confirmText: english ? 'Discard changes' : '放弃修改',
+      danger: true
+    });
+    if (!ok) {
+      if (fromHash) history.replaceState(null, '', '#room/' + state.currentRoom);
+      return false;
+    }
   }
-  return ok;
+  if (state.editingMsgId && !(await leaveMessageEdit())) {
+    if (fromHash) history.replaceState(null, '', '#room/' + state.currentRoom);
+    return false;
+  }
+  return true;
 }
 
 // --- View Router ---
 
 async function selectOverview(opts = {}) {
-  if (!(await guardDirtyBoard())) return;
+  if (!(await mayLeaveRoom(opts.fromHash))) return;
+  ++state.navSeq;
+  state.roomLoading = false;
   if (state.currentRoom) saveRoomDraft(state.currentRoom);
   state.boardEditing = false;
   state.boardDirty = false;
@@ -52,8 +90,9 @@ async function selectOverview(opts = {}) {
   state.roomDetail = null;
   $('appView').classList.add('overview-mode');
   $('curRoomHash').hidden = true;
-  $('curRoomName').textContent = '收件箱 · 总览';
-  $('curRoomTopic').textContent = '跨项目待拍板、成员状态与工作流进度';
+  $('curRoomName').textContent = english ? 'Inbox' : '收件箱';
+  $('curRoomName').removeAttribute('title');
+  $('curRoomTopic').textContent = english ? 'Open questions and project updates' : '查看待处理问题和项目进度';
   $('curRoomTopic').hidden = false;
   $('stageControls').hidden = true;
   $('overviewSearchBtn').hidden = false;
@@ -76,8 +115,8 @@ async function selectOverview(opts = {}) {
 }
 
 async function selectRoom(name, opts = {}) {
-  if (!name) return;
-  if (name !== state.currentRoom && !(await guardDirtyBoard())) return;
+  if (!name) return false;
+  if (name !== state.currentRoom && !(await mayLeaveRoom(opts.fromHash))) return false;
   if (state.currentRoom && state.currentRoom !== name) {
     saveRoomDraft(state.currentRoom);
   }
@@ -92,6 +131,13 @@ async function selectRoom(name, opts = {}) {
   const isSameRoom = name === state.currentRoom;
   if (!isSameRoom) {
     revokeThumbs();
+    state.roomDetail = null;
+    state.roomCanPost = false;
+    state.roomCanBoard = false;
+    state.messages = [];
+    state.roomMembers = [];
+    $('timelineCol').replaceChildren();
+    $('roomPanel').inert = true;
     state.boardEditing = false;
     state.boardDirty = false;
     state.editingMsgId = 0;
@@ -137,17 +183,21 @@ async function selectRoom(name, opts = {}) {
 
     state.roomLoading = false;
     applyRoomDetail(data.room);
+    $('roomPanel').inert = false;
     markRoomLocallyRead(name);
     renderStageHeader();
     renderRoomPanel();
     syncComposerAccess();
     renderTimelineFull(false);
     scrollToBottom(false);
+    return true;
   } catch (err) {
     if (seq === state.navSeq) {
       state.roomLoading = false;
-      toast(`加载 #${name} 失败：${err.message}`);
+      toast((english ? `Could not open #${name}. ` : `加载 #${name} 失败，`) + err.message);
+      if (!isSameRoom) await selectOverview({ replace: true });
     }
+    return false;
   } finally {
     if (seq === state.navSeq) {
       state.roomLoading = false;
@@ -158,9 +208,13 @@ async function selectRoom(name, opts = {}) {
 
 async function jumpToMessage(room, msgId) {
   if (state.view !== 'room' || state.currentRoom !== room) {
-    await selectRoom(room);
+    if (!(await selectRoom(room))) return false;
   }
-  if (!msgId) return false;
+  if (!msgId || state.roomLoading || state.currentRoom !== room) return false;
+  const seq = state.navSeq;
+  if (state.filterKind !== 'all' && !$('timelineCol').querySelector(`[data-msg-id="${msgId}"]`)) {
+    if (!(await applyFilter('all')) || seq !== state.navSeq) return;
+  }
   for (let tries = 0; tries < 10; tries++) {
     const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
     if (el) {
@@ -173,6 +227,7 @@ async function jumpToMessage(room, msgId) {
     if (!state.hasMoreOlder || state.messages.length === 0) break;
     const oldestId = state.messages[0].id;
     const data = await api(`${roomApi(room, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
+    if (seq !== state.navSeq) return false;
     const existing = new Set(state.messages.map(m => m.id));
     const older = (data.messages || []).filter(m => !existing.has(m.id));
     state.messages = [...older, ...state.messages];
@@ -216,8 +271,11 @@ async function enterApp(me) {
   if (target?.view === 'overview') {
     await selectOverview({ fromHash: true });
   } else if (target?.view === 'room' && state.rooms.some(r => r.name === target.room)) {
-    await selectRoom(target.room, { fromHash: true });
-    if (target.msgId) await jumpToMessage(target.room, target.msgId);
+    if (await selectRoom(target.room, { fromHash: true }) && target.msgId) {
+      await jumpToMessage(target.room, target.msgId);
+    }
+  } else if (totalOpenAsks() > 0) {
+    await selectOverview({ replace: true });
   } else if (state.rooms.length > 0) {
     const firstActive = state.rooms.find(r => r.name === DEFAULT_LOBBY_ROOM && !r.archived_at)
       || state.rooms.find(r => !r.archived_at)
@@ -231,6 +289,7 @@ async function enterApp(me) {
 // --- Wire Modules & Subscriptions ---
 
 const sharedHooks = {
+  openFilePicker,
   selectRoom,
   selectOverview,
   jumpToMessage,
@@ -257,6 +316,10 @@ onInvalidate('nav', renderNav);
 onInvalidate('header', () => { renderStageHeader(); renderHeaderBadges(); });
 onInvalidate('panel', () => { renderRoomPanel(); syncComposerAccess(); });
 onInvalidate('overview', renderOverview);
+onInvalidate('reply', () => {
+  renderResolvingBar();
+  toast(english ? 'The question is no longer open. Your draft is still here.' : '这条提问已结束，输入的文字已保留。');
+});
 onInvalidate('presence', () => { patchOverviewPresence(); renderRoomMembers(); });
 
 state.onUnauthorized = (msg) => showLogin(msg);
@@ -276,7 +339,7 @@ $('loginForm').addEventListener('submit', async (e) => {
   const tok = $('tokenInput').value.trim();
   const errEl = $('loginError');
   errEl.hidden = true;
-  if (!tok) { errEl.textContent = '请输入 Bearer Token'; errEl.hidden = false; return; }
+  if (!tok) { errEl.textContent = '请输入个人访问令牌'; errEl.hidden = false; return; }
   const btn = $('loginSubmitBtn');
   btn.disabled = true;
   try {
@@ -286,7 +349,7 @@ $('loginForm').addEventListener('submit', async (e) => {
     $('tokenInput').value = '';
     await enterApp(me);
   } catch (err) {
-    errEl.textContent = err.status === 401 ? 'Token 无效或已失效，请检查后重试。' : err.message;
+    errEl.textContent = err.status === 401 ? '令牌无效或已过期，请联系管理员确认。' : err.message;
     errEl.hidden = false;
   } finally {
     btn.disabled = false;
@@ -312,7 +375,11 @@ $('meMenuPopover').addEventListener('click', async (e) => {
   else if (act === 'update') { checkForUpdates(true); }
   else if (act === 'theme') { toggleTheme(); }
   else if (act === 'logout') {
-    if (!(await guardDirtyBoard())) return;
+    if (!(await mayLeaveRoom())) return;
+    ++state.navSeq;
+    state.boardEditing = state.boardDirty = false;
+    state.currentRoom = null;
+    state.roomDetail = null;
     localStorage.removeItem(TOKEN_KEY);
     state.token = '';
     state.me = null;
@@ -396,13 +463,18 @@ bindPopoverPosition('meMenuBtn', 'meMenuPopover', true);
 
 // Drag & Drop File Upload on Stage
 let dragDepth = 0;
+function acceptsFiles() {
+  return state.currentRoom && !state.roomLoading && !state.roomDetail?.archived_at && caps().post;
+}
 $('stage').addEventListener('dragenter', (e) => {
-  if (!state.currentRoom || !e.dataTransfer?.types?.includes('Files')) return;
+  if (!acceptsFiles() || !e.dataTransfer?.types?.includes('Files')) return;
   dragDepth++;
   $('dropOverlay').classList.add('show');
 });
 $('stage').addEventListener('dragover', (e) => {
-  if (state.currentRoom && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+  if (!e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  if (!acceptsFiles()) e.dataTransfer.dropEffect = 'none';
 });
 $('stage').addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);
@@ -412,11 +484,12 @@ $('stage').addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('dropOverlay').classList.remove('show');
-  if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
+  if (acceptsFiles() && e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
 });
 
 // Global Keyboard Shortcuts & Guards
 document.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.defaultPrevented) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     if (!state.me) return;
     e.preventDefault();
@@ -425,16 +498,15 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    if (document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open], :popover-open')) return;
     if (state.activeSheet) { closeSheet(true); return; }
     if (state.boardEditing) { cancelBoardEdit(); return; }
     closeMentionMenu();
   }
 });
 
-// P0-7: Prevent accidental tab close when whiteboard has unsaved changes!
 window.addEventListener('beforeunload', (e) => {
-  if (state.boardEditing && state.boardDirty) {
+  if ((state.boardEditing && state.boardDirty) || hasMessageChanges()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -452,17 +524,17 @@ document.addEventListener('visibilitychange', () => {
     }
   }
 });
-function handleHistoryNav() {
+async function handleHistoryNav() {
   const t = parseHash();
   if (!t || !state.me) return;
   if (t.view === 'overview' && state.view !== 'overview') {
     selectOverview({ fromHash: true });
-  } else if (t.view === 'room' && t.room && (state.view !== 'room' || t.room !== state.currentRoom)) {
-    selectRoom(t.room, { fromHash: true }).then(() => { if (t.msgId) jumpToMessage(t.room, t.msgId); });
+  } else if (t.view === 'room' && t.room) {
+    if (t.room !== state.currentRoom && !(await selectRoom(t.room, { fromHash: true }))) return;
+    if (t.msgId) await jumpToMessage(t.room, t.msgId);
   }
 }
 window.addEventListener('hashchange', handleHistoryNav);
-window.addEventListener('popstate', handleHistoryNav);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeUI);
 
 // Boot: only clear saved token on 401 Unauthorized (never on transient 502 / restart / offline!).

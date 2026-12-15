@@ -505,7 +505,7 @@ LIMIT 24
 			_ = aRows.Close()
 			return OverviewResult{}, err
 		}
-		a.IsImage = IsSafeInlineImage(a.MIMEType)
+		s.classifyAttachment(&a)
 		if a.IsImage {
 			res.RecentMedia = append(res.RecentMedia, a)
 			if len(res.RecentMedia) >= 9 {

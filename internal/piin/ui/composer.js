@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Composer with per-room draft isolation, room-pinned uploads,
 // ask reply/clarify bar, delivery_hint toast feedback, and @mention/@all autocomplete.
 
@@ -73,13 +74,14 @@ export function insertMsgRef(id) {
 }
 
 export function primeAskReply(id, author, resolveOnSend = true) {
-  const orig = state.messages.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
+  const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
+  if (!orig || orig.room !== state.currentRoom || orig.kind !== 'ask_human' || orig.resolved_at || !caps().post || state.roomDetail?.archived_at) return;
   state.resolvesID = id;
   state.resolvesMeta = { author, body: orig?.body || '', resolveOnSend };
   renderResolvingBar();
   const ta = $('msgInput');
   if (!ta.value.trim() && author) {
-    ta.value = `@${author} `;
+    ta.value = resolveOnSend ? `@${author} ` : `@${author} #${id} `;
   }
   autoGrowInput();
   syncSendState();
@@ -103,24 +105,28 @@ export function syncComposerAccess() {
   if (!box || !ta) return;
   box.hidden = archived;
   box.classList.toggle('is-readonly', !canPost);
-  ta.readOnly = !canPost;
+  ta.readOnly = !canPost || state.sending;
+  const lead = state.roomDetail?.lead_agent;
+  const hint = lead && state.me?.role === 'human'
+    ? (english ? `No mention? @${lead} gets notified.` : `不点名时会通知 @${lead}`)
+    : (english ? 'Use @ to notify someone.' : '用 @ 点名才会通知对方');
   ta.placeholder = canPost
-    ? '发消息 · @ 提及成员或 @all · 可粘贴或拖入文件'
-    : '你在该房间仅有只读权限（可阅读消息与接收 @all）';
+    ? (english ? 'Write a message. ' : '输入消息，') + hint
+    : (english ? 'Read-only room' : '你在该房间仅有只读权限（可阅读消息与接收 @all）');
   if ($('attachBtn')) $('attachBtn').disabled = !canPost;
   if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
 }
 
 export function syncSendState() {
-  if (!caps().post || state.sending) {
+  if (!caps().post || state.sending || state.roomDetail?.archived_at) {
     $('sendBtn').disabled = true;
     return;
   }
   const hasText = $('msgInput').value.trim().length > 0;
-  const uploading = state.pendingFiles.some(f => f.status === 'uploading');
+  const blocked = state.pendingFiles.some(f => f.status !== 'ready');
   const hasReady = state.pendingFiles.some(f => f.status === 'ready');
-  $('sendBtn').disabled = uploading || (!hasText && !hasReady);
+  $('sendBtn').disabled = blocked || (!hasText && !hasReady);
 }
 
 export function syncComposerMode() {
@@ -128,10 +134,10 @@ export function syncComposerMode() {
   if ($('askToggleBtn')) $('askToggleBtn').setAttribute('aria-pressed', String(kind === 'ask_human'));
   if (kind === 'ask_human') {
     $('sendLabel').className = '';
-    $('sendLabel').textContent = '提交提问';
+    $('sendLabel').textContent = (english ? 'Ask a question' : '提交提问');
   } else {
     $('sendLabel').className = 'sr-only';
-    $('sendLabel').textContent = '发送';
+    $('sendLabel').textContent = (english ? 'Send' : '发送');
   }
 }
 
@@ -143,19 +149,25 @@ export function autoGrowInput() {
 }
 
 export function renderPendingFiles() {
-  $('pendingFiles').innerHTML = state.pendingFiles.map(f => {
+  const container = $('pendingFiles');
+  container.innerHTML = state.pendingFiles.map((f, index) => {
     const ico = f.status === 'uploading' ? icon('spinner', 'i-sm spin') : (f.meta?.is_image ? icon('image', 'i-sm') : icon('file', 'i-sm'));
     const label = f.status === 'uploading'
-      ? `${esc(f.name)} · 上传中…`
+      ? `${esc(f.name)} · ${english ? 'Uploading…' : '上传中…'}`
       : f.status === 'failed'
-        ? `${esc(f.name)} · 失败`
+        ? `${esc(f.name)} · ${english ? 'Failed' : '失败'}`
         : `${esc(f.meta.filename)} (${formatSize(f.meta.size_bytes)})`;
-    const retry = f.status === 'failed' ? `<button type="button" class="btn btn-sm btn-ghost" data-retry-upload="${f.tempId}">重试</button>` : '';
+    const retry = f.status === 'failed' ? `<button type="button" class="btn btn-sm btn-ghost" data-retry-upload="${f.tempId}">${english ? 'Retry' : '重试'}</button>` : '';
     return `<span class="pending-chip ${f.status === 'failed' ? 'failed' : ''}">
-      ${ico}<span>${label}</span>${retry}
-      <button type="button" class="icon-btn icon-btn-xs" data-remove-upload="${f.tempId}" aria-label="移除附件">${icon('x', 'i-sm')}</button>
+      ${/^image\/(png|jpeg|gif|webp)$/i.test(f.file.type) ? `<img class="file-thumb" data-index="${index}" alt="">` : ico}<span>${label}</span>${retry}
+      <button type="button" class="icon-btn icon-btn-xs" data-remove-upload="${f.tempId}" aria-label="${english ? 'Remove' : '移除附件'} ${esc(f.name)}">${icon('x', 'i-sm')}</button>
     </span>`;
   }).join('');
+  for (const img of container.querySelectorAll('img')) {
+    const url = URL.createObjectURL(state.pendingFiles[img.dataset.index].file);
+    img.onload = img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }
   syncSendState();
 }
 
@@ -166,10 +178,11 @@ export function renderResolvingBar() {
     $('resolvingBar').classList.toggle('clarify', !willResolve);
     $('resolvingTitle').textContent = willResolve
       ? `回复并解决 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}`
-      : `追问 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}（保持待拍板）`;
+      : `追问 @${state.resolvesMeta.author} 的提问 #${state.resolvesID}（保持待处理）`;
+    if (english) $('resolvingTitle').textContent = (willResolve ? 'Reply and resolve' : 'Follow up on') + ' #' + state.resolvesID + ' · @' + state.resolvesMeta.author;
     $('resolvingQuote').textContent = stripMd(state.resolvesMeta.body);
     const toggleBtn = $('toggleResolveModeBtn');
-    if (toggleBtn) toggleBtn.textContent = willResolve ? '改为仅追问' : '改为并解决';
+    if (toggleBtn) toggleBtn.textContent = willResolve ? (english ? 'Ask a follow-up' : '改为仅追问') : (english ? 'Reply and resolve' : '改为回复并解决');
     state.composerKind = 'chat';
     syncComposerMode();
   } else {
@@ -223,6 +236,10 @@ export async function sendMessage() {
     return;
   }
   const room = state.currentRoom;
+  if (state.pendingFiles.some(f => f.status !== 'ready')) {
+    toast('请等待附件上传完成，或重试、移除失败的附件。');
+    return;
+  }
   const body = $('msgInput').value.trim();
   const ready = state.pendingFiles.filter(f => f.status === 'ready' && f.room === room);
   if (!body && ready.length === 0) return;
@@ -257,7 +274,15 @@ export async function sendMessage() {
       state.drafts.delete(room);
     }
     if (msg.delivery_hint) {
-      toast(msg.delivery_hint, 4800);
+      const hint = msg.delivery_hint;
+      let label = hint;
+      if (!english) {
+        const handles = hint.match(/@[a-z0-9._-]+/gi)?.join('、') || '';
+        if (hint.startsWith('no @mention')) label = '已发送。未指定接收人，也没有默认接话助手。';
+        if (hint.startsWith('unknown or non-member')) label = '以下成员不在这个房间，未收到通知：' + handles;
+        if (hint.startsWith('lead_agent')) label = '默认接话助手当前无法接收，请直接 @ 在线成员。';
+      }
+      toast(label, 4800);
     }
     if (resolvedTarget > 0) {
       const orig = state.messages.find(m => m.id === resolvedTarget && m.room === room) || state.openQuestions.find(q => q.id === resolvedTarget);
@@ -319,8 +344,8 @@ export function renderMentionMenu() {
     const isAll = item.name === 'all';
     const live = item.status === 'listening' || item.status === 'active';
     const statusText = isAll
-      ? '本房全员'
-      : (item.status === 'listening' ? '等待消息' : (item.status === 'active' ? '在线' : (item.role === 'human' ? '人类' : 'Agent')));
+      ? (english ? 'Everyone here' : '本房全员')
+      : (item.status === 'listening' ? (english ? 'Listening' : '等待消息') : (item.status === 'active' ? (english ? 'Online' : '在线') : (item.role === 'human' ? (english ? 'Human' : '人类') : 'Agent')));
     const avHTML = isAll
       ? `<span class="avatar avatar-sm" style="background:var(--accent)" aria-hidden="true">ALL</span>`
       : renderAvatarHTML(item.name, item.role || '', 'avatar-sm');

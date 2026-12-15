@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Pure formatting, SVG icon helper, and XSS-safe Markdown rendering.
 // Escapes HTML BEFORE any Markdown pass and placeholders links/code spans so
 // italic/mention passes never corrupt URLs (fixes D6) and only http(s) links are allowed.
@@ -122,17 +123,17 @@ export function formatFullTime(iso) {
 }
 
 export function formatLastSeen(iso) {
-  if (!iso) return '从未上线';
+  if (!iso) return english ? 'Never online' : '从未上线';
   const d = new Date(iso);
   if (isNaN(d)) return '';
   const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
-  if (diffSec < 60) return '刚刚在线';
+  if (diffSec < 60) return english ? 'Just now' : '刚刚在线';
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return english ? `${mins}m ago` : `${mins} 分钟前`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} 小时前`;
+  if (hrs < 24) return english ? `${hrs}h ago` : `${hrs} 小时前`;
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days} 天前`;
+  if (days < 7) return english ? `${days}d ago` : `${days} 天前`;
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -148,8 +149,9 @@ export function dayLabel(iso) {
   const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const d0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diff = Math.round((t0 - d0) / 86400000);
-  if (diff === 0) return '今天';
-  if (diff === 1) return '昨天';
+  if (diff === 0) return english ? 'Today' : '今天';
+  if (diff === 1) return english ? 'Yesterday' : '昨天';
+  if (english) return d.toLocaleDateString("en", { month: "short", day: "numeric" });
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 

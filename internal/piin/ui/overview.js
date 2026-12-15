@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Inbox-first Overview dashboard: BoA-first project grouping, asks triage, live/offline member status patched in place,
 // active workflow cards, and collapsible screenshots.
 
@@ -80,18 +81,18 @@ function renderPresenceChipsHTML(members) {
       if (liveEntry?.rooms?.length) {
         tag = formatRoomLabel(liveEntry.rooms[0]);
       } else {
-        tag = '等待消息';
+        tag = (english ? 'Listening' : '等待消息');
         tagCls = 'room-tag is-live';
       }
     } else if (isActive) {
-      tag = '刚刚活跃';
+      tag = (english ? 'Active' : '刚刚活跃');
       tagCls = 'room-tag is-active';
     }
-    const roleHint = m.role === 'human' ? '人类' : 'Agent';
-    const lastHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
+    const roleHint = m.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
+    const lastHint = m.last_seen ? `${english ? ' · Last seen ' : ' · 上次在线 '}${formatFullTime(m.last_seen)}` : '';
     const stateDesc = isListen
-      ? '等待消息（客户端正在监听新消息，是否自动处理取决于客户端本身）'
-      : (isActive ? '刚刚活跃' : '离线');
+      ? (english ? 'Listening for messages. Automatic replies depend on the client.' : '等待消息（客户端正在监听新消息，是否自动处理取决于客户端本身）')
+      : (isActive ? (english ? 'Active' : '刚刚活跃') : (english ? 'Offline' : '离线'));
     const title = `${m.name} (${roleHint}) · ${stateDesc}${lastHint}`;
     return `
       <span class="ov-agent ${isOffline ? 'is-offline' : ''}" title="${esc(title)}">
@@ -110,7 +111,7 @@ export function patchOverviewPresence() {
   const onlineCount = list.filter(m => m.status === 'listening' || m.status === 'active').length;
   const heading = $('ovPresenceHeading');
   const box = $('ovPresenceBox');
-  if (heading) heading.textContent = `成员状态 · ${onlineCount} 在线 / ${list.length}`;
+  if (heading) heading.textContent = `${english ? 'Members · ' : '成员状态 · '}${onlineCount}${english ? ' online / ' : ' 在线 / '}${list.length}`;
   if (box) setHTMLIfChanged(box, renderPresenceChipsHTML(list));
 }
 
@@ -165,16 +166,16 @@ export function renderOverview() {
   const projBarHTML = !hasMultiProj ? '' : `
     <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
       <div class="ov-proj-pills">
-        <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">全部项目 (${allRooms.length})</button>
+        <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">${english ? 'All projects (' : '全部项目 ('}${allRooms.length})</button>
         ${projBuckets.map(b => {
-          const label = b === '__general__' ? '通用' : (labelBySlug.get(b) || b);
+          const label = b === '__general__' ? (english ? 'General' : '通用') : (labelBySlug.get(b) || b);
           const cnt = allRooms.filter(r => (roomProjSlug(r) || '__general__') === b).length;
           return `<button type="button" class="ov-proj-pill" data-ov-proj="${esc(b)}" aria-pressed="${state.overviewProject === b ? 'true' : 'false'}">${esc(label)} (${cnt})</button>`;
         }).join('')}
       </div>
       ${activeRealSlug && caps().create ? `
         <div class="ov-proj-actions">
-          <button type="button" class="btn btn-sm" data-new-subroom="${esc(activeRealSlug)}" data-new-subroom-label="${esc(activeRealLabel)}">${icon('plus', 'i-sm')}<span>新建子房间</span></button>
+          <button type="button" class="btn btn-sm" data-new-subroom="${esc(activeRealSlug)}" data-new-subroom-label="${esc(activeRealLabel)}">${icon('plus', 'i-sm')}<span>${english ? 'New room' : '新建子房间'}</span></button>
         </div>
       ` : ''}
     </div>
@@ -184,51 +185,31 @@ export function renderOverview() {
   let needsHTML = '';
   if (asks.length === 0) {
     needsHTML = `
-      <section class="ov-inbox-clear" aria-label="收件箱状态">
+      <section class="ov-inbox-clear" aria-label="${english ? 'Inbox status' : '收件箱状态'}">
         ${icon('check-circle', 'i-sm glyph-dec')}
-        <span>当前没有待你拍板的提问，各项目 Agent 正在按既定自主度推进。</span>
+        <span>${english ? 'No open questions here.' : '这里没有待处理的问题。'}</span>
       </section>
     `;
   } else {
-    const askGroups = new Map();
-    for (const q of asks) {
-      const pk = bucketForName(q.room);
-      if (!askGroups.has(pk)) askGroups.set(pk, []);
-      askGroups.get(pk).push(q);
-    }
-    const gKeys = Array.from(askGroups.keys()).sort((a, b) => {
-      if (a === DEFAULT_PROJECT_SLUG) return -1;
-      if (b === DEFAULT_PROJECT_SLUG) return 1;
-      if (a === '__general__') return 1;
-      if (b === '__general__') return -1;
-      return (labelBySlug.get(a) || a).localeCompare(labelBySlug.get(b) || b);
-    });
     needsHTML = `
-      <section aria-label="待你拍板">
-        <h2 class="ov-h">待你拍板 · ${asks.length}</h2>
+      <section aria-label="待处理">
+        <h2 class="ov-queue-title">${english ? 'Open questions ' : '待处理问题 '}<span>${asks.length}</span></h2>
         <div class="ov-inbox-list">
-          ${gKeys.map(gk => {
-            const label = gk === '__general__' ? '通用' : (labelBySlug.get(gk) || gk);
-            const list = askGroups.get(gk);
-            return `
-              ${gKeys.length > 1 ? `<div class="ov-inbox-group-label">${esc(label)}</div>` : ''}
-              ${list.map(q => `
+          ${asks.map(q => `
                 <div class="ov-ask-row">
                   <button type="button" class="ov-ask-main" data-jump-room="${esc(q.room)}" data-jump-msg="${q.id}">
                     <div class="needs-meta">
-                      <span><strong>${esc(formatRoomLabel(q.room, byName.get(q.room)?.project || ''))}</strong> · ${esc(q.author)}</span>
+                      <span><strong>${esc(formatRoomLabel(q.room, byName.get(q.room)?.project || ''))}</strong> · ${esc(q.author)} · #${q.id}</span>
                       <time datetime="${esc(q.created_at)}">${formatTime(q.created_at)}</time>
                     </div>
                     <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
                   </button>
                   <div class="ov-ask-actions">
-                    <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}" data-ov-reply-author="${esc(q.author)}">去回复</button>
-                    <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="直接标为已解决">已解决</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}" data-ov-reply-author="${esc(q.author)}">${english ? 'Reply' : '回复'}</button>
+                    <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="无需回复，标记为已解决">${english ? 'Mark resolved' : '标记解决'}</button>
                   </div>
                 </div>
-              `).join('')}
-            `;
-          }).join('')}
+          `).join('')}
         </div>
       </section>
     `;
@@ -238,7 +219,7 @@ export function renderOverview() {
   const onlineCount = members.filter(m => m.status === 'listening' || m.status === 'active').length;
   const pulseHTML = `
     <section aria-label="成员状态">
-      <h2 id="ovPresenceHeading" class="ov-h">成员状态 · ${onlineCount} 在线 / ${members.length}</h2>
+      <h2 id="ovPresenceHeading" class="ov-h">${english ? 'Members · ' : '成员状态 · '}${onlineCount}${english ? ' online / ' : ' 在线 / '}${members.length}</h2>
       <div id="ovPresenceBox" class="ov-pulse">${renderPresenceChipsHTML(members)}</div>
     </section>
   `;
@@ -265,8 +246,8 @@ export function renderOverview() {
               <span class="ov-card-title">${titleHTML}</span>
               <span class="room-badges">
                 ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
-                ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} 待拍板</span>` : ''}
-                ${canSuggestArchive ? `<span class="ov-idle-tag" title="该子房已连续 7 天以上无活动且无待拍板，可考虑结项归档">可归档</span>` : ''}
+                ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} ${english ? 'open' : '待处理'}</span>` : ''}
+                ${canSuggestArchive ? `<span class="ov-idle-tag" title="该子房已连续 7 天以上无活动且无待处理，可考虑结项归档">${english ? 'Inactive' : '可归档'}</span>` : ''}
               </span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
@@ -295,7 +276,7 @@ export function renderOverview() {
   const shots = (data.recent_media || []).filter(a => matchRoom(a.room)).slice(0, 9);
   const shotsHTML = shots.length === 0 ? '' : `
     <details class="ov-shots-details" ${wasShotsOpen ? 'open' : ''}>
-      <summary class="ov-h">最近截图 · ${shots.length} <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+      <summary class="ov-h">${english ? 'Recent images · ' : '最近截图 · '}${shots.length} <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
       <div class="ov-shots">${shots.map(a => `
         <button type="button" class="att-img-btn" data-open-img="${esc(a.id)}" data-filename="${esc(a.filename)}">
           <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
@@ -310,12 +291,12 @@ export function renderOverview() {
   if (storage && storage.max_storage_bytes > 0) {
     const pct = Math.min(100, Math.round((storage.attachment_bytes / storage.max_storage_bytes) * 100));
     const cls = pct >= 95 ? 'is-crit' : (pct >= 80 ? 'is-warn' : '');
-    const archTxt = data.archived_count > 0 ? ` · 已归档 ${data.archived_count} 个历史房（Ctrl+K 仍可检索）` : '';
+    const archTxt = data.archived_count > 0 ? (english ? ` · ${data.archived_count} archived` : ` · 已归档 ${data.archived_count} 个房间`) : '';
     metaBarHTML = `
       <div class="ov-meta-bar" aria-label="存储与归档概览">
-        <span>活跃房间 ${allRooms.length} 个${archTxt}</span>
+        <span>${english ? 'Rooms ' : '活跃房间 '}${allRooms.length}${english ? '' : ' 个'}${archTxt}</span>
         <span class="ov-storage" title="活跃附件 ${storage.active_attachments || 0} 个">
-          <span>附件空间 ${formatSize(storage.attachment_bytes || 0)} / ${formatSize(storage.max_storage_bytes)}</span>
+          <span>${english ? 'File storage ' : '附件空间 '}${formatSize(storage.attachment_bytes || 0)} / ${formatSize(storage.max_storage_bytes)}</span>
           <span class="ov-storage-track ${cls}" aria-hidden="true"><i style="width:${pct}%"></i></span>
         </span>
       </div>
@@ -324,15 +305,15 @@ export function renderOverview() {
 
   host.innerHTML = `
     <div class="ov-col">
-      ${metaBarHTML}
       ${projBarHTML}
       ${needsHTML}
-      ${pulseHTML}
       <section aria-label="活跃房间">
-        <h2 class="ov-h">房间 · ${rooms.length}</h2>
+        <h2 class="ov-h">${english ? 'Rooms · ' : '房间 · '}${rooms.length}</h2>
         ${cardsHTML}
       </section>
+      ${pulseHTML}
       ${shotsHTML}
+      ${metaBarHTML}
     </div>
   `;
   hooks.hydrateImages?.(host);
@@ -370,8 +351,7 @@ function wireOverview() {
       const room = repBtn.dataset.ovReplyRoom;
       const id = Number(repBtn.dataset.ovReplyId);
       const author = repBtn.dataset.ovReplyAuthor;
-      await hooks.jumpToMessage?.(room, id);
-      hooks.primeAskReply?.(id, author, true);
+      if (await hooks.jumpToMessage?.(room, id)) hooks.primeAskReply?.(id, author, true);
       return;
     }
     const jump = e.target.closest('[data-jump-room]');

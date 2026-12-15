@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // SSE live sync, explicit POST /read cursor (B5/S3), and non-destructive room catch-up (D2).
 // Refetches /api/rooms ONLY on initial load, SSE reconnect, and focus-resume — NEVER per message!
 
@@ -22,7 +23,7 @@ export function initSync(h) {
 export function setConnUI(live) {
   state.sseConnected = live;
   $('connDot').classList.toggle('live', live);
-  $('connText').textContent = live ? '实时' : '重连中';
+  $('connText').textContent = live ? (english ? 'Live' : '实时') : (english ? 'Reconnecting' : '重连中');
   $('offlineBanner').hidden = live;
 }
 

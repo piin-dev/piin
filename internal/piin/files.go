@@ -50,6 +50,47 @@ func sanitizeFilename(name string) string {
 	return clean
 }
 
+// detectAttachmentType handles multipart clients that send every file as binary.
+// A filename or client label alone cannot make a file an inline image.
+func detectAttachmentType(name, declared string, data []byte) string {
+	kind, _, err := mime.ParseMediaType(declared)
+	if err != nil || kind == "application/octet-stream" {
+		kind, _, _ = mime.ParseMediaType(mime.TypeByExtension(filepath.Ext(name)))
+	}
+	if kind == "" || kind == "application/octet-stream" || IsSafeInlineImage(kind) {
+		sniffed := http.DetectContentType(data)
+		if IsSafeInlineImage(sniffed) || kind == "" {
+			return sniffed
+		}
+		if IsSafeInlineImage(kind) {
+			return "application/octet-stream"
+		}
+	}
+	return kind
+}
+
+// Older CLI uploads stored a generic content type. Read a small prefix only for
+// likely image files. Do not rewrite existing data during reads.
+func (s *Store) classifyAttachment(a *AttachmentMeta) {
+	if a.Expired {
+		return
+	}
+	if a.MIMEType == "application/octet-stream" && filepath.Base(a.ID) == a.ID {
+		switch strings.ToLower(filepath.Ext(a.Filename)) {
+		case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+			if f, err := os.Open(filepath.Join(s.filesDir, a.ID)); err == nil {
+				var prefix [512]byte
+				n, _ := f.Read(prefix[:])
+				_ = f.Close()
+				if kind := http.DetectContentType(prefix[:n]); IsSafeInlineImage(kind) {
+					a.MIMEType = kind
+				}
+			}
+		}
+	}
+	a.IsImage = IsSafeInlineImage(a.MIMEType)
+}
+
 // SaveAttachment enforces per-file and total disk storage quotas, stores bytes on disk, and records metadata.
 func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, data []byte) (AttachmentMeta, error) {
 	s.Touch(p)
@@ -75,18 +116,7 @@ func (s *Store) SaveAttachment(p *Principal, room, filename, mimeType string, da
 	}
 
 	cleanName := sanitizeFilename(filename)
-	mimeType = strings.TrimSpace(mimeType)
-	if mimeType == "" {
-		if ext := filepath.Ext(cleanName); ext != "" {
-			mimeType = mime.TypeByExtension(ext)
-		}
-		if mimeType == "" {
-			mimeType = http.DetectContentType(data)
-		}
-	}
-	if mediaType, _, err := mime.ParseMediaType(mimeType); err == nil && mediaType != "" {
-		mimeType = mediaType
-	}
+	mimeType = detectAttachmentType(cleanName, mimeType, data)
 
 	idBytes := make([]byte, 12)
 	if _, err := rand.Read(idBytes); err != nil {
@@ -158,7 +188,7 @@ func (s *Store) OpenAttachment(p *Principal, fileID string) (AttachmentMeta, *os
 	if !strings.HasPrefix(fileID, "f_") || len(fileID) != 26 {
 		return AttachmentMeta{}, nil, ErrNotFound
 	}
-	meta, err := getAttachmentTx(s.db, fileID)
+	meta, err := s.getAttachmentTx(s.db, fileID)
 	if err != nil {
 		return AttachmentMeta{}, nil, err
 	}

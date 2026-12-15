@@ -1,8 +1,9 @@
+import { english } from './language.js';
 // Right room panel: Board-first layout, closed Room Settings <details>,
 // topic inline edit, 3-level autonomy + orthogonal lead_agent, close/reopen lifecycle, and minutes export.
 
 import {
-  $, AUTONOMY_INFO, state, caps, isMainRoom, roomApi, formatRoomLabel, api, toast
+  $, AUTONOMY_INFO, state, caps, closeSheet, isMainRoom, roomApi, formatRoomLabel, api, toast
 } from './state.js';
 import { esc, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
 import { applyRoomDetail } from './store.js';
@@ -22,10 +23,10 @@ export function renderRoomMembers() {
   const members = state.roomMembers || [];
   const onlineCount = members.filter(m => m.status === 'listening' || m.status === 'active').length;
   if (metaEl) {
-    metaEl.textContent = members.length > 0 ? `${onlineCount} 在线 / ${members.length}` : '0';
+    metaEl.textContent = members.length > 0 ? `${onlineCount}${english ? ' online / ' : ' 在线 / '}${members.length}` : '0';
   }
   if (members.length === 0) {
-    setHTMLIfChanged(listEl, `<div class="member-empty">暂无可见成员</div>`);
+    setHTMLIfChanged(listEl, `<div class="member-empty">${english ? 'No members' : '暂无可见成员'}</div>`);
     return;
   }
   const canMention = !state.roomDetail?.archived_at && caps().post;
@@ -35,12 +36,12 @@ export function renderRoomMembers() {
     const isActive = status === 'active';
     const isOffline = !isListen && !isActive;
     const dotCls = isListen ? 'dot live pulse' : (isActive ? 'dot active' : 'dot offline');
-    const statusText = isListen ? '等待消息' : (isActive ? '刚刚活跃' : formatLastSeen(m.last_seen));
+    const statusText = isListen ? (english ? 'Listening' : '等待消息') : (isActive ? (english ? 'Active' : '刚刚活跃') : formatLastSeen(m.last_seen));
     const statusCls = isListen ? 'member-status is-live' : (isActive ? 'member-status is-active' : 'member-status');
-    const roleHint = m.role === 'human' ? '人类' : 'Agent';
-    const stateDesc = isListen ? ' · 等待消息（是否自动处理取决于客户端本身）' : '';
-    const lastSeenHint = m.last_seen ? ` · 上次在线 ${formatFullTime(m.last_seen)}` : '';
-    const actionHint = canMention ? ' · 点击插入 @提及' : '';
+    const roleHint = m.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
+    const stateDesc = isListen ? (english ? ' · Listening. Automatic replies depend on the client.' : ' · 等待消息（是否自动处理取决于客户端本身）') : '';
+    const lastSeenHint = m.last_seen ? `${english ? ' · Last seen ' : ' · 上次在线 '}${formatFullTime(m.last_seen)}` : '';
+    const actionHint = canMention ? (english ? ' · Click to mention' : ' · 点击插入 @提及') : '';
     const title = `@${m.name} (${roleHint})${stateDesc}${lastSeenHint}${actionHint}`;
     return `
       <button type="button" class="member-row ${isOffline ? 'is-offline' : ''}"
@@ -49,7 +50,7 @@ export function renderRoomMembers() {
           ${renderAvatarHTML(m.name, m.role || '', 'avatar-sm')}
           <span class="${dotCls}" aria-hidden="true"></span>
           <span class="member-name">${esc(m.name)}</span>
-          ${m.read_only ? '<span class="member-ro">只读</span>' : ''}
+          ${m.read_only ? `<span class="member-ro">${english ? 'Read only' : '只读'}</span>` : ''}
         </span>
         <span class="${statusCls}">${esc(statusText)}</span>
       </button>
@@ -59,6 +60,7 @@ export function renderRoomMembers() {
 }
 
 export function renderRoomPanel() {
+  $('togglePanelBtn').toggleAttribute('data-unsaved', state.boardEditing && state.boardDirty);
   const d = state.roomDetail;
   if (!d) return;
   const c = caps();
@@ -68,7 +70,7 @@ export function renderRoomPanel() {
 
   const topicFormOpen = $('topicForm') && !$('topicForm').hidden;
   if ($('topicBtn') && !topicFormOpen) {
-    $('topicBtn').textContent = d.topic || '点击设置一句话主题…';
+    $('topicBtn').textContent = d.topic || (english ? 'Add a topic…' : '点击设置一句话主题…');
     $('topicBtn').hidden = false;
     $('topicBtn').disabled = archived || !c.board;
   }
@@ -88,7 +90,7 @@ export function renderRoomPanel() {
   const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
   const summaryMeta = $('settingsSummaryMeta');
   if (summaryMeta) {
-    const bits = [archived ? '已归档' : '', info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
+    const bits = [archived ? (english ? 'Archived' : '已归档') : '', info.label, d.lead_agent ? `@${d.lead_agent}` : ''].filter(Boolean);
     summaryMeta.textContent = bits.join(' · ');
   }
 
@@ -103,12 +105,13 @@ export function renderRoomPanel() {
     leadWrap.hidden = false;
     if (document.activeElement !== leadSel) {
       const seen = new Map();
-      for (const m of (state.roomMembers || [])) seen.set(m.name, m.role || 'agent');
-      for (const p of (state.presence || [])) if (!seen.has(p.name)) seen.set(p.name, p.role || 'agent');
+      for (const m of (state.roomMembers || [])) {
+        if (m.role === 'agent' && !m.read_only) seen.set(m.name, m.role);
+      }
       if (d.lead_agent && !seen.has(d.lead_agent)) seen.set(d.lead_agent, 'agent');
       const opts = Array.from(seen.entries())
         .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : (a[1] === 'agent' ? -1 : 1)));
-      leadSel.innerHTML = `<option value="">无（未写 @ 时不自动唤醒任何人）</option>` + opts.map(([n, role]) =>
+      leadSel.innerHTML = `<option value="">${english ? 'Nobody' : '无（未写 @ 时不自动唤醒任何人）'}</option>` + opts.map(([n, role]) =>
         `<option value="${esc(n)}" ${d.lead_agent === n ? 'selected' : ''}>@${esc(n)}${role === 'human' ? ' (人类)' : ''}</option>`
       ).join('');
       leadSel.value = d.lead_agent || '';
@@ -117,13 +120,15 @@ export function renderRoomPanel() {
   }
 
   const leadHint = d.lead_agent
-    ? ` 你在本房未写 @ 的发言将仅唤醒 @${d.lead_agent}（避免多 Agent 同时抢答）；需要某个 Agent 在其交互窗口向你拍板时直接 @ 该 Agent 即可。`
-    : ' 未设置时，你未写 @ 的发言仅静默留存未读，不会自动唤醒任何 Agent。';
-  $('autonomyDesc').textContent = info.desc + leadHint + (c.admin ? '' : '（仅管理员可修改）');
+    ? ` 没有 @ 收件人时，只通知 @${d.lead_agent}。`
+    : ' 没有 @ 收件人时，消息只保留在房间中。';
+  $('autonomyDesc').textContent = info.desc + (english
+    ? (d.lead_agent ? ' Messages without a mention notify @' + d.lead_agent + '.' : ' Messages without a mention stay unread.')
+    : leadHint + (c.admin ? '' : '（仅管理员可修改）'));
 
   $('boardMeta').textContent = d.board_rev > 0
     ? `rev ${d.board_rev} · ${d.board_updated_by || 'system'} · ${formatTime(d.board_updated_at)}`
-    : '空白白板';
+    : (english ? 'Empty board' : '空白白板');
 
   if (state.boardEditing) {
     $('boardReadView').hidden = true;
@@ -141,9 +146,10 @@ export function renderRoomPanel() {
 export async function cancelBoardEdit() {
   if (state.boardDirty) {
     const ok = await confirmDialog({
-      title: '放弃未保存的白板改动？',
-      body: '你在白板中有尚未保存的内容，放弃后将恢复为当前服务器版本。',
-      confirmText: '放弃改动',
+      title: english ? 'Discard whiteboard edits?' : '放弃白板修改？',
+      body: english ? 'The saved version will replace your edits.' : '放弃后将恢复为已保存的版本。',
+      cancelText: english ? 'Keep editing' : '继续编辑',
+      confirmText: english ? 'Discard changes' : '放弃修改',
       danger: true
     });
     if (!ok) return false;
@@ -168,7 +174,7 @@ export async function saveBoard(expectedRev) {
     state.boardDirty = false;
     $('boardConflictBox').hidden = true;
     renderRoomPanel();
-    toast(`白板已保存 (rev ${res.room.board_rev})`);
+    toast((english ? 'Whiteboard saved' : '白板已保存') + ` (rev ${res.room.board_rev})`);
   } catch (err) {
     if (err.status === 409 && err.data?.room) {
       applyRoomDetail(err.data.room);
@@ -211,7 +217,10 @@ function wirePanel() {
     renderRoomPanel();
     $('boardTextarea').focus();
   });
-  $('boardTextarea').addEventListener('input', () => { state.boardDirty = true; });
+  $('boardTextarea').addEventListener('input', () => {
+    state.boardDirty = $('boardTextarea').value !== (state.roomDetail?.board || '');
+    $('togglePanelBtn').toggleAttribute('data-unsaved', state.boardDirty);
+  });
   $('boardTextarea').addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
@@ -224,8 +233,9 @@ function wirePanel() {
     $('boardTextarea').value = state.roomDetail.board || '';
     state.boardEditBaseRev = state.roomDetail.board_rev;
     state.boardDirty = false;
+    $('togglePanelBtn').removeAttribute('data-unsaved');
     $('boardConflictBox').hidden = true;
-    toast('已载入最新版本');
+    toast(english ? 'Latest version loaded' : '已载入最新版本');
   });
   $('forceSaveBoardBtn').addEventListener('click', () => saveBoard(state.roomDetail.board_rev));
 
@@ -233,6 +243,7 @@ function wirePanel() {
     const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
     if (refBtn && state.currentRoom) {
       hideRefPreview();
+      closeSheet(false);
       const id = Number(refBtn.dataset.refId);
       const found = await hooks.jumpToMessage?.(state.currentRoom, id);
       if (found === false) toast(`#${id} 不在当前房间`);
@@ -267,9 +278,9 @@ function wirePanel() {
         ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}): ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
       ].join('\n');
       const ok = await copyText(md);
-      toast(ok ? `已复制 ${label} 白板与待处理提问` : '复制失败');
+      toast(ok ? `已复制 ${label} 白板与待处理提问` : (english ? 'Copy failed' : '复制失败'));
     } catch (err) {
-      toast(`导出纪要失败：${err.message}`);
+      toast(`复制白板失败：${err.message}`);
     } finally {
       btn.disabled = false;
     }

@@ -1,8 +1,9 @@
+import { english } from './language.js';
 // Unified "成员与接入" (Members, CLI Quick Connect, One-Step Agent Invite, Bulk Grant)
 // and Server Update check / 1-click self-update.
 
 import {
-  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, state, caps,
+  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, state, caps, splitRoom,
   buildCliCommand, buildJoinPrompt, api, toast
 } from './state.js';
 import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
@@ -49,11 +50,11 @@ export function renderTokensList() {
   const myName = state.me?.name || '';
   el.innerHTML = list.map(t => {
     const isSelf = t.name === myName;
-    const roleLabel = t.role === 'human' ? '人类' : 'Agent';
+    const roleLabel = t.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
     const roomsHTML = (t.rooms || []).map(r => {
       if (r.endsWith(':read')) {
         const base = r.slice(0, -5);
-        return `<span class="token-tag token-tag-ro">${esc(base)}<em>只读</em></span>`;
+        return `<span class="token-tag token-tag-ro">${esc(base)}<em>${english ? 'Read only' : '只读'}</em></span>`;
       }
       return `<span class="token-tag">${esc(r)}</span>`;
     }).join('');
@@ -66,7 +67,7 @@ export function renderTokensList() {
             <div class="token-row-name">
               <span>${esc(t.name)}</span>
               <span class="pill">${roleLabel}</span>
-              ${isSelf ? `<span class="pill pill-accent">当前登录</span>` : ''}
+              ${isSelf ? `<span class="pill pill-accent">${english ? 'You' : '当前登录'}</span>` : ''}
             </div>
             <div class="token-row-acl">
               ${roomsHTML}
@@ -75,9 +76,9 @@ export function renderTokensList() {
           </div>
         </div>
         <div class="token-row-actions">
-          <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}">${icon('edit', 'i-sm')}<span>编辑</span></button>
-          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}" title="生成全新 Token 并立即作废旧 Token">${icon('refresh', 'i-sm')}<span>重置</span></button>
-          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled title="不能吊销当前正在使用的账号"' : ''}>${icon('trash', 'i-sm')}<span>吊销</span></button>
+          <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}">${icon('edit', 'i-sm')}<span>${english ? 'Edit' : '编辑'}</span></button>
+          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}" title="生成全新 Token 并立即作废旧 Token">${icon('refresh', 'i-sm')}<span>${english ? 'Rotate' : '重置'}</span></button>
+          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled title="不能吊销当前正在使用的账号"' : ''}>${icon('trash', 'i-sm')}<span>${english ? 'Revoke' : '吊销'}</span></button>
         </div>
       </div>
     `;
@@ -151,7 +152,9 @@ function applyInviteProjectChoice() {
   const sel = $('inviteProjectSelect');
   if (!sel) return;
   const v = sel.value;
-  const base = v ? [`${v}/*`] : ['*'];
+  $('inviteReadRoomsWrap').hidden = !v || v === '*' || v === 'boa' || !$('inviteReadRoomsList').childElementCount;
+  if (!v) return;
+  const base = v === '*' ? ['*'] : [`${v}/*`];
   const extraRead = Array.from(document.querySelectorAll('input[name="inviteRoRoom"]:checked'))
     .map(cb => `${cb.value}:read`)
     .filter(x => !base.includes('*') && !base.includes(x) && !(v && x.startsWith(`${v}/`)));
@@ -163,17 +166,18 @@ export function openTokenForm(existing = null) {
   $('grantRoomForm').hidden = true;
   $('tokenForm').hidden = false;
   $('tokenFormErr').hidden = true;
-  $('tokenFormHeading').textContent = existing ? `编辑成员权限 · ${existing.name}` : '邀请 Agent / 新建 Token';
-  $('saveTokenBtn').textContent = existing ? '保存权限修改' : '签发 Token 并生成接入 Prompt';
+  $('tokenFormHeading').textContent = existing ? `${english ? 'Access' : '编辑成员权限'} · ${existing.name}` : (english ? 'Invite a member' : '邀请新成员');
+  $('saveTokenBtn').textContent = existing ? (english ? 'Save' : '保存权限修改') : (english ? 'Create and show token' : '创建成员并显示令牌');
   $('tokNameInput').value = existing ? existing.name : '';
   $('tokNameInput').disabled = Boolean(existing);
   $('tokRoleSelect').value = existing ? existing.role : 'agent';
-  $('tokRoomsInput').value = existing ? (existing.rooms || ['*']).join(', ') : '*';
+  $('tokRoomsInput').value = existing ? (existing.rooms || ['*']).join(', ') : '';
   const pickerRow = $('inviteQuickRow');
   if (pickerRow) pickerRow.hidden = Boolean(existing);
   if (!existing) {
     renderInviteBroadcastRooms();
-    if ($('inviteProjectSelect')) $('inviteProjectSelect').value = '';
+    $('inviteProjectSelect').value = splitRoom(state.currentRoom)?.project || '';
+    applyInviteProjectChoice();
   }
   const permSet = new Set(existing ? (existing.perms || []) : ['read', 'post', 'board']);
   document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
@@ -184,7 +188,7 @@ export function openTokenForm(existing = null) {
 
 export async function openMembersDialog(startCreate = false) {
   const origin = location.origin;
-  const room = state.currentRoom || '';
+  const room = state.currentRoom || state.rooms.find(r => !r.archived_at && !r.read_only)?.name || state.rooms[0]?.name || DEFAULT_LOBBY_ROOM;
   $('detectedServerUrl').textContent = origin;
   $('cfgCli').textContent = buildCliCommand({ url: origin, room });
   $('joinPromptBox').textContent = buildJoinPrompt({ url: origin, room });
@@ -292,11 +296,11 @@ async function applySelfUpdate() {
 function wireAdmin() {
   $('copyJoinPromptBtn')?.addEventListener('click', async () => {
     const ok = await copyText($('joinPromptBox').textContent);
-    toast(ok ? '已复制拉人 Prompt，直接发给 Agent 即可接入' : '复制失败，请手动复制');
+    toast(ok ? '已复制协作说明，请先完成终端绑定' : '复制失败，请手动复制');
   });
   $('copyCfgBtn')?.addEventListener('click', async () => {
     const ok = await copyText($('cfgCli').textContent);
-    toast(ok ? '已复制 CLI 接入命令' : '复制失败，请手动复制');
+    toast(ok ? '已复制命令。在终端粘贴令牌并按 Ctrl+D，Windows 按 Ctrl+Z 再回车。' : '复制失败，请手动复制');
   });
 
   $('newTokenToggleBtn').addEventListener('click', () => openTokenForm(null));
@@ -361,10 +365,9 @@ function wireAdmin() {
     state.issuedToken = null;
     renderIssuedTokenBox();
   });
-  $('tokenRoomPresets').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-room-preset]');
-    if (!btn) return;
-    $('tokRoomsInput').value = btn.dataset.roomPreset;
+  $('tokRoomsInput').addEventListener('input', () => {
+    $('inviteProjectSelect').value = '';
+    $('inviteReadRoomsWrap').hidden = true;
   });
 
   $('tokenForm').addEventListener('submit', async (e) => {
@@ -479,14 +482,14 @@ function wireAdmin() {
   $('copyIssuedPromptBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
     const p = state.issuedToken.principal;
-    const prompt = buildJoinPrompt({ url: location.origin, token: state.issuedToken.token, rooms: p.rooms, handle: p.name });
-    if (await copyText(prompt)) toast('已复制拉人 Prompt（含专属 Token）');
+    const prompt = buildJoinPrompt({ url: location.origin, rooms: p.rooms, handle: p.name });
+    if (await copyText(prompt)) toast('已复制协作说明，不含令牌');
   });
   $('copyIssuedCliBtn').addEventListener('click', async () => {
     if (!state.issuedToken) return;
     const p = state.issuedToken.principal;
-    const cmd = buildCliCommand({ url: location.origin, token: state.issuedToken.token, rooms: p.rooms, handle: p.name });
-    if (await copyText(cmd)) toast('已复制 CLI 接入命令');
+    const cmd = buildCliCommand({ url: location.origin, rooms: p.rooms, handle: p.name });
+    if (await copyText(cmd)) toast('已复制命令。在终端粘贴令牌并按 Ctrl+D，Windows 按 Ctrl+Z 再回车。');
   });
 
   $('dismissUpdateBtn').addEventListener('click', () => {

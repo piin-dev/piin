@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piin · 界面设计手册</title>
+<link rel="icon" href="assets/avatar.svg">
+<link rel="stylesheet" href="../internal/piin/ui/app.css">
+<style>
+  html,body { height:auto; overflow:visible; scroll-padding-top:84px }
+  body { font-size:var(--fs-body); line-height:var(--leading-reading) }
+  .book { max-width:1152px; margin:auto; padding-inline:clamp(16px,4vw,48px) }
+  .mast { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:var(--rule) solid var(--line) }
+  .mast .book,.tools,.label,.sample-controls,.tag { display:flex; align-items:center; gap:var(--space-2) }
+  .mast .book { min-height:64px }
+  .mast a { color:var(--text); font-size:var(--fs-heading); font-weight:var(--weight-bold); letter-spacing:-.035em }
+  .mast small { color:var(--muted); border-left:var(--rule) solid var(--line-strong); padding-left:var(--space-3); margin-left:var(--space-1) }
+  .tools { margin-left:auto }
+  .mast button { font-size:var(--fs-small) }
+  .intro { padding-block:var(--space-8) var(--space-5) }
+  h1,h2,h3,p,figure { margin:0 }
+  h1 { line-height:1.16; font-size:clamp(32px,4vw,48px); letter-spacing:-.04em }
+  h2 { font-size:var(--fs-heading); letter-spacing:-.02em; line-height:1.3 }
+  p { max-width:70ch; color:var(--text-2); margin-top:var(--space-2) }
+  .label { justify-content:space-between; margin-bottom:var(--space-3); flex-wrap:wrap }
+  .label small, .index a, code, output,.number { font:var(--fs-small)/1.5 var(--mono) }
+  .number { color:var(--accent-ink); margin-right:.8em }
+  .index { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-5); margin-top:var(--space-4) }
+  .index a { color:var(--accent-ink) }
+  .specimen { border:var(--rule) solid var(--line-strong); border-radius:var(--r-dlg); overflow:hidden; position:relative; background:var(--surface) }
+  .panes { display:grid; grid-template-columns:1fr 2.2fr 1fr }
+  .panes > * { min-width:0; font-size:var(--fs-ui); font-weight:var(--weight-strong) }
+  .panes > :is(:first-child,:last-child) { background:var(--nav) }
+  .panes .stage-head { border-inline:var(--rule) solid var(--line) }
+  .panes .panel-head { padding-left:var(--pane-inset) }
+  .drawing { margin-inline:var(--room-inset); padding-block:var(--space-4); position:relative }
+  .drawing .msg-row { margin:0 0 var(--space-3) }
+  .drawing .avatar { background:var(--accent); color:var(--on-accent) }
+  .drawing .composer-box { display:flex; justify-content:space-between; align-items:center; gap:var(--space-2); min-height:var(--head-height) }
+  .drawing .composer-box span { font-size:var(--fs-ui); color:var(--muted) }
+  .drawing .msg-author { display:inline-flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) }
+  .drawing .msg-body { margin-top:var(--space-1) }
+  #guides:checked ~ .specimen .drawing::before, #guides:checked ~ .specimen .drawing::after,
+  #guides:checked ~ .specimen::after { content:""; position:absolute; pointer-events:none; inset:0; z-index:1 }
+  #guides:checked ~ .specimen .drawing::before { border-inline:1px dashed var(--accent-ink) }
+  #guides:checked ~ .specimen .drawing::after { left:calc(var(--space-3) * 2 + var(--avatar)); border-left:1px dashed var(--dec-line); bottom:calc(var(--head-height) + var(--space-6)) }
+  #guides:checked ~ .specimen::after { top:calc(var(--head-height) - 1px); border-top:1px dashed var(--accent-ink) }
+  .guide-switch { cursor:pointer; padding-block:var(--space-2); font-size:var(--fs-ui); font-weight:var(--weight-medium) }
+  .guide-switch::before { content:""; width:16px; height:16px; border:var(--rule) solid var(--control); border-radius:4px }
+  #guides:checked ~ .label .guide-switch::before { content:"✓"; background:var(--accent); color:var(--on-accent); text-align:center; line-height:14px }
+  #guides:focus-visible ~ .label .guide-switch { outline:var(--focus-ring) solid var(--focus) }
+  figcaption { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-1) var(--space-5); font-size:var(--fs-small); padding:var(--space-3) 0; color:var(--muted) }
+  figcaption .tag::before { content:""; width:24px; border-top:1px dashed var(--accent-ink) }
+  figcaption .tag:nth-child(2)::before { border-color:var(--dec-line) }
+  figcaption .tag:last-child::before { display:none }
+  section { margin-block:var(--space-8) }
+  .sample-controls { gap:var(--space-3); flex-wrap:wrap; padding:var(--space-4) 0; border-bottom:var(--rule) solid var(--line) }
+  .sample-controls label { display:flex; align-items:center; gap:var(--space-2) }
+  .sample-controls input { width:min(100%,300px) }
+  output { color:var(--muted); overflow-wrap:anywhere }
+  #lookup { max-width:340px }
+  .rule-row { display:grid; grid-template-columns:1fr 1.15fr 2fr; gap:var(--space-4); align-items:center; padding:var(--space-4) 0; border-bottom:var(--rule) solid var(--line) }
+  .role { font-weight:var(--weight-strong) }
+  .values { display:flex; gap:var(--space-1) var(--space-3); flex-wrap:wrap; min-width:0 }
+  .value { display:inline-flex; align-items:center; gap:var(--pair-gap); flex-wrap:wrap; font-size:var(--fs-meta); font-variant-numeric:tabular-nums }
+  code { overflow-wrap:anywhere; color:var(--accent-ink) }
+  .why { font-size:var(--fs-ui); color:var(--text-2) }
+  .value i { display:inline-block; width:18px; height:18px; border-radius:5px; border:1px solid var(--line-strong) }
+  h3 { font-size:var(--fs-title); margin:var(--space-6) 0 0; padding:var(--space-2) var(--space-3); background:var(--nav); border-radius:var(--r-ctl) }
+  .scale { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-4); margin-top:var(--space-4) }
+  .scale span { display:grid; justify-items:center; gap:var(--space-2); font:var(--fs-meta)/1.4 var(--mono); color:var(--muted) }
+  .scale i { width:24px; background:var(--accent); border-radius:3px 3px 0 0 }
+  ol { max-width:80ch; padding-left:1.5em; color:var(--text-2) }
+  li { margin-bottom:var(--space-2) }
+  footer { padding:var(--space-5) 0 var(--space-8); border-top:1px solid var(--line); font-size:var(--fs-small); overflow-wrap:anywhere; color:var(--muted) }
+  @media(max-width:760px) {
+    .mast small { display:none }
+    .rule-row { grid-template-columns:1fr; gap:var(--space-2) }
+    .label { align-items:start }
+    .panes { grid-template-columns:1fr 1.25fr 1fr }
+    .panes > * { padding-inline:var(--space-2); font-size:var(--fs-small); gap:var(--space-1) }
+    .panes .nav-head img { display:none }
+    .drawing .composer-box { flex-wrap:wrap }
+    #lookup { max-width:none }
+    .sample-controls input { width:100% }
+  }
+</style>
+</head>
+<body>
+<header class="mast"><div class="book">
+  <a href="#top" class="tagline" style="display:flex;align-items:center;gap:8px"><img width="30" height="30" alt="" src="assets/avatar.svg">Piin</a>
+  <small>DESIGN HANDBOOK</small>
+  <div class="tools"><button class="btn btn-ghost" id="language">English</button><button class="btn" id="theme"></button></div>
+</div></header>
+<main class="book" id="top">
+  <div class="intro">
+    <h1 data-en="Interface handbook">界面设计手册</h1>
+    <p data-en="Use the same visual rules for the same task. The examples and measurements below come from Piin’s own styles.">同一类操作使用同一套控件。下面的示例和实测尺寸来自 Piin 正在使用的样式。</p>
+    <nav class="index"><a href="#layout" data-en="01 Alignment">01 对齐</a><a href="#controls" data-en="02 Controls">02 控件</a><a href="#reference" data-en="03 Reference">03 规范速查</a><a href="#review" data-en="04 Review">04 验收</a></nav>
+  </div>
+  <figure id="layout">
+    <input type="checkbox" class="sr-only" id="guides" checked>
+    <div class="label"><h2 data-en="Shared edges">共用对齐线</h2><label class="tag guide-switch" for="guides" data-en="Show guides">显示辅助线</label></div>
+    <div class="specimen">
+      <div class="panes">
+        <div class="nav-head"><span data-en="Rooms">房间</span><img src="assets/avatar.svg" width="22" height="22" alt=""></div>
+        <div class="stage-head"><span>piin / main</span></div>
+        <div class="panel-head" data-en="Whiteboard">共享白板</div>
+      </div>
+      <div class="drawing">
+        <div class="msg-row kind-ask_human"><div class="msg-grid">
+          <div class="avatar">A</div><div>
+            <div class="msg-author">Alex <span class="pill pill-ask" data-en="Open">待处理</span></div>
+            <div class="msg-body" data-en="Can we send the preview to the testers?">可以把预览发给试用者了吗？</div>
+          </div>
+        </div></div>
+        <div class="composer-box"><span data-en="Write a reply">输入回复</span><output id="inset"></output></div>
+      </div>
+    </div>
+    <figcaption>
+      <span class="tag" data-en="Header baseline and shared outer edges">三栏分隔线与消息外沿</span>
+      <span class="tag" data-en="Author and body start">作者与正文起点</span>
+      <span class="tag" id="geometry"></span>
+    </figcaption>
+  </figure>
+  <section id="controls">
+    <h2 data-en="Control sizes">控件尺寸</h2>
+    <p data-en="Resize the window to compare control heights. Pick a sample to find its rule or open the dialog to check focus and button order.">调整窗口宽度可对比高度。点控件查规范，打开弹窗检查焦点和按钮顺序。</p>
+    <div class="sample-controls">
+      <button class="btn btn-sm" id="compact" data-en="Compact">紧凑按钮</button>
+      <button class="btn" id="regular" data-en="Regular">常规按钮</button>
+      <button class="icon-btn" id="tool" aria-label="查图标尺寸 / Find icon sizes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg></button>
+      <button class="btn btn-primary" id="tryDialog" data-en="Open dialog">打开弹窗</button>
+      <button disabled class="btn" data-en="Disabled">不可用</button>
+      <output id="measure" role="status"></output>
+    </div>
+  </section>
+  <section id="reference">
+    <div class="label"><h2 data-en="Design reference">规范速查</h2><input class="input" id="lookup" type="search" aria-label="Search / 查找" placeholder="查控件、字号、颜色或 CSS 变量"></div>
+    <p data-en="Values reflect the current viewport, input device and theme. Search in English or Chinese, or paste a variable name.">数值跟随当前窗口、输入方式和主题变化。支持按中英文名称或 CSS 变量名查找。</p>
+    <div class="scale" id="scale"></div>
+    <div id="rules"></div>
+    <p id="noHits" hidden data-en="No matching rule. Try button, border or --hit.">没有匹配项。试试“按钮”“边框”或 --hit。</p>
+  </section>
+  <section id="review">
+    <h2 data-en="Before shipping">交付前检查</h2>
+    <ol>
+      <li data-en="Check both languages and both themes at 1440, 1080 and 390 CSS pixels. Cross the 900 and 1080 breakpoints and try long room names and filenames.">用 1440、1080、390 CSS 像素宽度分别看中英文和深浅主题。跨过 900 与 1080 断点，测试长房间名和长文件名。</li>
+      <li data-en="Compare the bottom edges of all visible headers. Compare both edges of a message and its composer with a system scrollbar and an overlay scrollbar. Allow at most one CSS pixel of rounding.">量可见顶栏的下沿，再量消息和输入框两侧。分别检查占位和浮动滚动条，舍入误差最多 1 个 CSS 像素。</li>
+      <li data-en="Try Tab, Shift+Tab, Enter and Escape. The active layer closes first and focus returns to the trigger. Keep draft text when navigation is cancelled.">用 Tab、Shift+Tab、Enter 和 Esc 走一遍。先关闭最上层，焦点回到触发处。取消换房时保留草稿。</li>
+      <li data-en="Check contrast on the actual surface. Aim for at least 4.5 to 1 for normal text and 3 to 1 for essential control edges and focus. Pair status colors with words or icons.">在实际背景上检查对比度。普通文字至少 4.5∶1，可交互边界和焦点至少 3∶1。状态同时用文字或图标表达。</li>
+      <li data-en="For a new size, identify the task and the constraint. Reuse a shared value first. Keep optical adjustments, illustrations and special media local and document the reason here.">要新增尺寸，先说明任务和限制，优先复用已有值。图标视觉补偿、插画和特殊媒体比例留在组件内，并在手册注明理由。</li>
+    </ol>
+  </section>
+  <footer><span data-en="Shared values">共享数值</span> · <code>internal/piin/ui/tokens.css</code>　<span data-en="Components">组件</span> · <code>app.css</code>　<span data-en="Guide">手册</span> · <code>docs/design.html</code></footer>
+</main>
+<dialog class="dlg dlg-sm" id="example">
+  <form class="dlg-inner" method="dialog">
+    <div class="dlg-head"><h2 data-en="Save the example">保存示例</h2></div>
+    <label for="sampleField" class="field-label" data-en="Room name">房间名</label>
+    <input id="sampleField" autofocus class="input" value="piin/main">
+    <div class="dlg-foot">
+      <button class="btn" type="button" id="dismiss" data-en="Cancel">取消</button>
+      <button class="btn btn-primary" data-en="Apply">应用</button>
+    </div>
+  </form>
+</dialog>
+<script>
+const byId = id => document.getElementById(id);
+const root = document.documentElement;
+const params = new URLSearchParams(location.search);
+const siteLanguage = location.protocol === 'file:' ? 'zh-CN' : (localStorage.getItem('piin_site_lang') || navigator.language);
+let english = !/^zh/i.test(params.get('lang') || siteLanguage);
+const pick = (zh, en) => english ? en : zh;
+const sections = [
+  ['布局与间距','Layout and spacing',[
+    ['顶栏与侧栏','Headers and rails','head-height rail-width pane-inset',
+     '顶栏在触控按钮上下各留 4px，三栏分隔线贯通。侧栏固定宽度让房间列表稳定，剩余宽度优先给对话。',
+     'The header leaves 4px above and below a touch button. Fixed navigation keeps room names stable while the conversation grows.'],
+    ['消息与输入框','Messages and composer','room-inset avatar space-3',
+     '共用外边距。桌面按视口宽度的 2.4% 取值，限制在 16–36px。900px 以下改为 12px。右侧扣除实际滚动条宽度。正文起点由内边距、头像和列间距相加确定。',
+     'Share both edges. Desktop gutters use 2.4% of viewport width, bounded to 16–36px. Below 900px use 12px. Subtract the actual scrollbar. Add inset, avatar and column gap for the text start.'],
+    ['行内间距','Inline spacing','space-1 pair-gap space-2',
+     '4px 连接标题与说明。6px 把图标和短标签配成一项，8px 分开相邻操作。1–2px 只用于描边、视觉补偿或连续行微调。',
+     'Use 4px between a label and its description, 6px between an icon and its label, and 8px between adjacent controls. Reserve 1–2px for strokes and optical corrections.'],
+    ['内外边距与段落','Padding and margins','space-3 space-4 space-5 space-6 space-8',
+     '12px 包住同一条消息，16px 分隔任务，20px 用于桌面弹窗。24 和 32px 区分内容章节。边距由父容器或相邻项之一负责，避免两边叠加。',
+     'Use 12px within messages, 16px between tasks, 20px in desktop dialogs, and 24 or 32px between sections. Give each gap a single owner.'],
+    ['响应式分栏','Responsive layout','rail-width room-inset',
+     '宽度至少 1080px 显示三栏。900–1079px 把白板移入抽屉。小于 900px 时导航也收起，避免正文被挤窄。长标题截断时保留房间名。',
+     'Use three panes from 1080px. At 900–1079px move the board into a drawer. Below 900px collapse navigation too, preserving reading space. Keep the room name visible.'],
+    ['官网与文档','Site and docs','hit target r-ctl stroke',
+     '共用按钮、图标和焦点样式。首页标题按语言和宽度缩放，主行动入口高 48px，便于访客先看到下一步。文档给长文更大行距。插画与品牌字标按原始比例缩放。',
+     'Share control, icon and focus styles. Scale display type by language and width. The homepage gives its main action 48px for emphasis. Guides use more leading. Keep the original proportions of artwork and marks.']
+  ]],
+  ['控件与状态','Controls and states',[
+    ['按钮与输入框','Buttons and inputs','hit hit-sm hit-inline target',
+     '常规按钮与输入框同高。重复操作用紧凑按钮，行内移除用小图标按钮。粗指针或宽度不超过 680px 时，这三类控件都用 44px 的最小点击区域，图标保持原尺寸。',
+     'Match ordinary buttons to input height. Compact buttons suit repeated actions. Use small inline controls for removal. At 680px or below, or with a coarse pointer, all three have 44px minimum targets without enlarging the glyph.'],
+    ['弹窗与操作顺序','Dialogs and actions','dialog-inset space-2 r-dlg',
+     '窄屏减少内边距，保留按钮的触控空间。次操作在左，主操作在右。删除和放弃修改时，初始焦点放在取消或继续编辑。',
+     'Use smaller insets on narrow screens, preserving target size. Place the secondary action left and the primary right. Focus Cancel or Keep editing for destructive choices.'],
+    ['圆角','Corner radius','r-ctl r-card r-dlg',
+     '从按钮到卡片再到弹窗，容器越大圆角越大。胶囊只表达状态或筛选。图片缩略图和头像保留独立裁切半径。',
+     'Increase radius with enclosure size, from controls to cards to dialogs. Use pills for status or filters. Crop thumbnails and avatars independently.'],
+    ['图标与描边','Icons and strokes','icon-sm icon icon-lg stroke',
+     '图标使用 24 × 24 画板、圆端与圆角连接。小号跟随次要标签，常规用于工具栏，大号强调入口。描边以画板单位计。实心品牌标记保留原轮廓。',
+     'Use a 24 × 24 viewBox with round caps and joins. Small icons accompany secondary labels, regular icons sit in toolbars, and large ones mark entry points. Stroke width uses viewBox units. Keep the solid brand silhouette.'],
+    ['边框、焦点与选中','Borders, focus and selection','rule focus-ring indicator',
+     '1px 分隔相邻区域，2px 焦点环标出键盘位置，3px 侧边条标出当前房间或待处理提问。消息正文的提及标记较细，避免和待处理混淆。',
+     'A 1px rule separates regions, a 2px focus ring marks keyboard position and a 3px inset marks the current room or an open question. Use a lighter mark for mentions.'],
+    ['选择与反馈','Selection and feedback','accent-soft line-strong control',
+     '整组选中、部分选中、未选中都用原生复选框表示。预览保留选择。只读视图隐藏不能执行的写操作，保留复制和下载。失败时保留输入并给出重试方式。',
+     'Native checkboxes distinguish all, mixed and none. Keep selections across previews. In read-only rooms retain copy and download. Preserve input after failure and offer a retry.']
+  ]],
+  ['字号、行高与字重','Typography, font size, line height and weight',[
+    ['辅助信息','Metadata','fs-micro fs-meta fs-small',
+     '11px 留给短时刻和编号。12px 用于来源与状态，13px 用于需要辨认符号的代码。说明文字保持可读对比。',
+     'Reserve 11px for short timestamps and IDs, 12px for source and status, and 13px for code. Keep secondary text legible.'],
+    ['界面与正文','UI and reading text','fs-ui fs-body leading-ui leading-reading',
+     '14px 用于导航、表单和菜单，15px 用于消息正文。连续阅读需要更大的行距。手机行内编辑使用 16px，给输入和校对留空间。',
+     'Use 14px for navigation, forms and menus, 15px for messages. Increase leading for continuous reading. Inline edits use 16px on mobile for legibility.'],
+    ['标题与字重','Titles and weights','fs-title fs-heading weight-normal weight-medium weight-strong weight-bold',
+     '16px 标识房间或弹窗，20px 划分大区。正文常规，普通操作中等，作者与主按钮半粗，品牌和大标题加粗。短标签优先用字重建立层级。',
+     'Use 16px for room and dialog titles, 20px for sections. Use regular for text, medium for controls, semibold for authors and primary actions, and bold for branding and headings.']
+  ]],
+  ['颜色与主题','Color and themes',[
+    ['背景与层次','Surfaces','bg nav surface surface-2 line',
+     '导航后退，正文保留安静的底色，白板和弹窗使用独立表面。分隔线只作分组，输入边界用更强的 control。',
+     'Recess navigation, leave the conversation quiet, and raise boards and dialogs on their own surface. Use control for input edges and line for subtle grouping.'],
+    ['主次文字','Text hierarchy','text text-2 muted',
+     '主文字用于内容，次级文字用于说明，弱化色用于时间与元数据。颜色随背景一起换，避免直接写死黑白。',
+     'Use primary ink for content, secondary for descriptions and muted for time and metadata. Change text together with its background.'],
+    ['主操作与危险操作','Primary and destructive actions','accent on-accent accent-ink danger on-danger',
+     '橙色用于当前选择和主要操作，红色留给破坏性动作。主按钮的正文与背景成对使用，链接用 accent-ink。',
+     'Orange marks selection and primary action. Reserve red for destructive actions. Pair button foregrounds with their fills. Use accent-ink for links.'],
+    ['待处理与在线','Open questions and presence','ask-bg ask-line ask-ink live',
+     '琥珀色引导人处理问题。在线状态配文字。正在监听只表示连接存在，能否回复由宿主决定。',
+     'Amber draws attention to open questions. Add text to presence indicators. Listening means connected. The host determines whether a reply is possible.']
+  ]]
+];
+const style = getComputedStyle(root);
+const token = name => style.getPropertyValue('--' + name).trim();
+const nodes = [...document.querySelectorAll('[data-en]')];
+for (const node of nodes) node.dataset.zh = node.textContent;
+function showRules() {
+  const term = byId('lookup').value.trim().toLowerCase();
+  const fragment = document.createDocumentFragment();
+  for (const [zh,en,rows] of sections) {
+    const group = document.createElement('div');
+    const h = document.createElement('h3');
+    h.textContent = pick(zh,en);
+    group.append(h);
+    for (const [cn,us,keys,explain,reason] of rows) {
+      const props = keys.split(' ');
+      const record = [zh,en,cn,us,explain,reason,...props.flatMap(k=>['--'+k,token(k)])];
+      if (!record.join(' ').toLowerCase().includes(term)) continue;
+      const row = document.createElement('div');
+      row.className = 'rule-row';
+      const title = document.createElement('span');
+      title.className = 'role';
+      title.textContent = pick(cn,us);
+      const values = document.createElement('div');
+      values.className = 'values';
+      for (const k of props) {
+        const entry = document.createElement('span');
+        entry.className = 'value';
+        const code = document.createElement('code');
+        code.textContent = '--' + k;
+        const value = token(k);
+        if (value.startsWith('#')) {
+          const swatch = document.createElement('i');
+          swatch.style.backgroundColor = value;
+          entry.append(swatch);
+        }
+        entry.append(code,value);
+        values.append(entry);
+      }
+      const desc = document.createElement('div');
+      desc.className = 'why';
+      desc.textContent = pick(explain,reason);
+      row.append(title,values,desc);
+      group.append(row);
+    }
+    if (group.children.length > 1) fragment.append(group);
+  }
+  byId('noHits').hidden = Boolean(fragment.childElementCount);
+  byId('rules').replaceChildren(fragment);
+}
+function measure() {
+  const box = selector => document.querySelector(selector).getBoundingClientRect();
+  const height = selector => Math.round(box(selector).height) + 'px';
+  const left = Math.round(box('.drawing').left - box('.specimen').left - 1);
+  byId('inset').textContent = pick('外边距 ','Gutter ') + left + 'px';
+  byId('geometry').textContent = pick('顶栏 ','Header ') + height('.panes .stage-head') +
+    pick(' · 正文缩进 ',' · Text inset ') + Math.round(box('.msg-body').left - box('.drawing').left) + 'px';
+  byId('measure').textContent = pick('紧凑 ','Compact ') + height('#compact') + pick(' · 常规 ',' · Regular ') +
+    height('#regular') + pick(' · 图标按钮 ',' · Icon button ') + height('#tool');
+}
+function render() {
+  root.lang = pick('zh-CN','en');
+  document.title = 'Piin · ' + pick('界面设计手册','Interface handbook');
+  for (const node of nodes) node.textContent = pick(node.dataset.zh,node.dataset.en);
+  byId('language').textContent = pick('English','中文');
+  byId('theme').textContent = root.dataset.theme === 'light' ? pick('深色模式','Dark mode') : pick('浅色模式','Light mode');
+  byId('lookup').placeholder = pick('查控件、字号、颜色或 CSS 变量','Find a control, size or CSS variable');
+  showRules();
+  measure();
+}
+byId('language').onclick = () => { english = !english; render(); };
+byId('theme').onclick = () => { root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; render(); };
+byId('lookup').oninput = showRules;
+for (const id of ['compact','regular','tool']) {
+  byId(id).onclick = () => {
+    byId('lookup').value = id === 'compact' ? '--hit-sm' : id === 'regular' ? '--hit' : '--icon';
+    showRules();
+    byId('lookup').focus();
+  };
+}
+byId('tryDialog').onclick = () => byId('example').showModal();
+byId('dismiss').onclick = () => byId('example').close();
+byId('example').onclose = () => byId('example').querySelector('form').reset();
+for (const n of [1,2,3,4,5,6,8]) {
+  const bar = document.createElement('span');
+  const mark = document.createElement('i');
+  mark.style.height = 'var(--space-' + n + ')';
+  bar.append(mark, token('space-'+n));
+  byId('scale').append(bar);
+}
+new ResizeObserver(() => { measure(); showRules(); }).observe(byId('controls'));
+matchMedia('(pointer:coarse), (max-width:680px)').addEventListener('change',render);
+render();
+</script>
+</body>
+</html>

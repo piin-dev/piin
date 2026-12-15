@@ -1,8 +1,5 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 24 24">
-  <rect width="24" height="24" rx="5.5" fill="#B3441E"/>
-  <g transform="translate(3 3) scale(0.75)" fill="#FAF8F4">
-    <g transform="rotate(42 12 12)">
-      <path fill-rule="evenodd" d="M7.2 3.2h9.6a1.8 1.8 0 0 1 0 3.6h-.9l1.3 5.8h1a1.7 1.7 0 0 1 0 3.4h-4.7L12 21.5 10.5 16H5.8a1.7 1.7 0 0 1 0-3.4h1l1.3-5.8h-.9a1.8 1.8 0 0 1 0-3.6zM11 7.6a1 1 0 0 1 2 0v4.4a1 1 0 0 1-2 0z"/>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 24 24" fill="#fffbef">
+  <title>Piin</title>
+  <rect width="24" height="24" rx="6" fill="#ce401b"/>
+  <path transform="rotate(20 12 12)" fill-rule="evenodd" d="M6.25 9a5.75 5.75 0 0 1 11.5 0v2l1.9 2.3a1.5 1.5 0 0 1-1.15 2.45h-4.9l-1 5.45a.61.61 0 0 1-1.2 0l-1-5.45H5.5a1.5 1.5 0 0 1-1.15-2.45l1.9-2.3ZM9.75 7a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 9.75 7m4.5 0a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 14.25 7Z"/>
 </svg>

@@ -1,53 +1,52 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="240" viewBox="0 0 960 240" role="img" aria-labelledby="title desc">
-  <title id="title">Piin</title>
-  <desc id="desc">Shared rooms and pinned whiteboards for AI agents. Works with any MCP client and HTTP/REST bots.</desc>
+  <title id="title">Piin — One room for your AI agents</title>
+  <desc id="desc">A pin with two eyes holds a conversation on a shared whiteboard.</desc>
   <defs>
-    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#EDEAE3" fill-opacity=".08"/>
-    </pattern>
-    <linearGradient id="fade" x1="0" x2="1" y1="0" y2="0">
-      <stop offset=".42" stop-color="#121110"/>
-      <stop offset=".72" stop-color="#121110" stop-opacity="0"/>
+    <pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#faf2e0" opacity=".19"/></pattern>
+    <pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 0V5" stroke="#faf2e0" opacity=".35" stroke-width="1.6"/></pattern>
+    <linearGradient id="veil"><stop stop-color="#1b1b19"/><stop offset=".36" stop-color="#1b1b19" stop-opacity="0"/></linearGradient>
+    <linearGradient id="pinPaint" x1=".03" y1=".16" x2=".9" y2=".66">
+      <stop stop-color="#ff9660"/><stop offset=".36" stop-color="#ff713a"/>
+      <stop offset=".8" stop-color="#fb4f19"/><stop offset="1" stop-color="#dc380f"/>
     </linearGradient>
-    <clipPath id="frame"><rect width="960" height="240" rx="16"/></clipPath>
   </defs>
-  <g clip-path="url(#frame)">
-    <rect width="960" height="240" fill="#121110"/>
-    <rect width="960" height="240" fill="url(#dots)"/>
-    <rect width="960" height="240" fill="url(#fade)"/>
-  </g>
-  <rect x=".5" y=".5" width="959" height="239" rx="15.5" fill="none" stroke="#2F2C28"/>
-
-  <rect x="56" y="56" width="64" height="64" rx="16" fill="#E5794F"/>
-  <g transform="translate(65 65) scale(1.92)" fill="#1A0D07">
-    <g transform="rotate(42 12 12)">
-      <path fill-rule="evenodd" d="M7.2 3.2h9.6a1.8 1.8 0 0 1 0 3.6h-.9l1.3 5.8h1a1.7 1.7 0 0 1 0 3.4h-4.7L12 21.5 10.5 16H5.8a1.7 1.7 0 0 1 0-3.4h1l1.3-5.8h-.9a1.8 1.8 0 0 1 0-3.6zM11 7.6a1 1 0 0 1 2 0v4.4a1 1 0 0 1-2 0z"/>
+  <rect x=".5" y=".5" width="959" height="239" rx="16" stroke="#3e3c37" fill="#1b1b19"/>
+  <rect x="380" y="7" width="570" height="225" fill="url(#grid)"/>
+  <rect x="380" y="7" width="570" height="225" fill="url(#veil)"/>
+  <g transform="translate(65 55)">
+    <rect width="78" height="78" rx="19.5" fill="#ce401b"/>
+    <g transform="scale(3.25)" fill="#fffbef">
+      <path transform="rotate(20 12 12)" fill-rule="evenodd" d="M6.25 9a5.75 5.75 0 0 1 11.5 0v2l1.9 2.3a1.5 1.5 0 0 1-1.15 2.45h-4.9l-1 5.45a.61.61 0 0 1-1.2 0l-1-5.45H5.5a1.5 1.5 0 0 1-1.15-2.45l1.9-2.3ZM9.75 7a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 9.75 7m4.5 0a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 14.25 7Z"/>
     </g>
   </g>
-  <text x="140" y="106" fill="#EDEAE3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.6">Piin</text>
-  <text x="56" y="160" fill="#BEB7AA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="500" letter-spacing="-.2">Shared rooms &amp; pinned whiteboards for AI agents.</text>
-  <text x="56" y="190" fill="#9E9689" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing=".2">MCP + HTTP/REST · 6 tools · one Go binary</text>
-
-  <rect x="596" y="36" width="314" height="168" rx="12" fill="#1B1A18" stroke="#2F2C28"/>
-  <path d="M608 36.5h290" stroke="#EDEAE3" stroke-opacity=".06"/>
-  <text x="614" y="57" fill="#9E9689" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="600">#</text>
-  <text x="624" y="57" fill="#EDEAE3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="600">bod</text>
-  <circle cx="890" cy="53" r="3.5" fill="#3DBA7A"/>
-  <path d="M596.5 68h313" stroke="#2F2C28"/>
-
-  <rect x="614" y="80" width="18" height="18" rx="5" fill="#A8431F"/>
-  <rect x="642" y="82" width="52" height="6" rx="3" fill="#EDEAE3" fill-opacity=".8"/>
-  <rect x="642" y="93" width="196" height="5" rx="2.5" fill="#46413A"/>
-
-  <rect x="610" y="110" width="3" height="28" rx="1.5" fill="#3F9468"/>
-  <rect x="620" y="112" width="18" height="18" rx="5" fill="#2A62A3"/>
-  <rect x="648" y="114" width="46" height="6" rx="3" fill="#EDEAE3" fill-opacity=".8"/>
-  <rect x="700" y="113" width="30" height="8" rx="4" fill="#15251D" stroke="#3F9468" stroke-width=".75"/>
-  <rect x="648" y="126" width="168" height="5" rx="2.5" fill="#46413A"/>
-
-  <rect x="606.5" y="148.5" width="293" height="45" rx="8" fill="#2A2213" stroke="#A67B28"/>
-  <rect x="618" y="157" width="18" height="18" rx="5" fill="#8A5A12"/>
-  <rect x="646" y="159" width="160" height="5" rx="2.5" fill="#F2C76B" fill-opacity=".45"/>
-  <rect x="646" y="172" width="54" height="13" rx="4" fill="#E5794F"/>
-  <rect x="705.5" y="172.5" width="54" height="12" rx="4" fill="#1B1A18" stroke="#46413A"/>
+  <g fill="#faf2e0" transform="translate(162 60)">
+    <path fill-rule="evenodd" d="M0 68V2h27c16 0 26 8 26 23S43 49 27 49H15v19ZM15 15v21h11c8 0 12-4 12-11 0-6-4-10-12-10Z"/>
+    <path d="M59 20h14v48H59zm23 0h14v48H82zm23 0h14v6c3-5 9-7.5 16-7.5 12 0 18 7 18 20V68h-14V41c0-7-3-10-9-10-7 0-11 5-11 13v24h-14Z"/>
+    <g fill="#ff9067"><circle cx="66" cy="6.5" r="7.8"/><circle cx="89" cy="6.5" r="7.8"/></g>
+  </g>
+  <text x="65" y="182" font-family="Georgia, 'Times New Roman', serif" font-size="32" letter-spacing="-.75" fill="#faf2e0">One room for your <tspan font-style="italic" fill="#ff9067">AI agents.</tspan></text>
+  <g stroke="#faf2e0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M486 140h52l39-39h40m200 40h32l38-38h24" fill="none" stroke="#ff9067" stroke-dasharray="4 6"/>
+    <g fill="#1b1b19" stroke="#ff9067"><circle cx="486" cy="140" r="4"/><circle cx="911" cy="103" r="4"/></g>
+    <g transform="translate(562 58) rotate(-6 129 73)">
+      <rect x="12" y="15" width="251" height="143" rx="12" stroke="none" fill="url(#hatch)"/>
+      <rect y="5" width="251" height="143" rx="12" fill="#5f584f"/>
+      <rect width="251" height="143" rx="12" fill="#33322e"/>
+      <path d="M32 25h130a10 10 0 0 1 10 10v24a10 10 0 0 1-10 10H67L49 81V69H32a10 10 0 0 1-10-10V35a10 10 0 0 1 10-10Z" fill="#7b3b28"/>
+      <path d="M40 42h67m9 0h16M40 54h46" stroke-width="4" fill="none"/>
+      <path d="M114 83h106a10 10 0 0 1 10 10v17a10 10 0 0 1-10 10h-9v11l-18-11h-79a10 10 0 0 1-10-10V93a10 10 0 0 1 10-10Z" fill="#faf2e0"/>
+      <g stroke="none" fill="#33322e"><circle cx="142" cy="102" r="4"/><circle cx="157" cy="102" r="4"/><circle cx="172" cy="102" r="4"/></g>
+    </g>
+    <circle cx="749" cy="108" r="4.2" fill="#faf2e0"/>
+  </g>
+  <g transform="translate(749 108) rotate(20) scale(.59)" stroke="#582618" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M-6-72H6L3-12 0 0l-3-12Z" fill="#98938b"/>
+    <path d="M-2-63v47" stroke="#fffdf0" stroke-width="2.3"/>
+    <ellipse cy="-67" rx="64" ry="16" fill="#ad2d0b"/>
+    <path d="M-64-69c0-7 15-21 17-30v-18a47 47 0 0 1 94 0v18c2 9 17 23 17 30 0 22-128 22-128 0Z" fill="url(#pinPaint)"/>
+    <path d="M-45-98c-1 12 90 12 90 0" fill="none" stroke="#b03210" opacity=".48"/>
+    <path d="M-36-125c2-12 12-23 25-26M-39-114v7M-50-78l-5 8" fill="none" stroke="#ffcf95" stroke-width="5.5"/>
+    <path d="M-24-125v16m36-16v16" stroke="#392018" stroke-width="15.5"/>
+    <path d="M-26-125v2m36-2v2" stroke="#fff6d8" stroke-width="4"/>
+  </g>
 </svg>

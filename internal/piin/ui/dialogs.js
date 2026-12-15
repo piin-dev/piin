@@ -1,5 +1,6 @@
 // Native <dialog> controllers: Confirm, Lightbox, Text Preview, New Project / Sub-room, Close/Reopen, Clear/Delete Room.
 
+import { english } from './language.js';
 import {
   $, state, projectSlug, splitRoom, roomApi, formatRoomLabel,
   api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
@@ -13,7 +14,7 @@ export function initDialogs(h) {
 }
 
 let confirmResolver = null;
-export function confirmDialog({ title = '确认操作', body = '', confirmText = '确认', cancelText = '取消', danger = false } = {}) {
+export function confirmDialog({ title = english ? 'Confirm action' : '确认操作', body = '', confirmText = english ? 'Confirm' : '确认', cancelText = english ? 'Cancel' : '取消', danger = false } = {}) {
   const dlg = $('confirmDlg');
   if (!dlg) return Promise.resolve(false);
   if (confirmResolver) {
@@ -29,37 +30,85 @@ export function confirmDialog({ title = '确认操作', body = '', confirmText =
   return new Promise((resolve) => {
     confirmResolver = resolve;
     if (!dlg.open) dlg.showModal();
-    okBtn.focus();
+    (danger ? $('confirmCancelBtn') : okBtn).focus();
   });
 }
 
-export async function openLightbox(fileId, filename) {
+let imageRequest = 0;
+function roomImages() {
+  const media = state.view === 'overview'
+    ? state.overview?.recent_media || []
+    : state.messages.flatMap(m => m.attachments || []);
+  return [...new Map(media.filter(a => a.is_image && !a.expired).map(a => [a.id, a])).values()];
+}
+
+function stepImage(direction) {
+  const picker = state.lightboxFile?.picker;
+  const items = picker?.images || roomImages();
+  const index = items.findIndex(a => a.id === state.lightboxFile?.id);
+  if (index === -1 || items.length < 2) return;
+  const next = items[(index + direction + items.length) % items.length];
+  openLightbox(next.id, next.filename, picker);
+}
+
+function setImageZoom(zoomed) {
+  const viewport = $('imageViewport');
+  const button = $('zoomImage');
+  const img = $('lightboxImg');
+  button.setAttribute('aria-pressed', String(zoomed));
+  button.title = zoomed ? (english ? 'Fit to screen' : '适应窗口') : (english ? 'Zoom in' : '放大图片');
+  button.setAttribute('aria-label', button.title);
+  const width = img.clientWidth;
+  img.style.width = zoomed ? Math.max(width * 2, img.naturalWidth) + 'px' : '';
+  viewport.classList.toggle('zoomed', zoomed);
+  viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+  viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+}
+
+export async function openLightbox(fileId, filename, picker = null) {
+  const request = ++imageRequest;
+  const room = state.currentRoom;
   try {
     const { url, blob } = await fetchThumb(fileId);
-    state.lightboxFile = { id: fileId, filename, blob };
+    if (request !== imageRequest || room !== state.currentRoom || !state.me || picker?.signal.aborted) return;
+    const files = picker?.images || roomImages();
+    const index = files.findIndex(a => a.id === fileId);
+    const multiple = index >= 0 && files.length > 1;
+    $('imagePrev').hidden = $('imageNext').hidden = !multiple;
+    state.lightboxFile = { id: fileId, filename, blob, picker };
+    $('lightboxPick').hidden = !picker;
+    $('lightboxDownloadBtn').hidden = Boolean(picker);
+    if (picker) $('lightboxSelected').checked = picker.checkbox(fileId).checked;
+    setImageZoom(false);
     $('lightboxImg').src = url;
     $('lightboxImg').alt = filename;
-    $('lightboxCaption').textContent = filename;
+    $('lightboxCaption').textContent = multiple ? `${index+1} / ${files.length} · ${filename}` : filename;
     if (!$('lightboxDlg').open) $('lightboxDlg').showModal();
   } catch (err) {
     toast(err.message);
   }
 }
 
-export async function openTextPreview(fileId, filename) {
+export function canPreviewText(file) {
+  return /text\/|json|markdown|xml|yaml|javascript|csv/.test(file.mime_type) ||
+    /\.(md|txt|json|log|diff|patch|yml|yaml|go|ts|js|py|rs|toml|csv)$/i.test(file.filename);
+}
+
+export async function openTextPreview(fileId, filename, signal) {
   try {
-    const blob = await fetchRawBlob(fileId);
+    const blob = await fetchRawBlob(fileId, signal);
+    const txt = await blob.text();
+    if (signal?.aborted) return;
     state.previewBlob = blob;
     state.previewFilename = filename;
     $('previewTitle').textContent = filename;
-    const txt = await blob.text();
     const MAX_PREVIEW = 120000;
     $('previewBody').textContent = txt.length > MAX_PREVIEW
-      ? `${txt.slice(0, MAX_PREVIEW)}\n\n…（预览已截断至 120 KB，请点下方「下载原文件」查看完整内容）`
+      ? txt.slice(0, MAX_PREVIEW) + (english ? '\n\n… Download the original for the full text.' : '\n\n… 下载原文件可查看完整内容。')
       : txt;
     if (!$('previewDlg').open) $('previewDlg').showModal();
   } catch (err) {
-    toast(err.message);
+    if (!signal?.aborted) toast(err.message);
   }
 }
 
@@ -70,13 +119,13 @@ function updateNewRoomHint() {
     const raw = $('newRoomInput').value.trim();
     const slug = projectSlug(raw);
     hint.textContent = slug
-      ? `将自动创建主房 ${slug}/main（可用 ${slug}/* 为该项目 Agent 授权）`
-      : '输入项目名称后自动生成 <project>/main 主房间';
+      ? (english ? `Creates the main room ${slug}/main.` : `将创建主房间 ${slug}/main。`)
+      : (english ? 'Enter a project name to preview its main room.' : '输入项目名称后即可预览主房间地址。');
   } else {
     const sub = $('newRoomSubInput').value.trim().toLowerCase();
     hint.textContent = sub
-      ? `房间地址：${state.newRoomParentSlug}/${sub}（继承项目自主度与主心骨设置）`
-      : `子房间将挂在 ${state.newRoomParentProject} 下，完成后可用结项归档回写 main`;
+      ? `${state.newRoomParentSlug}/${sub}`
+      : (english ? 'Archive the room when you finish and share a summary in the main room.' : '完成后可归档房间，并把摘要发回主房间。');
   }
 }
 
@@ -86,8 +135,8 @@ export function openNewProjectDialog() {
   state.newRoomParentSlug = '';
   $('newRoomForm').reset();
   $('newRoomErr').hidden = true;
-  $('newRoomTitle').textContent = '新建项目';
-  $('newRoomNameLabel').textContent = '项目名称';
+  $('newRoomTitle').textContent = english ? 'New project' : '新建项目';
+  $('newRoomNameLabel').textContent = english ? 'Project name' : '项目名称';
   $('newRoomNameLabel').setAttribute('for', 'newRoomInput');
   $('newRoomPrefixRow').hidden = true;
   $('newRoomInput').hidden = false;
@@ -106,8 +155,8 @@ export function openNewSubroomDialog(projSlug, projLabel = '') {
   state.newRoomParentProject = (projLabel || projSlug || cleanSlug).trim();
   $('newRoomForm').reset();
   $('newRoomErr').hidden = true;
-  $('newRoomTitle').textContent = `在 ${state.newRoomParentProject} 下新建子房间`;
-  $('newRoomNameLabel').textContent = '子房间名';
+  $('newRoomTitle').textContent = english ? `New room in ${state.newRoomParentProject}` : `在 ${state.newRoomParentProject} 下新建子房间`;
+  $('newRoomNameLabel').textContent = english ? 'Room name' : '子房间名';
   $('newRoomNameLabel').setAttribute('for', 'newRoomSubInput');
   $('newRoomPrefixTag').textContent = `${cleanSlug}/`;
   $('newRoomPrefixRow').hidden = false;
@@ -123,8 +172,8 @@ export function openNewSubroomDialog(projSlug, projLabel = '') {
 export function openClearRoomDialog() {
   if (!state.currentRoom) return;
   const label = formatRoomLabel(state.currentRoom, state.roomDetail?.project || '');
-  $('clearMsgsTitle').textContent = `管理房间 ${label}`;
-  $('clearMsgsDesc').innerHTML = `清理 <strong>${label}</strong> 的消息后无法恢复，但<strong>共享白板</strong>会完整保留。请选择操作：`;
+  $('clearMsgsTitle').textContent = english ? `Manage ${label}` : `管理房间 ${label}`;
+  $('clearMsgsDesc').textContent = english ? 'Clearing messages keeps the whiteboard. Deleting the room removes both. Neither action can be undone.' : '清空消息会保留白板，删除房间会同时移除白板。两种操作均无法撤销。';
   if (!$('clearMsgsDlg').open) $('clearMsgsDlg').showModal();
 }
 
@@ -135,8 +184,8 @@ export function openCloseRoomDialog() {
   const summaryItem = state.rooms.find(r => r.name === room);
   const parent = summaryItem?.parent || (sp && sp.slug !== 'main' ? `${sp.project}/main` : '');
   const label = formatRoomLabel(room, state.roomDetail.project || '');
-  $('closeRoomTitle').textContent = `结项并归档 ${label}`;
-  $('closeRoomDesc').textContent = '归档后该子房间变为只读并从活跃侧栏隐藏（零噪音），全部文字历史仍可通过 Ctrl+K 搜索并随时恢复。';
+  $('closeRoomTitle').textContent = english ? `Archive ${label}` : `归档 ${label}`;
+  $('closeRoomDesc').textContent = english ? 'This room will be read-only. You can still search its messages and reopen it later.' : '归档后房间变为只读，仍可搜索历史消息，也可以随时恢复。';
   $('closeRoomSummary').value = '';
   $('closeRoomErr').hidden = true;
   const sumWrap = $('closeRoomSummaryWrap');
@@ -161,9 +210,9 @@ export async function reopenRoom(name) {
     });
     applyRoomDetail(res.room || res);
     await hooks.catchUpOpenRoom?.(false);
-    toast(`已恢复活跃房间 ${formatRoomLabel(name)}`);
+    toast((english ? 'Reopened ' : '已恢复房间 ') + formatRoomLabel(name));
   } catch (err) {
-    toast(`恢复失败：${err.message}`);
+    toast((english ? 'Could not reopen the room. ' : '恢复失败，') + err.message);
   }
 }
 
@@ -191,11 +240,41 @@ function wireDialogs() {
     });
   });
 
+  $('imagePrev').onclick = () => stepImage(-1);
+  $('imageNext').onclick = () => stepImage(1);
+  $('zoomImage').onclick = () => setImageZoom(!$('imageViewport').classList.contains('zoomed'));
+  $('lightboxSelected').onchange = () => {
+    const {picker, id} = state.lightboxFile;
+    const box = picker.checkbox(id);
+    box.checked = $('lightboxSelected').checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  $('lightboxDlg').addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      $('lightboxDlg').close();
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      stepImage(e.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
+  $('lightboxDlg').addEventListener('close', () => {
+    imageRequest++;
+    setImageZoom(false);
+    state.lightboxFile = null;
+    $('lightboxImg').removeAttribute('src');
+  });
   $('lightboxDownloadBtn').addEventListener('click', () => {
     if (state.lightboxFile) triggerDownloadBlob(state.lightboxFile.blob, state.lightboxFile.filename);
   });
   $('previewDownloadBtn').addEventListener('click', () => {
     if (state.previewBlob) triggerDownloadBlob(state.previewBlob, state.previewFilename || 'file.txt');
+  });
+  $('previewDlg').addEventListener('close', () => {
+    state.previewBlob = null;
+    $('previewBody').textContent = '';
   });
 
   $('newRoomInput')?.addEventListener('input', updateNewRoomHint);
@@ -213,7 +292,7 @@ function wireDialogs() {
       const rawProj = $('newRoomInput').value.trim();
       const slug = projectSlug(rawProj);
       if (!slug) {
-        errEl.textContent = '请输入有效的项目名称（包含字母或数字）';
+        errEl.textContent = english ? 'Include a letter or number in the project name.' : '项目名需包含字母或数字。';
         errEl.hidden = false;
         return;
       }
@@ -222,7 +301,7 @@ function wireDialogs() {
     } else {
       const sub = $('newRoomSubInput').value.trim().toLowerCase();
       if (!sub || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(sub)) {
-        errEl.textContent = '子房间名仅支持小写字母、数字和 - _ .';
+        errEl.textContent = english ? 'Use lowercase letters, numbers and - _ . only.' : '子房间名仅支持小写字母、数字和 - _ .';
         errEl.hidden = false;
         return;
       }
@@ -239,7 +318,7 @@ function wireDialogs() {
       applyRoomDetail(created);
       $('newRoomDlg').close();
       await hooks.selectRoom?.(created.name || name);
-      toast(`已创建 ${formatRoomLabel(created.name || name, project)}`);
+      toast((english ? 'Created ' : '已创建 ') + formatRoomLabel(created.name || name, project));
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;
@@ -289,9 +368,9 @@ function wireDialogs() {
     if (!state.currentRoom) return;
     const room = state.currentRoom;
     const ok = await confirmDialog({
-      title: `清空全部消息 (${formatRoomLabel(room)})`,
-      body: '本房间的所有消息记录将被永久清空，共享白板会完整保留。',
-      confirmText: '清空全部消息',
+      title: english ? `Clear all messages in ${formatRoomLabel(room)}?` : `清空 ${formatRoomLabel(room)} 的全部消息？`,
+      body: english ? 'Messages will be permanently deleted. The whiteboard will stay intact.' : '本房间的所有消息将被永久清空，共享白板会完整保留。',
+      confirmText: english ? 'Clear messages' : '清空全部消息',
       danger: true
     });
     if (!ok) return;
@@ -308,9 +387,9 @@ function wireDialogs() {
     if (!state.currentRoom) return;
     const room = state.currentRoom;
     const ok = await confirmDialog({
-      title: `永久删除 ${formatRoomLabel(room)}`,
-      body: `将永久删除房间 ${formatRoomLabel(room)} 及其全部消息、白板与附件，且无法恢复。`,
-      confirmText: '永久删除',
+      title: english ? `Delete ${formatRoomLabel(room)}?` : `永久删除 ${formatRoomLabel(room)}？`,
+      body: english ? 'The room, its messages, whiteboard and attachments will be permanently deleted.' : '将永久删除房间及其全部消息、白板与附件，且无法恢复。',
+      confirmText: english ? 'Delete permanently' : '永久删除',
       danger: true
     });
     if (!ok) return;

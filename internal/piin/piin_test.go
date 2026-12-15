@@ -269,6 +269,7 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	}
 	for _, asset := range []struct{ path, wantCT string }{
 		{"/assets/app.css", "text/css"},
+		{"/assets/tokens.css", "text/css"},
 		{"/assets/app.js", "text/javascript"},
 		{"/assets/state.js", "text/javascript"},
 		{"/assets/store.js", "text/javascript"},

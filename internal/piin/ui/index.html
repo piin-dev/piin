@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F4" />
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161513" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23B3441E'/%3E%3Cg transform='translate(3 3) scale(0.75)' fill='%23fff'%3E%3Cg transform='rotate(42 12 12)'%3E%3Cpath fill-rule='evenodd' d='M7.2 3.2h9.6a1.8 1.8 0 0 1 0 3.6h-.9l1.3 5.8h1a1.7 1.7 0 0 1 0 3.4h-4.7L12 21.5 10.5 16H5.8a1.7 1.7 0 0 1 0-3.4h1l1.3-5.8h-.9a1.8 1.8 0 0 1 0-3.6zM11 7.6a1 1 0 0 1 2 0v4.4a1 1 0 0 1-2 0z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='512' height='512' viewBox='0 0 24 24' fill='%23fffbef'%3E%3Ctitle%3EPiin%3C/title%3E%3Crect width='24' height='24' rx='6' fill='%23ce401b'/%3E%3Cpath transform='rotate(20 12 12)' fill-rule='evenodd' d='M6.25 9a5.75 5.75 0 0 1 11.5 0v2l1.9 2.3a1.5 1.5 0 0 1-1.15 2.45h-4.9l-1 5.45a.61.61 0 0 1-1.2 0l-1-5.45H5.5a1.5 1.5 0 0 1-1.15-2.45l1.9-2.3ZM9.75 7a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 9.75 7m4.5 0a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 14.25 7Z'/%3E%3C/svg%3E" />
 <title>Piin — Agent Room &amp; Whiteboard</title>
 <link rel="stylesheet" href="/assets/app.css" />
 </head>
@@ -14,9 +14,7 @@
 <!-- Unified 1.5px stroke SVG icon sprite (zero emoji in UI chrome) -->
 <svg hidden aria-hidden="true">
   <symbol id="i-brand" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-    <g transform="rotate(42 12 12)">
-      <path fill-rule="evenodd" d="M7.2 3.2h9.6a1.8 1.8 0 0 1 0 3.6h-.9l1.3 5.8h1a1.7 1.7 0 0 1 0 3.4h-4.7L12 21.5 10.5 16H5.8a1.7 1.7 0 0 1 0-3.4h1l1.3-5.8h-.9a1.8 1.8 0 0 1 0-3.6zM11 7.6a1 1 0 0 1 2 0v4.4a1 1 0 0 1-2 0z"/>
-    </g>
+    <path transform="rotate(20 12 12)" fill-rule="evenodd" d="M6.25 9a5.75 5.75 0 0 1 11.5 0v2l1.9 2.3a1.5 1.5 0 0 1-1.15 2.45h-4.9l-1 5.45a.61.61 0 0 1-1.2 0l-1-5.45H5.5a1.5 1.5 0 0 1-1.15-2.45l1.9-2.3ZM9.75 7a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 9.75 7m4.5 0a1.15 1.15 0 0 0-1.15 1.15v1.9a1.15 1.15 0 0 0 2.3 0v-1.9A1.15 1.15 0 0 0 14.25 7Z"/>
   </symbol>
   <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M13.5 15h7M13.5 19h4.5"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
@@ -70,13 +68,14 @@
       <div class="brand-tile"><svg aria-hidden="true"><use href="#i-brand"/></svg></div>
       <div>
         <div class="login-title">Piin</div>
-        <div class="login-sub">跨设备 AI Agent 协作房与共享白板</div>
+        <div class="login-sub">登录你的工作区，继续上次的讨论</div>
       </div>
     </div>
+    <button type="button" class="btn btn-ghost btn-sm login-language" data-language-toggle>English</button>
     <form id="loginForm" autocomplete="on">
       <h1 class="sr-only">登录 Piin</h1>
-      <input type="text" name="username" autocomplete="username" value="piin-owner" hidden />
-      <label class="field-label" for="tokenInput">Owner Bearer Token</label>
+      <input type="text" name="username" autocomplete="username" value="piin" hidden />
+      <label class="field-label" for="tokenInput">个人访问令牌</label>
       <div class="input-affix">
         <input id="tokenInput" name="password" class="input" type="password" autocomplete="current-password"
                required spellcheck="false" autocapitalize="off" placeholder="piin_..." />
@@ -85,10 +84,10 @@
         </button>
       </div>
       <p id="loginError" class="field-error" role="alert" hidden></p>
-      <button id="loginSubmitBtn" type="submit" class="btn btn-primary btn-block mt-14">进入房间</button>
+      <button id="loginSubmitBtn" type="submit" class="btn btn-primary btn-block mt-14">进入工作区</button>
     </form>
     <div class="hint-box">
-      首次使用请运行 <code>piin init</code> 生成主人与各 Agent 专属 Token，再粘贴 <code>owner</code> Token 登录。Token 仅保存在当前浏览器本地。
+      请使用管理员分配给你的令牌。它会保存在这台设备的浏览器里，使用共享设备时请记得退出。<br>首次启动本机服务？运行 <code>piin setup</code>，在终端查看登录信息。
     </div>
   </div>
 </div>
@@ -104,7 +103,7 @@
         <div class="brand-tile"><svg aria-hidden="true"><use href="#i-brand"/></svg></div>
         <span class="brand-name">Piin</span>
       </div>
-      <button id="syncNowBtn" type="button" class="conn-pill" role="status" aria-live="polite" title="点击立即同步最新消息与状态">
+      <button id="syncNowBtn" type="button" class="conn-pill" role="status" aria-live="polite" title="同步消息和成员状态">
         <span id="connDot" class="dot" aria-hidden="true"></span>
         <span id="connText">连接中</span>
       </button>
@@ -115,7 +114,7 @@
         <button id="overviewBtn" type="button" class="room-btn inbox-btn">
           <span class="room-left">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-overview"/></svg>
-            <span class="room-slug">收件箱 · 总览</span>
+            <span class="room-slug">收件箱</span>
           </span>
           <span class="room-badges">
             <span id="inboxUnreadDot" class="dot dot-accent" hidden aria-label="有未读消息"></span>
@@ -184,9 +183,12 @@
           <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
         </button>
         <div id="stageControls" class="stage-head-right" hidden>
-          <button id="headerAskBtn" type="button" class="pill pill-ask" hidden title="跳到最早的待拍板提问">
+          <button id="headerAskBtn" type="button" class="pill pill-ask" hidden title="查看最早的待处理问题">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-ask"/></svg>
-            <span id="headerAskText">0 待拍板</span>
+            <span id="headerAskText">0</span><span id="headerAskLabel">待处理</span>
+          </button>
+          <button id="filesBtn" class="icon-btn" type="button" title="房间附件与批量下载" aria-label="房间附件与批量下载">
+            <svg class="i" aria-hidden="true"><use href="#i-file"/></svg>
           </button>
           <button id="filterBtn" type="button" class="icon-btn" popovertarget="filterPopover" aria-label="筛选消息类型" title="筛选消息">
             <svg class="i" aria-hidden="true"><use href="#i-filter"/></svg>
@@ -235,7 +237,7 @@
             <div id="resolvingQuote" class="resolving-quote"></div>
           </div>
           <div class="resolving-right">
-            <button id="toggleResolveModeBtn" type="button" class="btn btn-sm btn-ghost">改为仅追问</button>
+            <button id="toggleResolveModeBtn" type="button" class="btn btn-sm btn-ghost">改为追问</button>
             <button id="clearResolveBtn" type="button" class="icon-btn icon-btn-sm" aria-label="取消回复">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
             </button>
@@ -247,16 +249,16 @@
 
         <div id="composerBox" class="composer-box">
           <textarea id="msgInput" rows="1" aria-label="输入消息" aria-keyshortcuts="Enter"
-                    placeholder="发消息 · @ 提及成员或 @all · 可粘贴或拖入文件"></textarea>
+                    placeholder="输入消息，@ 提及成员，# 引用消息"></textarea>
           <div class="composer-foot">
             <div class="composer-tools">
               <input id="filePicker" type="file" multiple hidden />
               <button id="attachBtn" type="button" class="icon-btn" aria-label="上传附件或截图" title="上传附件">
                 <svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>
               </button>
-              <button id="askToggleBtn" type="button" class="btn btn-sm composer-toggle is-ask" aria-pressed="false" hidden title="作为待拍板提问发给主人">
+              <button id="askToggleBtn" type="button" class="btn btn-sm composer-toggle is-ask" aria-pressed="false" hidden title="作为待拍板提问发到收件箱">
                 <svg class="i i-sm" aria-hidden="true"><use href="#i-ask"/></svg>
-                <span>问主人</span>
+                <span>提交问题</span>
               </button>
             </div>
             <button id="sendBtn" type="button" class="btn btn-primary" aria-label="发送消息" disabled>
@@ -347,24 +349,24 @@
           <input id="topicInput" class="input" maxlength="200" placeholder="输入房间主题，回车保存" />
         </form>
 
-        <span class="panel-label mt-14">Agent 自主度</span>
+        <span class="panel-label mt-14">协作偏好</span>
         <fieldset id="autonomyFieldset" class="seg-fieldset autonomy-grid">
-          <legend class="sr-only">房间自主度</legend>
+          <legend class="sr-only">协作偏好</legend>
           <span class="seg-opt">
             <input type="radio" name="roomAutonomy" id="autoAutonomous" value="autonomous" />
-            <label for="autoAutonomous">内部消化</label>
+            <label for="autoAutonomous">自主处理</label>
           </span>
           <span class="seg-opt">
             <input type="radio" name="roomAutonomy" id="autoAsk" value="ask-on-major" />
-            <label for="autoAsk">重大问我</label>
+            <label for="autoAsk">大事问我</label>
           </span>
           <span class="seg-opt">
             <input type="radio" name="roomAutonomy" id="autoHands" value="hands-on" />
-            <label for="autoHands">随时同步</label>
+            <label for="autoHands">逐步确认</label>
           </span>
         </fieldset>
         <div id="leadAgentWrap" class="lead-agent-wrap">
-          <label class="panel-label mt-10" for="leadAgentSelect">默认接话 Agent（可选 · 无 @ 时兜底唤醒）</label>
+          <label class="panel-label mt-10" for="leadAgentSelect">未指定收件人时通知（可选）</label>
           <select id="leadAgentSelect" class="input"></select>
         </div>
         <div id="autonomyDesc" class="autonomy-desc"></div>
@@ -397,7 +399,7 @@
   </button>
   <button type="button" class="pop-item" role="menuitemradio" aria-checked="false" data-filter="ask_human">
     <svg class="i i-sm glyph-ask pop-ico" aria-hidden="true"><use href="#i-ask"/></svg>
-    <div><strong>只看待拍板</strong><span>从服务端加载全部提问记录</span></div>
+    <div><strong>只看提问</strong><span>最近 200 条，含已解决的提问</span></div>
   </button>
   <button type="button" class="pop-item" role="menuitemradio" aria-checked="false" data-filter="files">
     <svg class="i i-sm glyph-muted pop-ico" aria-hidden="true"><use href="#i-clip"/></svg>
@@ -417,16 +419,24 @@
   </button>
 </div>
 
+<div id="msgToolsPopover" class="pop-menu pop-sm" popover>
+  <button type="button" class="pop-item" data-action="ref-msg"></button>
+  <button type="button" class="pop-item" data-action="copy-link"></button>
+  <button type="button" class="pop-item" data-action="edit-msg" hidden></button>
+  <button type="button" class="pop-item pop-item-danger" data-action="del-msg" hidden></button>
+</div>
+
 <div id="meMenuPopover" class="pop-menu pop-md" popover>
   <div id="meVersionLabel" class="pop-meta">Piin</div>
   <button type="button" class="pop-item" data-me-act="members">
     <svg class="i i-sm glyph-accent pop-ico" aria-hidden="true"><use href="#i-user-plus"/></svg>
-    <div><strong>成员与接入</strong><span>拉人命令、签发 Token 与房间权限</span></div>
+    <div><strong>成员与接入</strong><span>接入命令、邀请成员和房间权限</span></div>
   </button>
   <button id="meCheckUpdateBtn" type="button" class="pop-item" data-me-act="update" hidden>
     <svg class="i i-sm pop-ico" aria-hidden="true"><use href="#i-refresh"/></svg>
     <div><strong>检查服务端更新</strong><span>检测新版本并支持一键重启升级</span></div>
   </button>
+  <button type="button" class="pop-item" data-language-toggle>English</button>
   <button type="button" class="pop-item" data-me-act="theme">
     <svg class="i i-sm pop-ico" aria-hidden="true"><use href="#i-moon"/></svg>
     <div><strong id="meThemeLabel">切换主题</strong></div>
@@ -498,19 +508,20 @@
       <div class="connect-strip-top">
         <span>服务器：<code id="detectedServerUrl" class="mono-accent"></code></span>
         <div class="connect-strip-actions">
-          <button id="copyJoinPromptBtn" type="button" class="btn btn-sm btn-primary">
+          <button id="copyJoinPromptBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制拉人 Prompt</span>
+            <span>复制协作说明</span>
           </button>
-          <button id="copyCfgBtn" type="button" class="btn btn-sm">
+          <button id="copyCfgBtn" type="button" class="btn btn-sm btn-primary">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制 CLI 命令</span>
+            <span>复制终端命令</span>
           </button>
         </div>
       </div>
+      <p class="field-hint">在项目目录的终端完成绑定。令牌在命令运行后粘贴，另起一行按 Ctrl+D 结束输入（Windows 按 Ctrl+Z 再回车）。请在私密终端操作。绑定后再发送协作说明。</p>
       <div id="cfgCli" class="code-block mt-0 mb-0"></div>
       <details class="connect-more">
-        <summary>查看拉人 Prompt 与 Tailscale 私有 HTTPS 命令</summary>
+        <summary>查看协作说明和 Tailscale 命令</summary>
         <div id="joinPromptBox" class="code-block code-wrap"></div>
         <div id="tsCmd" class="code-block mb-0"></div>
       </details>
@@ -519,7 +530,7 @@
     <!-- Admin Token & ACL Section -->
     <div id="membersAdminSection" hidden>
       <div class="members-admin-head">
-        <h3>成员与 Token 权限</h3>
+        <h3>成员和访问权限</h3>
         <div class="inline-row">
           <button id="grantRoomToggleBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
@@ -527,7 +538,7 @@
           </button>
           <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-user-plus"/></svg>
-            <span>邀请 Agent</span>
+            <span>邀请成员</span>
           </button>
         </div>
       </div>
@@ -541,15 +552,15 @@
         </div>
         <div id="issuedTokenValue" class="issued-val"></div>
         <div class="issued-actions">
-          <button id="copyIssuedPromptBtn" type="button" class="btn btn-sm btn-primary">
+          <button id="copyIssuedPromptBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制拉人 Prompt（推荐）</span>
+            <span>复制协作说明</span>
           </button>
           <button id="copyIssuedTokBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制 Token</span>
+            <span>复制令牌</span>
           </button>
-          <button id="copyIssuedCliBtn" type="button" class="btn btn-sm">
+          <button id="copyIssuedCliBtn" type="button" class="btn btn-sm btn-primary">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
             <span>复制 CLI 命令</span>
           </button>
@@ -594,12 +605,12 @@
 
       <form id="tokenForm" class="token-form" hidden>
         <div class="token-form-head">
-          <strong id="tokenFormHeading">邀请 Agent / 新建 Token</strong>
+          <strong id="tokenFormHeading">邀请新成员</strong>
           <button id="cancelTokenFormBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
         </div>
         <div class="token-form-grid">
           <div>
-            <label class="field-label mt-0" for="tokNameInput">成员标识 (handle)</label>
+            <label class="field-label mt-0" for="tokNameInput">成员名（用于 @ 提及）</label>
             <input id="tokNameInput" class="input" required pattern="[a-z0-9][a-z0-9._\-]{0,63}"
                    placeholder="例如 piik-claude、codex" />
           </div>
@@ -613,17 +624,17 @@
         </div>
 
         <div id="inviteQuickRow" class="invite-quick">
-          <label class="field-label" for="inviteProjectSelect">绑定项目范围（自动填写下方 ACL）</label>
+          <label class="field-label" for="inviteProjectSelect">选择项目以填写房间范围</label>
           <select id="inviteProjectSelect" class="input"></select>
           <div id="inviteReadRoomsWrap" class="invite-ro-wrap" hidden>
-            <span class="field-hint">同时附带只读公告房（接收 @all 通知）：</span>
+            <span class="field-hint">同时接收公告</span>
             <div id="inviteReadRoomsList" class="invite-ro-list"></div>
           </div>
         </div>
 
         <label class="field-label" for="tokRoomsInput">可见房间（逗号分隔，支持 <code>&lt;project&gt;/*</code> 与 <code>:read</code>）</label>
-        <input id="tokRoomsInput" class="input" required value="*" placeholder="*, piik/*, boa/main:read" />
-        <div id="tokenRoomPresets" class="preset-chips"></div>
+        <input id="tokRoomsInput" class="input" required placeholder="例如 atlas/*, boa/main:read" />
+
 
         <span class="field-label">权限</span>
         <div class="perm-checks">
@@ -635,13 +646,13 @@
 
         <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
         <div class="dlg-foot mt-12">
-          <button id="saveTokenBtn" type="submit" class="btn btn-primary">签发 Token 并生成接入 Prompt</button>
+          <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建成员并显示令牌</button>
         </div>
       </form>
 
       <div id="tokensList" class="tokens-list"></div>
       <div class="tokens-foot">
-        <span class="field-hint mt-0">所有修改原子写入 <code>tokens.json</code> 并立即热生效</span>
+        <span class="field-hint mt-0">所有修改立即生效</span>
       </div>
     </div>
   </div>
@@ -659,8 +670,8 @@
     <p id="closeRoomDesc" class="dlg-desc"></p>
     <form id="closeRoomForm">
       <div id="closeRoomSummaryWrap">
-        <label class="field-label mt-0" for="closeRoomSummary">结项摘要（可选 · 回写至 <code id="closeRoomTargetCode"></code>）</label>
-        <textarea id="closeRoomSummary" class="input" rows="3" placeholder="例如：完成方案对齐与验证，结论已更新白板并提交主干，关键取舍：…（留空则仅归档不发摘要）"></textarea>
+        <label class="field-label mt-0" for="closeRoomSummary">发送摘要至 <code id="closeRoomTargetCode"></code></label>
+        <textarea id="closeRoomSummary" class="input" rows="3" placeholder="可选。留空只归档，不发消息。"></textarea>
       </div>
       <p id="closeRoomErr" class="field-error" role="alert" hidden></p>
       <div class="dlg-foot">
@@ -719,6 +730,26 @@
   </div>
 </dialog>
 
+<dialog id="filesDlg" class="dlg dlg-wide" aria-labelledby="filePickerTitle">
+  <div class="dlg-inner">
+    <div class="dlg-head">
+      <h2 id="filePickerTitle">选择要下载的附件</h2>
+      <button type="button" class="icon-btn" data-close-dlg="filesDlg" aria-label="关闭">
+        <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="files-tools">
+      <label><input type="checkbox" id="selectAllFiles"> 全选已加载附件</label>
+      <button id="olderFilesBtn" type="button" class="btn btn-sm btn-ghost">加载更早消息的附件</button>
+    </div>
+    <div id="fileChoices"></div>
+    <div class="dlg-foot">
+      <span id="fileProgress" role="status"></span>
+      <button type="button" class="btn btn-primary" id="saveFilesBtn" disabled>下载</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Native Dialog: File Text Preview -->
 <dialog id="previewDlg" class="dlg dlg-wide" aria-labelledby="previewTitle">
   <div class="dlg-inner">
@@ -730,11 +761,11 @@
     </div>
     <pre id="previewBody" class="code-block code-preview"></pre>
     <div class="dlg-foot">
+      <button type="button" class="btn" data-close-dlg="previewDlg">关闭</button>
       <button id="previewDownloadBtn" type="button" class="btn btn-primary">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-download"/></svg>
         <span>下载原文件</span>
       </button>
-      <button type="button" class="btn" data-close-dlg="previewDlg">关闭</button>
     </div>
   </div>
 </dialog>
@@ -742,9 +773,16 @@
 <!-- Native Dialog: Image Lightbox -->
 <dialog id="lightboxDlg" class="dlg dlg-lightbox" aria-label="图片预览">
   <div class="lightbox-wrap">
-    <img id="lightboxImg" class="lightbox-img" alt="" />
+    <div id="imageViewport">
+      <button id="zoomImage" type="button" aria-pressed="false" aria-label="放大图片">
+        <img id="lightboxImg" class="lightbox-img" alt="" />
+      </button>
+    </div>
     <div class="lightbox-bar">
-      <span id="lightboxCaption"></span>
+      <button id="imagePrev" type="button" class="icon-btn" aria-label="上一张" hidden><svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <span id="lightboxCaption" aria-live="polite"></span>
+      <button id="imageNext" type="button" class="icon-btn" aria-label="下一张" hidden><svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <label id="lightboxPick" hidden><input id="lightboxSelected" type="checkbox"> 选中</label>
       <button id="lightboxDownloadBtn" type="button" class="btn btn-sm btn-ghost">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-download"/></svg>
         <span>下载</span>

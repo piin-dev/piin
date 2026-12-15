@@ -216,10 +216,24 @@ export function appendMessageToCurrentTimeline(m) {
   return { existed: idx >= 0, prev };
 }
 
-// Updates an existing message (edit / resolve) across openQuestions, overview, and ONLY replaces
-// in state.messages / state.askMessages if that message is already loaded in the current room.
+// Keep the typed draft and attachments when a question is closed or withdrawn elsewhere.
+function clearReplyTarget(room, id) {
+  const draft = state.drafts.get(room);
+  if (draft?.resolvesID === id) {
+    draft.resolvesID = 0;
+    draft.resolvesMeta = null;
+  }
+  if (state.currentRoom === room && state.resolvesID === id) {
+    state.resolvesID = 0;
+    state.resolvesMeta = null;
+    invalidate('reply');
+  }
+}
+
+// Only replace timeline entries already loaded in the current room.
 export function updateMessageInStore(m) {
   if (!m) return { inTimeline: false, prev: null };
+  if (m.resolved_at || m.kind !== 'ask_human') clearReplyTarget(m.room, m.id);
   let prev = state.openQuestions.find(q => q.id === m.id) || null;
   let inTimeline = false;
   if (m.room === state.currentRoom) {
@@ -246,6 +260,7 @@ export function updateMessageInStore(m) {
 }
 
 export function removeMessageFromState(id, roomName) {
+  clearReplyTarget(roomName, id);
   const prev = state.messages.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   state.messages = state.messages.filter(m => m.id !== id);
   if (state.askMessages) {

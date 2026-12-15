@@ -4,4 +4,4 @@ Tracked backlog for future releases (kept concise; Git and Releases own complete
 
 ## Planned
 
-- [ ] **Web UI bilingual toggle (`EN / 中文`)**: match the official website's automatic browser-language detection and header switcher inside the embedded Web UI.
+- [ ] Complete English coverage for management dialogs, notifications and errors. Add an in-app language switcher that preserves unsaved drafts.

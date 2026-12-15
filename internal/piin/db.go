@@ -261,7 +261,7 @@ func getRoomDetailTx(q queryRower, name string) (RoomDetail, error) {
 	return d, err
 }
 
-func getAttachmentTx(q queryRower, id string) (AttachmentMeta, error) {
+func (s *Store) getAttachmentTx(q queryRower, id string) (AttachmentMeta, error) {
 	var a AttachmentMeta
 	var expiredAt string
 	err := q.QueryRow(
@@ -275,11 +275,11 @@ func getAttachmentTx(q queryRower, id string) (AttachmentMeta, error) {
 		return AttachmentMeta{}, err
 	}
 	a.Expired = expiredAt != ""
-	a.IsImage = !a.Expired && IsSafeInlineImage(a.MIMEType)
+	s.classifyAttachment(&a)
 	return a, nil
 }
 
-func getMessageByIDTx(q queryRower, id int64) (Message, error) {
+func (s *Store) getMessageByIDTx(q queryRower, id int64) (Message, error) {
 	var m Message
 	var mentionsRaw, fileIDsRaw string
 	err := q.QueryRow(`
@@ -296,7 +296,7 @@ FROM messages WHERE id = ?
 	var fileIDs []string
 	_ = json.Unmarshal([]byte(fileIDsRaw), &fileIDs)
 	for _, fid := range fileIDs {
-		if att, err := getAttachmentTx(q, fid); err == nil {
+		if att, err := s.getAttachmentTx(q, fid); err == nil {
 			m.Attachments = append(m.Attachments, att)
 		}
 	}
@@ -304,10 +304,10 @@ FROM messages WHERE id = ?
 }
 
 func (s *Store) scanMessages(rows *sql.Rows, p *Principal) ([]Message, error) {
-	return scanMessagesWithDB(s.db, rows, p)
+	return s.scanMessagesWithDB(s.db, rows, p)
 }
 
-func scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, error) {
+func (s *Store) scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, error) {
 	out := make([]Message, 0)
 	var rawFileIDs [][]string
 	for rows.Next() {
@@ -333,7 +333,7 @@ func scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) ([]Message, 
 	}
 	for i, fids := range rawFileIDs {
 		for _, fid := range fids {
-			if att, err := getAttachmentTx(q, fid); err == nil {
+			if att, err := s.getAttachmentTx(q, fid); err == nil {
 				out[i].Attachments = append(out[i].Attachments, att)
 			}
 		}

@@ -101,7 +101,7 @@ LIMIT ?
 	if err != nil {
 		return ReadResult{}, err
 	}
-	msgs, err := scanMessagesWithDB(tx, rows, p)
+	msgs, err := s.scanMessagesWithDB(tx, rows, p)
 	_ = rows.Close()
 	if err != nil {
 		return ReadResult{}, err
@@ -295,7 +295,7 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 
 	attachments := make([]AttachmentMeta, 0, len(fileIDs))
 	for _, fid := range fileIDs {
-		att, err := getAttachmentTx(tx, fid)
+		att, err := s.getAttachmentTx(tx, fid)
 		if err != nil {
 			return Message{}, fmt.Errorf("%w: attachment %q not found", ErrInvalidInput, fid)
 		}
@@ -324,7 +324,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 
 	var resolvedMsg *Message
 	if in.ResolvesID > 0 {
-		updated, err := resolveMessageTx(tx, p, in.Room, in.ResolvesID, now)
+		updated, err := s.resolveMessageTx(tx, p, in.Room, in.ResolvesID, now)
 		if err != nil {
 			return Message{}, err
 		}
@@ -389,7 +389,7 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 		return Message{}, err
 	}
 
-	msg, err := getMessageByIDTx(tx, messageID)
+	msg, err := s.getMessageByIDTx(tx, messageID)
 	if err != nil {
 		return Message{}, err
 	}
@@ -420,7 +420,7 @@ func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *s
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	existing, err := getMessageByIDTx(tx, messageID)
+	existing, err := s.getMessageByIDTx(tx, messageID)
 	if err != nil {
 		return Message{}, err
 	}
@@ -474,7 +474,7 @@ func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *s
 		return Message{}, err
 	}
 
-	msg, err := getMessageByIDTx(tx, messageID)
+	msg, err := s.getMessageByIDTx(tx, messageID)
 	if err != nil {
 		return Message{}, err
 	}
@@ -621,7 +621,7 @@ LIMIT 100
 	return s.scanMessages(rows, p)
 }
 
-func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
+func (s *Store) resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, now string) (*Message, error) {
 	res, err := tx.Exec(
 		`UPDATE messages SET resolved_by = ?, resolved_at = ? WHERE id = ? AND room = ? AND kind = 'ask_human' AND resolved_at = ''`,
 		p.Name, now, messageID, room,
@@ -633,7 +633,7 @@ func resolveMessageTx(tx *sql.Tx, p *Principal, room string, messageID int64, no
 	if n == 0 {
 		return nil, nil
 	}
-	m, err := getMessageByIDTx(tx, messageID)
+	m, err := s.getMessageByIDTx(tx, messageID)
 	if err != nil {
 		return nil, err
 	}

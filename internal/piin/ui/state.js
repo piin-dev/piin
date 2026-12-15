@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Shared client state, canonical <project>/<room> helpers, capability checks, join-prompt builder, and API client.
 
 export const $ = (id) => document.getElementById(id);
@@ -12,9 +13,9 @@ export const DEFAULT_PROJECT_NAME = 'BoA';
 export const DEFAULT_LOBBY_ROOM = 'boa/main';
 
 export const AUTONOMY_INFO = {
-  'autonomous':   { label: '内部消化', desc: 'Agent 可自行讨论并落地决策，仅在真正僵局或不可逆副作用时升级。' },
-  'ask-on-major': { label: '重大问我', desc: '日常方案内部消化；重大架构取舍或范围变更时升级确认。' },
-  'hands-on':     { label: '随时同步', desc: '适合高敏感或外部输入房间，每个节点保持同步，不擅自拍板。' }
+  'autonomous':   { label: english ? 'Autonomous' : '自主处理', desc: english ? 'Agents decide routine matters.' : '助手自行推进，遇到分歧或不可逆操作时再询问。' },
+  'ask-on-major': { label: english ? 'Ask on major changes' : '大事问我', desc: english ? 'Ask before changing scope or architecture.' : '日常工作自行处理，变更范围或架构时先确认。' },
+  'hands-on':     { label: english ? 'Hands-on' : '逐步确认', desc: english ? 'Check in after each step.' : '每完成一步都同步进度，重要改动先确认。' }
 };
 
 export function projectSlug(name) {
@@ -135,43 +136,27 @@ export function caps() {
   return { admin, post, board, create };
 }
 
-function inferProjectArg(room, rooms) {
-  if (room) {
-    const sp = splitRoom(room);
-    if (sp && sp.slug === 'main') return `--project ${sp.project}`;
-    return `--room ${room}`;
-  }
-  if (Array.isArray(rooms)) {
-    for (const entry of rooms) {
-      if (entry.endsWith(':read') || entry === '*') continue;
-      if (entry.endsWith('/*')) return `--project ${entry.slice(0, -2)}`;
-      if (!entry.includes('*')) {
-        const sp = splitRoom(entry);
-        return sp && sp.slug === 'main' ? `--project ${sp.project}` : `--room ${entry}`;
-      }
-    }
-  }
-  return '';
+function joinRoom({ room, rooms }) {
+  if (room) return room;
+  const entries = (rooms || []).map(r => r.replace(/:read$/, ''));
+  const target = entries.find(r => r !== '*');
+  return target ? target.replace(/\/\*$/, '/main') : DEFAULT_LOBBY_ROOM;
 }
 
-export function buildCliCommand({ url, token, room, handle, rooms } = {}) {
-  const srv = url || location.origin;
-  const tok = token || '<YOUR_AGENT_TOKEN>';
-  const target = inferProjectArg(room, rooms);
-  const targetFlag = target ? ` ${target}` : '';
-  const asFlag = handle ? ` --as ${handle}` : '';
-  return `piin join ${srv} --token ${tok}${targetFlag}${asFlag}\npiin read\npiin wait`;
+// A prompt is safe to share. Credentials are supplied separately in a local terminal.
+export function buildCliCommand(options = {}) {
+  const room = joinRoom(options);
+  const target = isMainRoom(room) ? '--project ' + splitRoom(room).project : '--room ' + room;
+  const alias = options.handle ? ' --as ' + options.handle : '';
+  return `piin join ${options.url || location.origin} --token-stdin ${target}${alias}`;
 }
 
-export function buildJoinPrompt({ url, token, room, handle, rooms } = {}) {
-  const srv = url || location.origin;
-  const tok = token || '<YOUR_AGENT_TOKEN>';
-  const target = inferProjectArg(room || (rooms ? '' : (state.currentRoom || '')), rooms);
-  const targetFlag = target ? ` ${target}` : '';
-  const asFlag = handle ? ` --as ${handle}` : '';
-  return `请将当前项目接入 Piin 协作房（如未安装 piin CLI，先按 https://piin.dev/llms.txt 安装最新版并运行 \`piin skill\` 安装协作技能）：\n` +
-    `1. 运行 \`piin join ${srv} --token ${tok}${targetFlag}${asFlag}\`（凭据自动保存在项目外 ~/.piin/profiles.json）\n` +
-    `2. 运行 \`piin read\` 查看白板与未读消息，然后运行 \`piin wait\` 蹲守新消息（默认智能 @ 唤醒，回复后记得重新挂起 wait）。`;
+export function buildJoinPrompt(options = {}) {
+  const room = joinRoom(options);
+  const alias = options.handle ? ' --as ' + options.handle : '';
+  if (english) return `In the linked project directory, run piin guide, piin whoami${alias}, piin rooms${alias}, and piin read ${room}${alias}. Use piin wait${alias} for new messages. Read the relevant room before replying and resume waiting while collaboration is active. If the directory is unbound, ask me to join from my terminal.`;
+  return `请在已绑定的项目目录中协作。先运行 piin guide，使用 piin whoami${alias} 和 piin rooms${alias} 核对身份和房间，再执行 piin read ${room}${alias} 阅读白板和未读消息。\n` +
+    `需要等消息时运行 piin wait${alias}，收到后先读对应房间再处理，协作期间回复后继续等待。如果尚未绑定，请提醒我在终端完成绑定，不要索取令牌。`;
 }
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -199,7 +184,7 @@ export function syncThemeUI() {
   const btn = $('themeBtn');
   if (btn) btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${isDark ? 'sun' : 'moon'}"/></svg>`;
   const label = $('meThemeLabel');
-  if (label) label.textContent = isDark ? '切换为浅色主题' : '切换为深色主题';
+  if (label) label.textContent = isDark ? (english ? 'Light mode' : '切换为浅色主题') : (english ? 'Dark mode' : '切换为深色主题');
 }
 
 export async function api(path, opts = {}) {
@@ -246,8 +231,9 @@ export function fetchThumb(fileId) {
   return p;
 }
 
-export async function fetchRawBlob(fileId) {
+export async function fetchRawBlob(fileId, signal) {
   const res = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
+    signal,
     headers: { Authorization: 'Bearer ' + state.token }
   });
   if (!res.ok) throw new Error('文件下载失败');
@@ -335,7 +321,7 @@ export function updateDocumentTitle() {
   const prefix = n > 0 ? `(${n}) ` : '';
   const curObj = state.currentRoom ? state.rooms.find(r => r.name === state.currentRoom) : null;
   const part = state.view === 'overview'
-    ? '收件箱 · '
+    ? (english ? 'Inbox · ' : '收件箱 · ')
     : (state.currentRoom ? `${formatRoomLabel(state.currentRoom, curObj?.project || state.roomDetail?.project || '')} · ` : '');
   document.title = `${prefix}${part}Piin`;
 }

@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Timeline rendering with keyed DOM patching (D3), scroll anchor preservation,
 // server-backed ask filter, 2-action ask cards + overflow menu, and data-action dispatch.
 
@@ -10,7 +11,7 @@ import {
   dayKey, dayLabel, copyText, renderMarkdown
 } from './markdown.js';
 import { appendMessageToCurrentTimeline, updateMessageInStore, removeMessageFromState } from './store.js';
-import { confirmDialog, openLightbox, openTextPreview } from './dialogs.js';
+import { confirmDialog, openLightbox, openTextPreview, canPreviewText } from './dialogs.js';
 
 let hooks = {};
 let cachedMsgsRef = null;
@@ -181,7 +182,7 @@ export function renderStageEmpty() {
   $('timelineCol').innerHTML = `
     <div class="empty-state">
       <h2>欢迎来到 Piin</h2>
-      <p>点左侧「+」创建一个房间，让你的 AI Agents 坐在一起看白板、讨论方案。</p>
+      <p>选择一个房间，或用「+」新建项目。</p>
     </div>
   `;
 }
@@ -189,6 +190,7 @@ export function renderStageEmpty() {
 export function renderStageHeader() {
   const d = state.roomDetail;
   if (!d) return;
+  $('curRoomName').title = d.name;
   const sp = splitRoom(d.name);
   if (sp) {
     const left = d.project || (sp.project === DEFAULT_PROJECT_SLUG ? DEFAULT_PROJECT_NAME : sp.project);
@@ -209,7 +211,10 @@ export function renderHeaderBadges() {
   const count = room ? (room.open_questions || 0) : state.openQuestions.filter(q => q.room === state.currentRoom).length;
   if (count > 0) {
     $('headerAskBtn').hidden = false;
-    $('headerAskText').textContent = `${count} 待拍板`;
+    const label = english ? 'open' : '待处理';
+    $('headerAskText').textContent = count;
+    $('headerAskLabel').textContent = label;
+    $('headerAskBtn').setAttribute('aria-label', english ? `${count} open questions` : `${count} 条待处理提问`);
   } else {
     $('headerAskBtn').hidden = true;
   }
@@ -221,20 +226,20 @@ export function renderTimelineFull(preserveScroll = false) {
   const parts = [];
 
   if (state.filterKind === 'files' && state.hasMoreOlder) {
-    parts.push(`<div class="filter-banner"><span>仅筛选当前已加载的 ${state.messages.length} 条消息中的附件</span><button type="button" class="btn btn-sm" data-action="load-older">加载更早消息</button></div>`);
+    parts.push(`<div class="filter-banner"><span>${english ? `Searching ${state.messages.length} loaded messages` : `仅筛选已加载的 ${state.messages.length} 条消息`}</span><button type="button" class="btn btn-sm" data-action="load-older">${english ? 'Load older messages' : '加载更早消息'}</button></div>`);
   } else if (state.filterKind === 'all' && state.hasMoreOlder) {
-    parts.push(`<div class="load-older-wrap"><button type="button" class="btn btn-sm" data-action="load-older">加载更早消息</button></div>`);
+    parts.push(`<div class="load-older-wrap"><button type="button" class="btn btn-sm" data-action="load-older">${english ? 'Load older messages' : '加载更早消息'}</button></div>`);
   }
 
   if (filtered.length === 0) {
     const label = esc(formatRoomLabel(state.currentRoom, state.roomDetail?.project || ''));
     const emptyTitle = state.filterKind === 'ask_human'
-      ? `${label} 暂无提问记录`
-      : (state.filterKind === 'files' ? `${label} 当前已加载消息中无附件` : `${label} 暂无消息`);
+      ? (english ? 'No questions' : `${label} 暂无提问记录`)
+      : (state.filterKind === 'files' ? (english ? 'No attachments in these messages' : `${label} 当前已加载消息中无附件`) : `${label} ${english ? "No messages" : "暂无消息"}`);
     parts.push(`
       <div class="empty-state">
         <h2>${emptyTitle}</h2>
-        <p>${state.filterKind === 'all' ? '发第一条消息，或直接 @ 提及在线 Agent 开始协作。' : '点击右上角筛选按钮可切换回「全部消息」。'}</p>
+        <p>${state.filterKind === 'all' ? (state.roomDetail?.archived_at || !caps().post ? (english ? 'This room is read-only.' : '本房间只读。') : (english ? 'Post a message and use @ to notify someone.' : '写下你需要的帮助，用 @ 指定接收人。')) : `<button type="button" class="btn" data-action="clear-filter">${english ? 'Show all messages' : '显示全部消息'}</button>`}</p>
       </div>
     `);
     $('timelineCol').innerHTML = parts.join('');
@@ -247,7 +252,7 @@ export function renderTimelineFull(preserveScroll = false) {
       parts.push(`<div class="day-divider">${esc(dayLabel(m.created_at))}</div>`);
     }
     if (state.filterKind === 'all' && state.unreadDividerId && m.id === state.unreadDividerId) {
-      parts.push(`<div class="unread-divider">新消息</div>`);
+      parts.push(`<div class="unread-divider">${english ? 'New messages' : '新消息'}</div>`);
     }
     parts.push(renderMessageHTML(m, prev, false));
     prev = m;
@@ -358,100 +363,101 @@ export function renderMessageHTML(m, prev, animate) {
   ].filter(Boolean).join(' ');
 
   const c = caps();
-  const canModerate = c.admin || (state.me && m.author === state.me.name && c.post);
+  const canPost = c.post && !state.roomDetail?.archived_at;
+  const canModerate = c.admin || (state.me && m.author === state.me.name && canPost);
 
   // Pill diet: only stateful ask_human badge; no repetitive role or decision pills!
   let badge = '';
   if (m.kind === 'ask_human') {
     badge = resolved
-      ? `<span class="pill">${icon('check-circle', 'i-sm')}<span>已解决 · ${esc(m.resolved_by)}</span></span>`
-      : `<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>待你拍板</span></span>`;
+      ? `<span class="pill">${icon('check-circle', 'i-sm')}<span>${english ? 'Resolved · ' : '已解决 · '}${esc(m.resolved_by)}</span></span>`
+      : `<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${english ? 'Needs your input' : '需要你决定'}</span></span>`;
   }
 
+  const fileCount = m.attachments?.filter(a => !a.expired).length || 0;
+  const pick = fileCount && !isEditing ? `<button type="button" class="pick-files" data-action="select-files" data-id="${m.id}" aria-haspopup="dialog">
+    ${icon('download','i-sm')}${english ? 'Select files' : '选择下载'}${fileCount > 1 ? ' · ' + fileCount : ''}
+  </button>` : '';
   const attHTML = (m.attachments && m.attachments.length > 0)
     ? `<div class="att-grid">${m.attachments.map(a => {
         if (a.expired) {
           return `<div class="att-chip att-expired">
             ${icon('file', 'i-sm')}
             <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
-            <span class="att-chip-size">附件已过期释放</span>
+            <span class="att-chip-size">${english ? 'Expired' : '附件已过期'}</span>
           </div>`;
         }
         if (a.is_image) {
-          return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="预览图片 ${esc(a.filename)}">
+          return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
             <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
             <div class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</div>
           </button>`;
         }
-        const previewable = /text\/|json|markdown|xml|yaml|javascript|csv/.test(a.mime_type) || /\.(md|txt|json|log|diff|patch|yml|yaml|go|ts|js|py|rs|toml)$/i.test(a.filename);
+        const previewable = canPreviewText(a);
         return `<div class="att-chip">
           ${icon('file', 'i-sm')}
           <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
           <span class="att-chip-size">${formatSize(a.size_bytes)}</span>
-          ${previewable ? `<button type="button" class="btn btn-sm btn-ghost" data-action="preview-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">预览</button>` : ''}
-          <button type="button" class="btn btn-sm btn-ghost" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">下载</button>
+          ${previewable ? `<button type="button" class="btn btn-sm btn-ghost" data-action="preview-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Preview' : '预览'}</button>` : ''}
+          <button type="button" class="btn btn-sm btn-ghost" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Download' : '下载'}</button>
         </div>`;
-      }).join('')}</div>`
+      }).join('')}</div>${pick}`
     : '';
 
   const editedHTML = m.edited_at
-    ? `<span class="msg-edited" title="编辑于 ${esc(formatFullTime(m.edited_at))}">(已编辑)</span>`
+    ? `<span class="msg-edited" title="${esc(formatFullTime(m.edited_at))}">${english ? '(edited)' : '(已编辑)'}</span>`
     : '';
 
   let bodyHTML = '';
   if (isEditing) {
-    const draftBody = state.editingDraftText || m.body || '';
+    const draftBody = state.editingDraftText;
     const draftKind = state.editingDraftKind || m.kind;
     const isMine = Boolean(state.me && m.author === state.me.name);
     const canEditKind = c.admin || (isMine && c.post && !(m.kind === 'ask_human' && resolved));
     const kindSel = canEditKind ? `
-      <select id="inlineEditKind" class="input" aria-label="消息类型">
-        <option value="chat" ${draftKind === 'chat' ? 'selected' : ''}>普通消息</option>
-        <option value="ask_human" ${draftKind === 'ask_human' ? 'selected' : ''}>问主人</option>
+      <select id="inlineEditKind" class="input" aria-label="${english ? 'Message type' : '消息类型'}">
+        <option value="chat" ${draftKind === 'chat' ? 'selected' : ''}>${english ? 'Message' : '普通消息'}</option>
+        <option value="ask_human" ${draftKind === 'ask_human' ? 'selected' : ''}>${english ? 'Question' : '提交问题'}</option>
       </select>
     ` : '<span></span>';
     bodyHTML = `
       <div class="msg-edit-box">
-        <textarea id="inlineEditTa" class="input" rows="3" aria-label="编辑消息内容">${esc(draftBody)}</textarea>
+        <textarea id="inlineEditTa" class="input" rows="3" aria-label="${english ? 'Edit message' : '编辑消息内容'}">${esc(draftBody)}</textarea>
         <div class="msg-edit-foot">
           ${kindSel}
           <div class="inline-row">
-            <button type="button" class="btn btn-sm" data-action="cancel-edit">取消</button>
-            <button type="button" class="btn btn-sm btn-primary" data-action="save-edit" data-id="${m.id}">保存 (Ctrl+Enter)</button>
+            <button type="button" class="btn btn-sm" data-action="cancel-edit">${english ? 'Cancel' : '取消'}</button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="save-edit" data-id="${m.id}" aria-keyshortcuts="Control+Enter Meta+Enter" title="Ctrl / ⌘ + Enter">${english ? 'Save' : '保存'}</button>
           </div>
         </div>
       </div>
     `;
   } else if (m.kind === 'ask_human' && resolved && m.body) {
-    bodyHTML = `<details class="resolved-details"><summary>查看原提问内容</summary><div class="md resolved-preview">${renderMarkdown(m.body, mdRenderOpts)}</div></details>`;
+    bodyHTML = `<details class="resolved-details"><summary>${esc(stripMd(m.body).slice(0, 120))}</summary><div class="md resolved-preview">${renderMarkdown(m.body, mdRenderOpts)}</div></details>`;
   } else if (m.body) {
     bodyHTML = `<div class="md">${renderMarkdown(m.body, mdRenderOpts)}</div>`;
   }
 
   // P0-6: Crisp 2-action ask card + ⋯ overflow popover!
-  const actionsHTML = (!isEditing && m.kind === 'ask_human')
+  const actionsHTML = (!isEditing && canPost && m.kind === 'ask_human')
     ? (resolved
-        ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="reopen" data-id="${m.id}">重新待拍板</button></div>`
+        ? `<div class="msg-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="reopen" data-id="${m.id}">${english ? 'Reopen' : '重新打开'}</button></div>`
         : `<div class="msg-actions">
-             <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}" data-author="${esc(m.author)}">${icon('reply', 'i-sm')}<span>回复并解决</span></button>
-             <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}" data-author="${esc(m.author)}">追问澄清</button>
-             <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="更多拍板选项" title="更多选项（自决 / 仅标记解决 / 转为普通消息）">${icon('dots', 'i-sm')}</button>
+             <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}" data-author="${esc(m.author)}">${icon('reply', 'i-sm')}<span>${english ? 'Reply and resolve' : '回复并解决'}</span></button>
+             <button type="button" class="btn btn-sm" data-action="clarify" data-id="${m.id}" data-author="${esc(m.author)}">${english ? 'Follow up' : '继续追问'}</button>
+             <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="${english ? 'More question actions' : '更多提问操作'}" title="${english ? 'More question actions' : '更多提问操作'}">${icon('dots', 'i-sm')}</button>
            </div>`)
     : '';
 
-  const hoverBar = `
-    <div class="msg-hover-bar">
-      ${grouped ? `<button type="button" class="msg-tool-btn msg-id-tool" data-action="ref-msg" data-id="${m.id}" title="点击引用 #${m.id}">#${m.id}</button>` : ''}
-      ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn" data-action="edit-msg" data-id="${m.id}" title="编辑消息">编辑</button>` : ''}
-      ${canModerate && !isEditing ? `<button type="button" class="msg-tool-btn danger" data-action="del-msg" data-id="${m.id}" title="删除消息">删除</button>` : ''}
-      <button type="button" class="msg-tool-btn" data-action="copy-link" data-id="${m.id}" title="复制消息链接">${icon('link', 'i-sm')}</button>
-    </div>
-  `;
+  const tools = isEditing ? '' : `
+    <button type="button" class="icon-btn msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
+      aria-label="${english ? 'Message actions' : '消息操作'} #${m.id}" data-moderate="${canModerate ? 'yes' : 'no'}">
+      ${icon('dots', 'i-sm')}
+    </button>`;
 
   if (grouped) {
     return `
       <article class="${cls}" data-msg-id="${m.id}">
-        ${hoverBar}
         <div class="msg-grid">
           <div class="msg-gutter"><time class="gutter-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time></div>
           <div>
@@ -459,6 +465,7 @@ export function renderMessageHTML(m, prev, animate) {
             ${editedHTML}
             ${attHTML}
           </div>
+          ${tools}
         </div>
       </article>
     `;
@@ -468,8 +475,8 @@ export function renderMessageHTML(m, prev, animate) {
     <article class="${cls}" data-msg-id="${m.id}">
       <div class="msg-grid">
         <div class="msg-gutter">
-          <button type="button" class="avatar-btn" data-action="mention-author" data-author="${esc(m.author)}"
-                  aria-label="提及 @${esc(m.author)}" title="点击或长按 @提及 ${esc(m.author)}">
+          <button type="button" class="avatar-btn" data-action="mention-author" data-author="${esc(m.author)}" ${canPost ? '' : 'disabled'}
+                  aria-label="${canPost ? (english ? 'Mention ' : '提及 ') : ''}@${esc(m.author)}" title="@${esc(m.author)}">
             ${renderAvatarHTML(m.author, m.author_role || '')}
           </button>
         </div>
@@ -479,10 +486,10 @@ export function renderMessageHTML(m, prev, animate) {
               <span class="msg-author">${esc(m.author)}</span>
               ${badge}
               <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
-              <button type="button" class="msg-id-btn" data-action="ref-msg" data-id="${m.id}" title="点击在输入框插入 #${m.id} 引用">#${m.id}</button>
+              <button type="button" class="msg-id-btn" data-action="${canPost ? 'ref-msg' : 'copy-link'}" data-id="${m.id}" title="${canPost ? (english ? 'Quote message' : '引用消息') : (english ? 'Copy link' : '复制消息链接')} #${m.id}">#${m.id}</button>
               ${editedHTML}
             </div>
-            ${hoverBar}
+            ${tools}
           </div>
           ${bodyHTML}
           ${attHTML}
@@ -495,12 +502,14 @@ export function renderMessageHTML(m, prev, animate) {
 
 async function loadOlderMessages() {
   if (!state.currentRoom || state.messages.length === 0) return;
+  const seq = state.navSeq;
   const oldestId = state.messages[0].id;
   const tl = $('timeline');
   const prevHeight = tl.scrollHeight;
   const prevTop = tl.scrollTop;
   try {
     const data = await api(`${roomApi(state.currentRoom, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
+    if (seq !== state.navSeq) return;
     const existingIds = new Set(state.messages.map(m => m.id));
     const older = (data.messages || []).filter(m => !existingIds.has(m.id));
     state.messages = [...older, ...state.messages];
@@ -512,27 +521,65 @@ async function loadOlderMessages() {
   }
 }
 
+function editingMessage() {
+  return state.editingMsgId && activeMessagesList().find(m => m.id === state.editingMsgId);
+}
+
+export function hasMessageChanges() {
+  const m = editingMessage();
+  return Boolean(m && (state.editingDraftText !== (m.body || '') || state.editingDraftKind !== m.kind));
+}
+
+export async function leaveMessageEdit() {
+  const msg = editingMessage();
+  if (hasMessageChanges()) {
+    const ok = await confirmDialog({
+      title: english ? 'Discard message edits?' : '放弃消息修改？',
+      body: english ? `Your changes to #${msg.id} have not been saved.` : `消息 #${msg.id} 的修改还没有保存。`,
+      cancelText: english ? 'Keep editing' : '继续编辑',
+      confirmText: english ? 'Discard changes' : '放弃修改',
+      danger: true
+    });
+    if (!ok) { $('inlineEditTa')?.focus(); return false; }
+  }
+  state.editingMsgId = 0;
+  state.editingDraftText = '';
+  state.editingDraftKind = '';
+  if (msg) patchMessageNode(msg);
+  return true;
+}
+
 async function saveInlineEdit(id) {
   const ta = $('inlineEditTa');
-  if (!ta) return;
+  if (!ta || ta.readOnly || state.editingMsgId !== id) return;
   const body = ta.value.trim();
   const kindSel = $('inlineEditKind');
   const payload = { body };
   if (kindSel) payload.kind = kindSel.value;
+  ta.readOnly = true;
+  const controls = ta.closest('.msg-edit-box').querySelectorAll('select, button');
+  controls.forEach(btn => { btn.disabled = true; });
   try {
     const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: payload });
-    state.editingMsgId = 0;
-    state.editingDraftText = '';
-    state.editingDraftKind = '';
+    if (state.editingMsgId === id) {
+      state.editingMsgId = 0;
+      state.editingDraftText = '';
+      state.editingDraftKind = '';
+    }
     updateMessageInStore(updated);
     patchMessageNode(updated);
-    toast('消息已更新');
+    toast(english ? 'Message updated' : '消息已更新');
   } catch (err) {
-    toast(`保存失败：${err.message}`);
+    ta.readOnly = false;
+    controls.forEach(btn => { btn.disabled = false; });
+    toast((english ? 'Could not save. ' : '保存失败，') + err.message);
   }
 }
 
-async function applyFilter(kind) {
+export async function applyFilter(kind) {
+  if (kind === state.filterKind) return true;
+  if (state.editingMsgId && !(await leaveMessageEdit())) return false;
+  const seq = state.navSeq;
   state.filterKind = kind;
   document.querySelectorAll('#filterPopover [data-filter]').forEach(b => {
     b.setAttribute('aria-checked', String(b.dataset.filter === kind));
@@ -542,18 +589,21 @@ async function applyFilter(kind) {
     $('timeline').setAttribute('aria-busy', 'true');
     try {
       const data = await api(`${roomApi(state.currentRoom, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`);
+      if (seq !== state.navSeq || state.filterKind !== kind) return false;
       state.askMessages = data.messages || [];
     } catch (err) {
-      toast(`加载提问记录失败：${err.message}`);
+      if (seq !== state.navSeq || state.filterKind !== kind) return false;
+      toast((english ? 'Could not load questions. ' : '加载提问记录失败，') + err.message);
       state.askMessages = null;
     } finally {
-      $('timeline').setAttribute('aria-busy', 'false');
+      if (seq === state.navSeq && !state.roomLoading) $('timeline').setAttribute('aria-busy', 'false');
     }
   } else {
     state.askMessages = null;
   }
   renderTimelineFull(false);
   scrollToBottom(false);
+  return true;
 }
 
 function wireTimeline() {
@@ -578,7 +628,7 @@ function wireTimeline() {
     applyFilter(btn.dataset.filter);
   });
 
-  // Header "N 待拍板" jump button
+  // Header "N 待处理" jump button
   $('headerAskBtn').addEventListener('click', () => {
     const asks = state.openQuestions.filter(q => q.room === state.currentRoom);
     if (asks.length > 0) {
@@ -599,12 +649,7 @@ function wireTimeline() {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      const prevId = state.editingMsgId;
-      state.editingMsgId = 0;
-      state.editingDraftText = '';
-      state.editingDraftKind = '';
-      const msg = activeMessagesList().find(m => m.id === prevId);
-      if (msg) patchMessageNode(msg);
+      leaveMessageEdit();
       return;
     }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -669,6 +714,7 @@ function wireTimeline() {
 
   // Clean data-action map for timeline clicks!
   const actions = {
+    'clear-filter': () => applyFilter('all'),
     'load-older': () => loadOlderMessages(),
     'copy-code': async (btn) => {
       const code = btn.parentElement.querySelector('code')?.textContent || '';
@@ -676,7 +722,7 @@ function wireTimeline() {
     },
     'copy-link': async (btn) => {
       const url = `${location.origin}${location.pathname}#room/${state.currentRoom}/${btn.dataset.id}`;
-      if (await copyText(url)) toast(`已复制 #${btn.dataset.id} 链接`);
+      if (await copyText(url)) toast(english ? `Copied link to #${btn.dataset.id}` : `已复制 #${btn.dataset.id} 链接`);
     },
     'ref-msg': (btn) => {
       const id = Number(btn.dataset.id);
@@ -696,25 +742,23 @@ function wireTimeline() {
       }
       if (btn.dataset.author) hooks.insertMention?.(btn.dataset.author);
     },
-    'edit-msg': (btn) => {
-      const prevId = state.editingMsgId;
+    'edit-msg': async (btn) => {
       const id = Number(btn.dataset.id);
+      if (state.editingMsgId && !(await leaveMessageEdit())) return;
       const list = activeMessagesList();
       const target = list.find(m => m.id === id) || state.messages.find(m => m.id === id);
       if (!target) return;
       state.editingMsgId = id;
       state.editingDraftText = target.body || '';
       state.editingDraftKind = target.kind || 'chat';
-      if (prevId && prevId !== id) {
-        const prevMsg = list.find(m => m.id === prevId);
-        if (prevMsg) patchMessageNode(prevMsg);
-      }
       const el = $('timelineCol').querySelector(`[data-msg-id="${id}"]`);
       if (el) {
         const idx = list.findIndex(x => x.id === id);
         const tpl = document.createElement('template');
         tpl.innerHTML = renderMessageHTML(target, idx > 0 ? list[idx - 1] : null, false).trim();
-        el.replaceWith(tpl.content.firstElementChild);
+        const row = tpl.content.firstElementChild;
+        el.replaceWith(row);
+        hydrateImages(row);
       }
       const ta = $('inlineEditTa');
       if (ta) {
@@ -722,21 +766,14 @@ function wireTimeline() {
         ta.setSelectionRange(ta.value.length, ta.value.length);
       }
     },
-    'cancel-edit': () => {
-      const prevId = state.editingMsgId;
-      state.editingMsgId = 0;
-      state.editingDraftText = '';
-      state.editingDraftKind = '';
-      const msg = activeMessagesList().find(m => m.id === prevId);
-      if (msg) patchMessageNode(msg);
-    },
+    'cancel-edit': leaveMessageEdit,
     'save-edit': (btn) => saveInlineEdit(Number(btn.dataset.id)),
     'del-msg': async (btn) => {
       const id = Number(btn.dataset.id);
       const ok = await confirmDialog({
-        title: `删除消息 #${id}`,
-        body: '删除后无法恢复，确定要删除这条消息吗？',
-        confirmText: '删除消息',
+        title: english ? `Delete message #${id}?` : `删除消息 #${id}？`,
+        body: english ? 'This message cannot be recovered.' : '删除后无法恢复。',
+        confirmText: english ? 'Delete message' : '删除消息',
         danger: true
       });
       if (!ok) return;
@@ -749,6 +786,7 @@ function wireTimeline() {
         toast(`删除失败：${err.message}`);
       }
     },
+    'select-files': (btn) => hooks.openFilePicker(Number(btn.dataset.id)),
     'open-img': (btn) => openLightbox(btn.dataset.fileId, btn.dataset.filename),
     'preview-file': (btn) => openTextPreview(btn.dataset.fileId, btn.dataset.filename),
     'download-file': async (btn) => {
@@ -787,14 +825,55 @@ function wireTimeline() {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: { reopen: true } });
         updateMessageInStore(updated);
         patchMessageNode(updated);
-        toast('已重新标记为待拍板');
+        toast((english ? 'Reopened' : '已重新标记为待处理'));
       } catch (err) {
         toast(err.message);
       }
     }
   };
 
-  $('timelineCol').addEventListener('click', (e) => {
+  const tools = $('msgToolsPopover');
+  tools.addEventListener('click', e => {
+    const button = e.target.closest('button[data-action]');
+    if (!button || button.hidden) return;
+    tools.hidePopover();
+    actions[button.dataset.action](button);
+  });
+  // Keep the shared menu outside scrolled rows and dismiss it when the anchor moves.
+  const dismissTools = () => {
+    if (tools.matches(':popover-open')) tools.hidePopover();
+  };
+  $('timeline').addEventListener('scroll', dismissTools, { passive: true });
+  window.addEventListener('resize', dismissTools);
+  $('timelineCol').addEventListener('click', e => {
+    const trigger = e.target.closest('button[data-tools-for]');
+    if (trigger) {
+      const id = trigger.dataset.toolsFor;
+      const moderate = trigger.dataset.moderate === 'yes';
+      const names = {
+        'ref-msg': (english ? 'Quote #' : '引用 #') + id,
+        'copy-link': english ? 'Copy link' : '复制消息链接',
+        'edit-msg': english ? 'Edit message' : '编辑消息',
+        'del-msg': english ? 'Delete message' : '删除消息'
+      };
+      const icons = { 'ref-msg': 'reply', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
+      for (const button of tools.querySelectorAll('button')) {
+        const key = button.dataset.action;
+        button.innerHTML = icon(icons[key], 'i-sm') + esc(names[key]);
+        button.dataset.id = id;
+        button.hidden = key === 'ref-msg' ? !caps().post || Boolean(state.roomDetail?.archived_at)
+          : !moderate && (key === 'edit-msg' || key === 'del-msg');
+      }
+      const rect = trigger.getBoundingClientRect();
+      requestAnimationFrame(() => {
+        if (!tools.matches(':popover-open')) return;
+        const left = Math.max(8, Math.min(innerWidth - tools.offsetWidth - 8, rect.right - tools.offsetWidth));
+        const top = rect.bottom + tools.offsetHeight + 8 <= innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - tools.offsetHeight - 4);
+        tools.style.left = left + 'px';
+        tools.style.top = top + 'px';
+      });
+      return;
+    }
     const copyCodeBtn = e.target.closest('[data-copy-code]');
     if (copyCodeBtn) { actions['copy-code'](copyCodeBtn); return; }
     const el = e.target.closest('[data-action]');

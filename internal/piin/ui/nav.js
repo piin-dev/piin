@@ -1,3 +1,4 @@
+import { english } from './language.js';
 // Left navigation rail (BoA-first project hierarchy, # main pinned first) and unified single-box Ctrl/Cmd+K switcher & search.
 
 import {
@@ -31,7 +32,7 @@ function projectGroupKey(room, byName) {
 }
 
 function projectDisplayLabel(slugKey, roomsInGroup) {
-  if (!slugKey) return '通用';
+  if (!slugKey) return (english ? 'General' : '通用');
   if (slugKey === DEFAULT_PROJECT_SLUG) return DEFAULT_PROJECT_NAME;
   const mainRoom = roomsInGroup.find(r => isMainRoom(r.name) && (r.project || '').trim());
   if (mainRoom) return mainRoom.project.trim();
@@ -58,26 +59,11 @@ export function renderProjectPresets() {
       return a.label.localeCompare(b.label);
     });
 
-  const presets = $('tokenRoomPresets');
-  if (presets) {
-    const base = [{ pat: '*', label: '全部项目 (*)' }];
-    for (const p of projectEntries) {
-      if (p.slug === DEFAULT_PROJECT_SLUG) {
-        base.push({ pat: `${p.slug}/main:read`, label: `${p.label} 公告只读 (${p.slug}/main:read)` });
-      } else {
-        base.push({ pat: `${p.slug}/*, boa/main:read`, label: `${p.label} (${p.slug}/*)` });
-      }
-    }
-    setHTMLIfChanged(presets, base.map(b =>
-      `<button type="button" class="btn btn-sm btn-ghost" data-room-preset="${esc(b.pat)}">${esc(b.label)}</button>`
-    ).join(''));
-  }
-
   const projSel = $('inviteProjectSelect');
   if (projSel && document.activeElement !== projSel) {
     const cur = projSel.value;
-    const html = `<option value="">全部项目 (*) 或手动填写</option>` +
-      projectEntries.map(p => `<option value="${esc(p.slug)}">${esc(p.label)} (${esc(p.slug)}/*)</option>`).join('');
+    const html = `<option value="">${english ? 'Choose rooms manually' : '手动填写房间范围'}</option>` +
+      projectEntries.map(p => `<option value="${esc(p.slug)}">${esc(p.label)} (${esc(p.slug)}/*)</option>`).join('') + `<option value="*">${english ? 'All projects (*)' : '所有项目（*）'}</option>`;
     setHTMLIfChanged(projSel, html);
     if (cur) projSel.value = cur;
   }
@@ -134,12 +120,12 @@ export function renderNav() {
     const badges = [];
     const srBits = [];
     if (r.read_only && !r.archived_at) {
-      badges.push(`<span class="pill pill-xs">只读</span>`);
+      badges.push(`<span class="pill pill-xs">${english ? 'Read only' : '只读'}</span>`);
       srBits.push('只读');
     }
     if (r.open_questions > 0) {
       badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
-      srBits.push(`${r.open_questions} 个待拍板`);
+      srBits.push(`${r.open_questions} 个待处理`);
     }
     if (r.unread_count > 0 && !isCurrent) {
       badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
@@ -226,7 +212,7 @@ export function renderNav() {
         .join('');
       roomsHTML += `
         <details class="archived-drawer" ${(wasArchivedOpen || viewingArchived) ? 'open' : ''}>
-          <summary><svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg><span>已归档 · ${archivedRooms.length}</span></summary>
+          <summary><svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg><span>${english ? 'Archived · ' : '已归档 · '}${archivedRooms.length}</span></summary>
           <div class="room-group-list">${archItems}</div>
         </details>
       `;
@@ -262,10 +248,15 @@ function rankedRooms(q) {
     });
 }
 
+function canSearch(q) {
+  return q.length >= 2 || /\p{Script=Han}/u.test(q);
+}
+
 function scheduleQuickSearch() {
   clearTimeout(searchTimer);
   const q = $('qsInput').value.trim();
-  if (q.length < 2) {
+  const seq = ++searchSeq;
+  if (!canSearch(q)) {
     state.qsSearchHits = [];
     state.qsSearchBusy = false;
     renderQuickSwitcher();
@@ -273,7 +264,6 @@ function scheduleQuickSearch() {
   }
   state.qsSearchBusy = true;
   renderQuickSwitcher();
-  const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     try {
       const data = await api(`/api/search?q=${encodeURIComponent(q)}&limit=12`);
@@ -297,7 +287,7 @@ export function renderQuickSwitcher() {
   for (const r of rankedRooms(q)) {
     items.push({ type: 'room', room: r });
   }
-  if (q.length >= 2) {
+  if (canSearch(q)) {
     for (const m of state.qsSearchHits.slice(0, 8)) {
       items.push({ type: 'msg', msg: m });
     }
@@ -307,8 +297,8 @@ export function renderQuickSwitcher() {
   let html = '';
   if (items.length === 0) {
     const emptyText = state.qsSearchBusy
-      ? '正在搜索历史消息…'
-      : (q.length >= 2 ? '没有匹配的房间或消息' : '暂无房间');
+      ? (english ? 'Searching messages…' : '正在搜索历史消息…')
+      : (canSearch(q) ? (english ? 'No matching rooms or messages' : '没有匹配的房间或消息') : (english ? 'No rooms yet' : '暂无房间'));
     html = `<div class="qs-empty">${emptyText}</div>`;
   } else {
     let addedMsgHeader = false;
@@ -319,7 +309,7 @@ export function renderQuickSwitcher() {
           <button type="button" class="qs-item" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
               <strong>${esc(formatRoomLabel(r.name, r.project || ''))}</strong>
-              ${r.archived_at ? `<span class="pill pill-xs">已归档</span>` : ''}
+              ${r.archived_at ? `<span class="pill pill-xs">${english ? 'Archived' : '已归档'}</span>` : ''}
               ${r.topic ? `<span class="qs-sub">${esc(r.topic)}</span>` : ''}
             </span>
             <span class="room-badges">
@@ -331,21 +321,21 @@ export function renderQuickSwitcher() {
       }
       const m = it.msg;
       const head = !addedMsgHeader
-        ? (addedMsgHeader = true, `<div class="qs-sec-head">匹配消息</div>`)
+        ? (addedMsgHeader = true, `<div class="qs-sec-head">${english ? 'Messages' : '匹配消息'}</div>`)
         : '';
       return `${head}
         <button type="button" class="qs-item qs-item-msg" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-jump-room="${esc(m.room)}" data-qs-jump-msg="${m.id}">
           <span class="qs-item-main">
             <span class="qs-msg-meta">
               <strong>${esc(formatRoomLabel(m.room))}</strong> · ${esc(m.author)} · ${formatTime(m.created_at)}
-              ${m.kind === 'ask_human' ? `<span class="pill pill-ask pill-xs">提问</span>` : ''}
+              ${m.kind === 'ask_human' ? `<span class="pill pill-ask pill-xs">${english ? 'Question' : '提问'}</span>` : ''}
             </span>
             <span class="qs-msg-body">${esc(stripMd(m.body))}</span>
           </span>
         </button>
       `;
     }).join('');
-    if (q.length >= 2 && state.qsSearchBusy && !addedMsgHeader) {
+    if (canSearch(q) && state.qsSearchBusy && !addedMsgHeader) {
       html += `<div class="qs-sec-head">正在搜索消息…</div>`;
     }
   }
