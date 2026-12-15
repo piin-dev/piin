@@ -24,14 +24,14 @@ export function renderUpdateBanner(upd) {
     banner.hidden = true;
     return;
   }
-  $('updateLink').textContent = `新版本 v${upd.latest} 可用 ↗`;
+  $('updateLink').textContent = english ? `v${upd.latest} available ↗` : `新版本 v${upd.latest} 可用 ↗`;
   $('updateLink').href = upd.url || 'https://github.com/piin-dev/piin/releases/latest';
   const applyBtn = $('applyUpdateBtn');
   const copyBtn = $('copyUpdateCmdBtn');
   if (applyBtn) {
     applyBtn.hidden = !upd.can_self_update;
     applyBtn.disabled = false;
-    applyBtn.textContent = '一键更新并重启';
+    applyBtn.textContent = english ? 'Update & restart' : '一键更新并重启';
   }
   if (copyBtn) {
     copyBtn.hidden = Boolean(upd.can_self_update);
@@ -65,11 +65,9 @@ function memberDevices(member) {
             <div class="device-date">${method} · ${esc(when)} · ${esc(d.id.slice(-6))}</div>
           </div>
           <div class="device-actions">
-            ${d.method === 'token_web' ? '' : `<button type="button" class="btn btn-sm" data-device-wake="${esc(d.id)}">${english ? 'Test wake' : '测试唤醒'}</button>`}
             ${current ? '' : `<button type="button" class="btn btn-sm btn-danger-ghost" data-device-remove="${esc(d.id)}" ${last ? 'disabled' : ''}>${english ? 'Remove' : '移除设备'}</button>`}
           </div>
         </div>
-        <div class="wake-result" role="status"></div>
       </div>`;
     }).join('')}
     ${last ? `<p class="field-hint">${english ? 'To remove the last device, add another device or generate a manual token first.' : '这是唯一的登录方式。移除前请先接入另一台设备或生成手动令牌。'}</p>` : ''}
@@ -86,41 +84,6 @@ async function handleDeviceAction(e, details) {
     const cmd = buildCliCommand({room, handle:name});
     const ok = await copyText(cmd);
     toast(ok ? (english ? 'Command copied. Check the code after running it.' : '命令已复制，运行后请核对设备码。') : (english ? 'Copy failed' : '复制失败'));
-    return;
-  }
-  const wake = e.target.closest('[data-device-wake]');
-  if (wake) {
-    const result = wake.closest('.device-entry').querySelector('.wake-result');
-    const labels = english ? {
-      offline: 'No listener on this device. Run piin wake run in the bound project.',
-      busy: 'Listener busy. Try again shortly.',
-      queued: 'Codex queued the reminder. Check the session for a response.',
-      resume_unconfirmed: 'Reminder queued. Could not confirm session resume.',
-      failed: 'Delivery failed. Check the Codex session on this device.',
-      unconfirmed: 'No receipt yet. Check the device before retrying.'
-    } : {
-      offline: '未检测到唤醒监听。请在该设备的项目目录执行 piin wake run。',
-      busy: '监听器正忙，请稍后重试。',
-      queued: '提醒已进入 Codex 队列，可在对应会话查看响应。',
-      resume_unconfirmed: '提醒已排队，尚未确认会话恢复。',
-      failed: '投递失败，请检查这台设备上的 Codex 会话。',
-      unconfirmed: '尚未收到回执，请先检查设备再重试。'
-    };
-    wake.disabled = true;
-    result.textContent = english ? 'Waiting for the device…' : '等待设备回执…';
-    try {
-      const path = `/api/admin/tokens/${encodeURIComponent(name)}/devices/${encodeURIComponent(wake.dataset.deviceWake)}/wake-test`;
-      const {status, demo} = await api(path, {method:'POST', signal:AbortSignal.timeout(20000)});
-      if (demo) {
-        result.textContent = status === 'queued'
-          ? (english ? 'Demo only. Simulated queue receipt.' : '演示中模拟了队列接收，未实际投递。')
-          : (english ? 'Demo only. Simulated offline device.' : '此示例设备处于离线状态。');
-      } else {
-        result.textContent = labels[status] || labels.unconfirmed;
-      }
-    } catch {
-      result.textContent = labels.unconfirmed;
-    } finally { wake.disabled = false; }
     return;
   }
   const btn = e.target.closest('[data-device-remove]');
@@ -156,7 +119,7 @@ export function renderTokensList() {
   if (!el) return;
   const list = state.adminTokens || [];
   if (list.length === 0) {
-    el.innerHTML = `<div class="nav-empty">暂无已配置的 Token。</div>`;
+    el.innerHTML = `<div class="nav-empty">${english ? 'No members configured yet.' : '暂无已配置的 Token。'}</div>`;
     return;
   }
   const expanded = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.devices));
@@ -232,13 +195,13 @@ export function renderGrantMembersList() {
   const prevChecked = new Set(Array.from(wrap.querySelectorAll('input[name="grantPrincipal"]:checked')).map(c => c.value));
   const list = (state.adminTokens || []).filter(t => !(t.rooms || []).includes('*'));
   if (list.length === 0) {
-    wrap.innerHTML = `<div class="grant-empty">当前所有成员均拥有全局 <code>*</code> 权限，无需按房批量授权。</div>`;
+    wrap.innerHTML = `<div class="grant-empty">${english ? 'Every member already has global <code>*</code> access; no per-room grant needed.' : '当前所有成员均拥有全局 <code>*</code> 权限，无需按房批量授权。'}</div>`;
     return;
   }
   const describeCur = (rooms) => {
     if (!targetRoom) return '';
-    if (rooms.includes(`${targetRoom}:read`)) return '只读';
-    if (rooms.includes(targetRoom)) return '读写';
+    if (rooms.includes(`${targetRoom}:read`)) return english ? 'Read' : '只读';
+    if (rooms.includes(targetRoom)) return english ? 'Write' : '读写';
     return '';
   };
   wrap.innerHTML = list.map(t => {
@@ -345,7 +308,7 @@ export async function loadAdminTokens() {
     renderTokensList();
     renderGrantMembersList();
   } catch (err) {
-    toast(`加载成员列表失败：${err.message}`);
+    toast(english ? `Failed to load members: ${err.message}` : `加载成员列表失败：${err.message}`);
   }
 }
 
@@ -356,19 +319,19 @@ export async function checkForUpdates(interactive = true) {
     const res = await api('/api/admin/update/check', { method: 'POST' });
     if (res.up_to_date) {
       renderUpdateBanner(null);
-      if (interactive) toast(`当前已是最新版本 v${res.current}`);
+      if (interactive) toast(english ? `Already up to date (v${res.current})` : `当前已是最新版本 v${res.current}`);
     } else if (res.update) {
       localStorage.removeItem('piin_dismissed_update');
       const upd = { ...res.update, can_self_update: res.can_self_update, mode: res.mode, command_hint: res.command_hint };
       renderUpdateBanner(upd);
       if (interactive) {
         toast(res.can_self_update
-          ? `发现新版本 v${res.update.latest}，可点左下角「一键更新并重启」`
-          : `发现新版本 v${res.update.latest}（${res.command_hint || '运行 piin update'}）`);
+          ? (english ? `v${res.update.latest} available — click "Update & restart" in the sidebar` : `发现新版本 v${res.update.latest}，可点左下角「一键更新并重启」`)
+          : (english ? `v${res.update.latest} available (${res.command_hint || 'run piin update'})` : `发现新版本 v${res.update.latest}（${res.command_hint || '运行 piin update'}）`));
       }
     }
   } catch (err) {
-    if (interactive) toast(`检查更新失败：${err.message}`);
+    if (interactive) toast(english ? `Update check failed: ${err.message}` : `检查更新失败：${err.message}`);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -378,27 +341,29 @@ async function applySelfUpdate() {
   const btn = $('applyUpdateBtn');
   const latest = state.updateInfo?.latest || '';
   const ok = await confirmDialog({
-    title: `更新服务器到 v${latest || '最新版'}？`,
-    body: '服务端将自动下载官方二进制、校验 SHA-256 并平滑重启，页面将在几秒内自动重连。',
-    confirmText: '一键更新并重启'
+    title: english ? `Update server to v${latest || 'latest'}?` : `更新服务器到 v${latest || '最新版'}？`,
+    body: english ? 'The server will download the official binary, verify SHA-256, and restart smoothly. This page will reconnect automatically.' : '服务端将自动下载官方二进制、校验 SHA-256 并平滑重启，页面将在几秒内自动重连。',
+    confirmText: english ? 'Update & restart' : '一键更新并重启'
   });
   if (!ok) return;
   btn.disabled = true;
-  btn.textContent = '正在下载校验…';
+  btn.textContent = english ? 'Downloading & verifying…' : '正在下载校验…';
   try {
     const res = await api('/api/admin/update', { method: 'POST' });
     if (!res.updated) {
-      toast(`当前已是最新版本 v${res.current}`);
+      toast(english ? `Already up to date (v${res.current})` : `当前已是最新版本 v${res.current}`);
       renderUpdateBanner(null);
       return;
     }
-    btn.textContent = res.restarting ? '已安装，正在重启…' : '已安装，请重启服务';
-    toast(res.restarting ? `已升级到 v${res.latest}，服务正在平滑重启…` : `已升级到 v${res.latest}，请重启 Piin 进程`);
+    btn.textContent = res.restarting ? (english ? 'Installed, restarting…' : '已安装，正在重启…') : (english ? 'Installed — restart server' : '已安装，请重启服务');
+    toast(res.restarting
+      ? (english ? `Updated to v${res.latest}. Restarting…` : `已升级到 v${res.latest}，服务正在平滑重启…`)
+      : (english ? `Updated to v${res.latest}. Restart the Piin service to apply.` : `已升级到 v${res.latest}，请重启 Piin 进程`));
     if (res.restarting) {
       const deadline = Date.now() + 25000;
       const poll = async () => {
         if (Date.now() > deadline) {
-          toast('服务仍在重启，请稍后手动刷新页面');
+          toast(english ? 'Still restarting — refresh in a moment.' : '服务仍在重启，请稍后手动刷新页面');
           return;
         }
         try {
@@ -417,8 +382,8 @@ async function applySelfUpdate() {
     }
   } catch (err) {
     btn.disabled = false;
-    btn.textContent = '一键更新并重启';
-    toast(`自动更新失败：${err.message}`);
+    btn.textContent = english ? 'Update & restart' : '一键更新并重启';
+    toast(english ? `Update failed: ${err.message}` : `自动更新失败：${err.message}`);
   }
 }
 
@@ -475,7 +440,7 @@ function wireAdmin() {
     const mode = $('grantModeSelect').value;
     const principals = Array.from($('grantMembersChecks').querySelectorAll('input[name="grantPrincipal"]:checked')).map(cb => cb.value);
     if (principals.length === 0) {
-      errEl.textContent = '请至少勾选一个成员';
+      errEl.textContent = english ? 'Select at least one member.' : '请至少勾选一个成员';
       errEl.hidden = false;
       return;
     }
@@ -487,8 +452,10 @@ function wireAdmin() {
       renderTokensList();
       renderGrantMembersList();
       if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
-      const modeText = mode === 'read' ? '只读' : (mode === 'write' ? '读写' : '移除');
-      toast(`已为 ${res.updated} 个成员应用 ${room}（${modeText}）授权`);
+      const modeText = english
+        ? (mode === 'read' ? 'read only' : (mode === 'write' ? 'read/write' : 'removed'))
+        : (mode === 'read' ? '只读' : (mode === 'write' ? '读写' : '移除'));
+      toast(english ? `Updated ${room} (${modeText}) for ${res.updated} member(s)` : `已为 ${res.updated} 个成员应用 ${room}（${modeText}）授权`);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;
@@ -516,12 +483,12 @@ function wireAdmin() {
     const rooms = $('tokRoomsInput').value.split(',').map(s => s.trim()).filter(Boolean);
     const perms = Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(cb => cb.value);
     if (rooms.length === 0) {
-      errEl.textContent = '可见房间不能为空（例如 * 或 piik/*）';
+      errEl.textContent = english ? 'Rooms cannot be empty (e.g. * or atlas/*).' : '可见房间不能为空（例如 * 或 piik/*）';
       errEl.hidden = false;
       return;
     }
     if (perms.length === 0) {
-      errEl.textContent = '请至少勾选一项权限';
+      errEl.textContent = english ? 'Select at least one permission.' : '请至少勾选一项权限';
       errEl.hidden = false;
       return;
     }
@@ -534,7 +501,7 @@ function wireAdmin() {
           method: 'PATCH',
           json: { role, rooms, perms }
         });
-        toast(`已更新 ${state.tokenEditName} 的权限`);
+        toast(english ? `Updated access for @${state.tokenEditName}` : `已更新 ${state.tokenEditName} 的权限`);
       } else {
         const res = await api('/api/admin/tokens', {
           method: 'POST',
@@ -614,9 +581,9 @@ function wireAdmin() {
         if (state.issuedToken?.principal?.name === name) clearIssuedToken();
         await loadAdminTokens();
         if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
-        toast(`已吊销 ${name}`);
+        toast(english ? `Revoked @${name}` : `已吊销 ${name}`);
       } catch (err) {
-        toast(`吊销失败：${err.message}`);
+        toast(english ? `Revoke failed: ${err.message}` : `吊销失败：${err.message}`);
       }
     }
   });
@@ -645,6 +612,6 @@ function wireAdmin() {
   $('applyUpdateBtn').addEventListener('click', applySelfUpdate);
   $('copyUpdateCmdBtn').addEventListener('click', async () => {
     const cmd = state.updateInfo?.command_hint || 'piin update';
-    if (await copyText(cmd)) toast(`已复制升级命令：${cmd}`);
+    if (await copyText(cmd)) toast(english ? `Copied update command: ${cmd}` : `已复制升级命令：${cmd}`);
   });
 }

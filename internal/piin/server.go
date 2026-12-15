@@ -27,7 +27,6 @@ type api struct {
 	uiSub            fs.FS
 	indexBytes       []byte
 	joinBroker       *joinBroker
-	wakeTests        wakeTests
 	updateInProgress atomic.Bool
 }
 
@@ -92,8 +91,6 @@ func newAPIHandler(store *Store, auth *Authenticator, opts HTTPHandlerOptions) (
 
 	// Live wait (CLI/bots) & SSE stream (Web UI/bots)
 	mux.HandleFunc("GET /api/wait", a.requireAuth(a.handleWait))
-	mux.HandleFunc("POST /api/wake-test/ack", a.requireAuth(a.handleWakeAck))
-	mux.HandleFunc("POST /api/admin/tokens/{name}/devices/{device_id}/wake-test", a.requireAdmin(a.handleWakeTest))
 	mux.HandleFunc("GET /api/events", a.requireAuth(a.handleEvents))
 
 	// Device-approval join requests (in-memory, zero DB migration, Cache-Control: no-store)

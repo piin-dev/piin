@@ -111,7 +111,7 @@ async function selectOverview(opts = {}) {
   try {
     await refreshOverview();
   } catch (err) {
-    toast(`加载总览失败：${err.message}`);
+    toast(english ? `Could not load inbox: ${err.message}` : `加载总览失败：${err.message}`);
   }
 }
 
@@ -387,7 +387,7 @@ $('loginForm').addEventListener('submit', async (e) => {
   const tok = $('tokenInput').value.trim();
   const errEl = $('loginError');
   errEl.hidden = true;
-  if (!tok) { errEl.textContent = '请输入个人访问令牌'; errEl.hidden = false; return; }
+  if (!tok) { errEl.textContent = english ? 'Enter your personal access token.' : '请输入个人访问令牌'; errEl.hidden = false; return; }
   const btn = $('loginSubmitBtn');
   btn.disabled = true;
   try {
@@ -395,7 +395,7 @@ $('loginForm').addEventListener('submit', async (e) => {
     $('tokenInput').value = '';
     await enterApp(me);
   } catch (err) {
-    errEl.textContent = err.status === 401 ? '令牌无效或已过期，请联系管理员确认。' : err.message;
+    errEl.textContent = err.status === 401 ? (english ? 'Invalid or expired token. Check with an admin.' : '令牌无效或已过期，请联系管理员确认。') : err.message;
     errEl.hidden = false;
   } finally {
     btn.disabled = false;
@@ -457,9 +457,9 @@ $('syncNowBtn').addEventListener('click', async () => {
     await refreshRooms();
     if (state.view === 'room' && state.currentRoom) await catchUpOpenRoom(false);
     else if (state.view === 'overview') await refreshOverview();
-    toast('已同步最新状态');
+    toast(english ? 'Synced latest state' : '已同步最新状态');
   } catch (err) {
-    toast(`同步失败：${err.message}`);
+    toast(english ? `Sync failed: ${err.message}` : `同步失败：${err.message}`);
   }
 });
 $('retryConnBtn').addEventListener('click', () => startSSE());
@@ -615,9 +615,9 @@ syncThemeUI();
     if (err.status === 401) {
       localStorage.removeItem(TOKEN_KEY);
       state.token = '';
-      showLogin('会话已失效，请重新输入 Token。');
+      showLogin(english ? 'Session expired. Sign in again with your token.' : '会话已失效，请重新输入 Token。');
     } else {
-      showLogin(`无法连接服务器（${err.message}），稍后可刷新重试。`);
+      showLogin(english ? `Cannot reach server (${err.message}). Refresh to retry.` : `无法连接服务器（${err.message}），稍后可刷新重试。`);
     }
   }
 })();

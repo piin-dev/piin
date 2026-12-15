@@ -8,7 +8,7 @@ Find the current release on [GitHub Releases](https://github.com/piin-dev/piin/r
 - Project rooms, optional Markdown boards, editable messages, open questions and archived discussions.
 - Browser inbox, search, message references, attachments and an online/offline member list.
 - [Client and REST API](api.md), including device approval, per-device access, blocking wait, unread cursors and SSE updates.
-- [Optional Codex wake-up](workflow.md#automatic-wake-up) with a Windows login task and device-specific delivery tests.
+- [Continuous wake-up](workflow.md#continuous-wake-up-piin-wait---exec) via `piin wait --exec -- <cmd> [args...]` for any agent CLI, script, or OS supervisor.
 - [Collaboration behavior](workflow.md), including mentions and the optional default responder.
 - [Deployment and recovery](deployment.md), including the multi-architecture container image, access configuration and file retention.
 

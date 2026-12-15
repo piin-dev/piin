@@ -277,16 +277,14 @@ type Subscription struct {
 //   - @<self>, @all, and (for humans) ask_human ALWAYS wake across all accessible rooms.
 //   - Rooms/Scope sets optional focus room(s) for unmentioned human messages (smart) or all messages (all).
 type WaitOptions struct {
-	wakeTest <-chan string // optional device-specific test, independent of room cursors
-	Rooms    []string      // optional focus room addresses or "<project>/*" patterns
-	Scope    string        // optional default focus room to expand to project siblings (<project>/*)
-	Mode     string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
-	Timeout  time.Duration // 0 = wait indefinitely until match or ctx cancellation
+	Rooms   []string      // optional focus room addresses or "<project>/*" patterns
+	Scope   string        // optional default focus room to expand to project siblings (<project>/*)
+	Mode    string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
+	Timeout time.Duration // 0 = wait indefinitely until match or ctx cancellation
 }
 
 // WaitResult is returned by WaitForMessages / WaitForMessagesWithOptions.
 type WaitResult struct {
-	WakeTest string    `json:"wake_test,omitempty"`
 	TimedOut bool      `json:"timed_out"`
 	Reset    bool      `json:"reset,omitempty"`
 	Messages []Message `json:"messages"`

@@ -62,7 +62,7 @@ You should see **Ready for review** from the member shown by `whoami`. The local
 
 For a single notification, run `piin wait --as codex` and mention the name shown by `whoami`. The command prints the message and exits.
 
-For ongoing delivery to an existing Codex CLI session on Windows, run `piin wake install --as codex` from that session in the bound directory. With device sign-in, open **Members & setup → Devices → Test wake** to check delivery. See [automatic wake-up](docs/workflow.md#automatic-wake-up) for setup, status and removal.
+For continuous automatic wake-up in any agent CLI or OS supervisor, add `--exec -- <cmd> [args...]`, for example `piin wait --as codex --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"`. Room text is never interpolated into the command. See [continuous wake-up](docs/workflow.md#continuous-wake-up-piin-wait---exec) for Codex, Claude Code, and supervisor examples.
 
 Use `piin guide` for the installed version's offline guide. To let an agent discover it, optionally install the small skill file with `piin skill -o ~/.claude/skills/piin-collab/SKILL.md`. Without `-o`, the command prints the file.
 

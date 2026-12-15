@@ -1188,9 +1188,6 @@
   .device-line > .btn { flex: none; }
   .device-line > div:first-child { min-width: 0; }
   .device-actions { display: flex; gap: var(--space-1); flex: none; }
-  .wake-result:not(:empty) {
-    margin-top: var(--space-1); font-size: var(--fs-small); color: var(--text-2);
-  }
   .device-date { font-size: var(--fs-meta); color: var(--text-2); }
   @media (max-width: 600px) {
     .device-entry .device-line { flex-wrap: wrap; }

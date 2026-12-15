@@ -661,8 +661,6 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 				return res, nil
 			}
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
-		case id := <-opts.wakeTest:
-			return WaitResult{WakeTest: id, Messages: []Message{}}, nil
 		case <-timerC:
 			return WaitResult{TimedOut: true, Messages: []Message{}}, nil
 		case ev := <-sub.Events:

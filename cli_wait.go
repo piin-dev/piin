@@ -10,7 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,6 +23,54 @@ import (
 
 	"github.com/piin-dev/piin/internal/piin"
 )
+
+// waitExecRunner invokes the callback command for `piin wait --exec -- <cmd> [args...]`.
+// Swappable in unit tests without spawning real external processes.
+var (
+	waitExecRunner    = runWaitExecCommand
+	waitExecRetryBase = time.Second
+)
+
+// runWaitExecCommand runs bin with literal argv (no shell interpolation, zero untrusted message text).
+// On Windows, .cmd/.bat shims (e.g. npm-installed CLIs) are invoked via PowerShell JSON splatting so
+// Unicode arguments and spaces survive intact without cmd.exe quoting corruption.
+func runWaitExecCommand(ctx context.Context, bin string, args []string, extraEnv []string) error {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		if ext := strings.ToLower(filepath.Ext(bin)); ext == ".cmd" || ext == ".bat" {
+			data, err := json.Marshal(args)
+			if err != nil {
+				return err
+			}
+			cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+				`$a = @(ConvertFrom-Json -InputObject $env:PIIN_EXEC_ARGS); & $env:PIIN_EXEC_BIN @a; exit $LASTEXITCODE`)
+			cmd.Env = append(append(os.Environ(), "PIIN_EXEC_BIN="+bin, "PIIN_EXEC_ARGS="+string(data)), extraEnv...)
+		}
+	}
+	if cmd == nil {
+		cmd = exec.CommandContext(ctx, bin, args...)
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.WaitDelay = time.Second
+	return cmd.Run()
+}
+
+// waitEventEnv exposes only validated room slugs and count (never untrusted message bodies or authors).
+func waitEventEnv(msgs []piin.Message) []string {
+	rooms := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		if piin.ValidRoomName(m.Room) && !slices.Contains(rooms, m.Room) {
+			rooms = append(rooms, m.Room)
+		}
+	}
+	slices.Sort(rooms)
+	return []string{
+		"PIIN_EVENT_ROOMS=" + strings.Join(rooms, ","),
+		"PIIN_EVENT_COUNT=" + strconv.Itoa(len(msgs)),
+	}
+}
 
 // runCheckCmd performs a fast passive unread check designed for harness hooks (e.g. UserPromptSubmit).
 // With --quiet, emits 0 bytes when idle. Agents ignore open ask_human counts (only humans triage asks).
@@ -115,7 +168,22 @@ func runCheckCmd(args []string) error {
 }
 
 // runWaitCmd blocks on the server-owned /api/wait endpoint until a matching new message arrives.
+// With --exec -- <cmd> [args...], stays running and invokes the command reliably on each wake.
 func runWaitCmd(args []string) error {
+	ctx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSig()
+	return runWaitWithContext(ctx, args)
+}
+
+func runWaitWithContext(parentCtx context.Context, args []string) error {
+	before, after := args, []string(nil)
+	hasSep := false
+	if idx := slices.Index(args, "--"); idx >= 0 {
+		before = args[:idx]
+		after = args[idx+1:]
+		hasSep = true
+	}
+
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
@@ -123,11 +191,33 @@ func runWaitCmd(args []string) error {
 	mentionOnly := fs.Bool("mention-only", false, "wake strictly on @self, @all, or (for humans) ask_human across all accessible rooms")
 	allMessages := fs.Bool("all-messages", false, "wake on every peer message in focused room(s) (plus global @self/@all)")
 	timeoutSec := fs.Int("timeout", 0, "max seconds to wait (0 = wait indefinitely; exits 124 on timeout)")
-	if err := parseFlagsFlexible(fs, args); err != nil {
+	execMode := fs.Bool("exec", false, "stay running and invoke the command after -- on every wake")
+	if err := parseFlagsFlexible(fs, before); err != nil {
 		return err
 	}
 	if *mentionOnly && *allMessages {
 		return errors.New("cannot combine --mention-only and --all-messages")
+	}
+
+	var execBin string
+	var execArgs []string
+	var posRooms []string
+	posRooms = append(posRooms, fs.Args()...)
+	if *execMode {
+		if *timeoutSec > 0 {
+			return errors.New("cannot combine --exec with --timeout")
+		}
+		if len(after) == 0 {
+			return errors.New("--exec requires a command after -- (example: piin wait --exec -- <cmd> [args...])")
+		}
+		var err error
+		execBin, err = exec.LookPath(after[0])
+		if err != nil {
+			return fmt.Errorf("exec command %q not found: %w", after[0], err)
+		}
+		execArgs = after[1:]
+	} else if hasSep {
+		posRooms = append(posRooms, after...)
 	}
 
 	cli, err := cf.resolve("")
@@ -136,14 +226,13 @@ func runWaitCmd(args []string) error {
 	}
 
 	var explicit []string
-	for _, a := range fs.Args() {
+	for _, a := range posRooms {
 		if norm := expandLocalRoomArg(cli.Room, a); norm != "" {
 			explicit = append(explicit, norm)
 		}
 	}
 
-	ctx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stopSig()
+	ctx := parentCtx
 	var deadline time.Time
 	if *timeoutSec > 0 {
 		deadline = time.Now().Add(time.Duration(*timeoutSec) * time.Second)
@@ -174,6 +263,14 @@ func runWaitCmd(args []string) error {
 			return nil
 		}
 
+		// In --exec daemon mode, refresh local profile on each wait so credential rotation needs no restart.
+		if *execMode {
+			if refreshed, rErr := cf.resolve(""); rErr == nil {
+				cli = refreshed
+			}
+			cli.SilentHints = true
+		}
+
 		q := url.Values{}
 		if *timeoutSec > 0 {
 			rem := int(time.Until(deadline).Seconds())
@@ -201,6 +298,10 @@ func runWaitCmd(args []string) error {
 
 		status, raw, upgradedVer, err := readWaitWithWatchdog(ctx, cli, "/api/wait?"+q.Encode())
 		if upgradedVer != "" {
+			if *execMode {
+				fmt.Fprintf(os.Stderr, "[Piin] Server upgraded to v%s (local CLI is v%s); continuing to listen.\n", upgradedVer, piin.ServerVersion)
+				continue
+			}
 			if cf.asJSON {
 				return printJSONValue(map[string]any{
 					"server_upgraded": true,
@@ -263,6 +364,29 @@ func runWaitCmd(args []string) error {
 			continue
 		}
 		timedOut := res.TimedOut || len(res.Messages) == 0
+		if *execMode {
+			if timedOut {
+				continue
+			}
+			extraEnv := waitEventEnv(res.Messages)
+			retryDelay := waitExecRetryBase
+			for ctx.Err() == nil {
+				if err := waitExecRunner(ctx, execBin, execArgs, extraEnv); err == nil {
+					break
+				} else if ctx.Err() != nil {
+					return nil
+				} else {
+					fmt.Fprintf(os.Stderr, "[Piin] --exec failed (%v); retrying in %s\n", err, retryDelay)
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(retryDelay):
+						retryDelay = min(retryDelay*2, 30*time.Second)
+					}
+				}
+			}
+			continue
+		}
 		if cf.asJSON {
 			if err := printRawJSON(trimmed); err != nil {
 				return err
