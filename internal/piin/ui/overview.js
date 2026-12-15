@@ -279,7 +279,10 @@ export function renderOverview() {
       <summary class="ov-h">${english ? 'Recent images · ' : '最近截图 · '}${shots.length} <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
       <div class="ov-shots">${shots.map(a => `
         <button type="button" class="att-img-btn" data-open-img="${esc(a.id)}" data-filename="${esc(a.filename)}">
-          <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+          <span class="att-img-frame" data-img-state="loading">
+            <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+            <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
+          </span>
           <div class="att-img-cap">${esc(formatRoomLabel(a.room))} · ${esc(a.filename)}</div>
         </button>
       `).join('')}</div>

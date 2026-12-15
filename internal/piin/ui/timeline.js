@@ -141,14 +141,41 @@ function restoreScrollAnchor(anchor) {
   if (typeof anchor.scrollTop === 'number') tl.scrollTop = anchor.scrollTop;
 }
 
+function setImgState(img, next) {
+  const frame = img.closest('[data-img-state]');
+  if (!frame) return;
+  frame.dataset.imgState = next;
+  const label = frame.querySelector('.att-img-state-label');
+  if (label) {
+    label.textContent = next === 'error' ? (english ? 'Failed to load' : '加载失败') : '';
+  }
+}
+
 export function hydrateImages(root) {
   if (!root) return;
   root.querySelectorAll('img[data-auth-img]').forEach(img => {
     if (img.dataset.hydrated) return;
     img.dataset.hydrated = '1';
+    setImgState(img, 'loading');
     fetchThumb(img.dataset.authImg)
-      .then(({ url }) => { img.src = url; })
-      .catch(() => { img.alt = '图片加载失败'; });
+      .then(({ url }) => {
+        if (!img.isConnected) return;
+        const done = () => { if (img.isConnected) setImgState(img, 'loaded'); };
+        const fail = () => {
+          if (!img.isConnected) return;
+          img.alt = english ? 'Image failed to load' : '图片加载失败';
+          setImgState(img, 'error');
+        };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', fail, { once: true });
+        img.src = url;
+        if (img.complete && img.naturalWidth > 0) done();
+      })
+      .catch(() => {
+        if (!img.isConnected) return;
+        img.alt = english ? 'Image failed to load' : '图片加载失败';
+        setImgState(img, 'error');
+      });
   });
 }
 
@@ -389,7 +416,10 @@ export function renderMessageHTML(m, prev, animate) {
         }
         if (a.is_image) {
           return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
-            <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+            <span class="att-img-frame" data-img-state="loading">
+              <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+              <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
+            </span>
             <div class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</div>
           </button>`;
         }

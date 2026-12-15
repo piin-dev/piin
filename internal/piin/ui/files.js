@@ -18,8 +18,18 @@ export function initFilePicker() {
       if (!isIntersecting || !target.isConnected) continue;
       visible.unobserve(target);
       fetchThumb(target.dataset.preview).then(({url}) => {
-        if (target.isConnected) target.src = url;
-      }).catch(() => target.remove());
+        if (!target.isConnected) return;
+        const box = target.closest('[data-img-state]');
+        const done = () => { if (target.isConnected && box) box.dataset.imgState = 'loaded'; };
+        const fail = () => { if (target.isConnected && box) box.dataset.imgState = 'error'; };
+        target.addEventListener('load', done, { once: true });
+        target.addEventListener('error', fail, { once: true });
+        target.src = url;
+        if (target.complete && target.naturalWidth > 0) done();
+      }).catch(() => {
+        const box = target.closest('[data-img-state]');
+        if (box) box.dataset.imgState = 'error';
+      });
     }
   }, {root: list});
 
@@ -34,7 +44,7 @@ export function initFilePicker() {
         rows.push(`<div class="file-choice">
           <label>
             <input type="checkbox" value="${id}" ${m.id === initialId ? 'checked' : ''}>
-            ${file.is_image ? `<img class="file-thumb" data-preview="${id}" alt="">` : icon('file')}
+            ${file.is_image ? `<span class="file-thumb-box" data-img-state="loading"><img class="file-thumb" data-preview="${id}" alt="">${icon('image')}</span>` : icon('file')}
             <span>${esc(file.filename)}<small>${formatSize(file.size_bytes)}</small></span>
           </label>
           ${preview ? `<button type="button" class="btn btn-sm btn-ghost" data-view="${id}" aria-label="${english ? 'Preview' : '预览'} ${esc(file.filename)}">${english ? 'Preview' : '预览'}</button>` : ''}
