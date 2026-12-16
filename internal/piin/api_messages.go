@@ -90,21 +90,23 @@ func (a *api) handleMarkRead(w http.ResponseWriter, r *http.Request, p *Principa
 func (a *api) handlePostMessage(w http.ResponseWriter, r *http.Request, p *Principal) {
 	room := a.roomParam(r)
 	var req struct {
-		Body       string   `json:"body"`
-		Kind       string   `json:"kind"`
-		FileIDs    []string `json:"file_ids"`
-		ResolvesID int64    `json:"resolves_id"`
+		Body        string   `json:"body"`
+		Kind        string   `json:"kind"`
+		FileIDs     []string `json:"file_ids"`
+		ResolvesID  int64    `json:"resolves_id"`
+		ClientMsgID string   `json:"client_msg_id"`
 	}
 	if err := decodeJSONBody(r, &req, MaxMessageBytes+8192); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	msg, err := a.store.postMessage(p, PostInput{
-		Room:       room,
-		Body:       req.Body,
-		Kind:       req.Kind,
-		FileIDs:    req.FileIDs,
-		ResolvesID: req.ResolvesID,
+		Room:        room,
+		Body:        req.Body,
+		Kind:        req.Kind,
+		FileIDs:     req.FileIDs,
+		ResolvesID:  req.ResolvesID,
+		ClientMsgID: req.ClientMsgID,
 	}, a.auth.ListRoomMembers)
 	if err != nil {
 		handleStoreError(w, err)

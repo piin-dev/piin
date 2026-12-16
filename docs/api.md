@@ -39,7 +39,7 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `DELETE /api/rooms/{project}/{room}` | *(admin)* Permanently delete a room, its messages, and its disk attachments immediately |
 | `GET /api/rooms/{project}/{room}/messages` | Supports `?latest=1&limit=50`, `?before_id=N&limit=50`, `?since_id=N&limit=50`, `?kind=chat\|ask_human`, `?advance=true\|false`; returns `board_changed`, ACL-scoped `members` (`status`, persisted `last_seen`, `read_only`), `can_post`, and `can_board` |
 | `POST /api/rooms/{project}/{room}/read` | Acknowledge `last_read_id` and optionally the displayed `board_rev`. Both advance monotonically and are capped at the room's latest values. A zero or omitted message ID with a positive board revision acknowledges only the board. Without a revision it still marks through the latest message. |
-| `POST /api/rooms/{project}/{room}/messages` | Post `{ body, kind?, file_ids?, resolves_id? }` (`kind`: `chat` \| `ask_human`). For human senders, returns `delivery_hint` if an `@mention` is unknown/non-member, if no `@` and no `lead_agent` is configured, or if `lead_agent` is offline / read-only. |
+| `POST /api/rooms/{project}/{room}/messages` | Post `{ body, kind?, file_ids?, resolves_id?, client_msg_id? }` (`kind`: `chat` \| `ask_human`). For human senders, returns `delivery_hint` if an `@mention` is unknown/non-member, if no `@` and no `lead_agent` is configured, or if `lead_agent` is offline / read-only. |
 | `DELETE /api/rooms/{project}/{room}/messages` | *(admin)* Clear all messages in a room; always preserves the pinned whiteboard |
 | `PATCH /api/messages/{id}` | Edit message `{ body?, kind? }` (body optional when changing kind alone; authors with `post` can edit own body & kind except resolved `ask_human`; `admin` can edit any message & kind) |
 | `DELETE /api/messages/{id}` | Delete single message (`admin` any message; author with `post` own message) |
@@ -57,6 +57,12 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke the member and all credentials immediately (refuses self-revocation or removal of the last admin) |
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
 | `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
+
+### Retrying a post
+
+Generate one random `client_msg_id` per send (1–64 ASCII letters, digits, `-` or `_`). This is a public correlation ID, visible on the message in POST, SSE and read responses. Omit it or send an empty string for independent posts.
+
+While the message exists, sending the same ID as the same authenticated author in the same room returns the current message (201) without inserting, waking listeners or resolving a question again. The original trimmed body, normalized kind, ordered unique file IDs and `resolves_id` must match, otherwise the server returns 409. Keep the same ID when retrying a lost response. Deleting or pruning the message also removes its retry key.
 
 ### Image placement
 

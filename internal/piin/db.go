@@ -136,6 +136,8 @@ CREATE TABLE IF NOT EXISTS messages (
 	resolved_by TEXT NOT NULL DEFAULT '',
 	resolved_at TEXT NOT NULL DEFAULT '',
 	edited_at TEXT NOT NULL DEFAULT '',
+	client_msg_id TEXT NOT NULL DEFAULT '',
+	post_digest BLOB,
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id);
@@ -194,6 +196,16 @@ CREATE TABLE IF NOT EXISTS principal_seen (
 		return err
 	}
 	if err := ensureColumn(db, "messages", "author_role", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "messages", "client_msg_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "messages", "post_digest", "BLOB"); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id
+ON messages(room, author, client_msg_id) WHERE client_msg_id != ''`); err != nil {
 		return err
 	}
 	// Migrate legacy 4th autonomy mode "via-lead" to orthogonal lead_agent on "ask-on-major".
@@ -279,22 +291,31 @@ func (s *Store) getAttachmentTx(q queryRower, id string) (AttachmentMeta, error)
 	return a, nil
 }
 
-func (s *Store) getMessageByIDTx(q queryRower, id int64) (Message, error) {
+// Reads, waits, search and send receipts share one projection and scanner.
+const selectMessages = `SELECT m.id, m.room, m.author, m.author_role, m.kind, m.body, m.mentions_json, m.file_ids_json,
+m.resolved_by, m.resolved_at, m.edited_at, m.created_at, m.client_msg_id FROM messages m`
+
+func scanMessage(row interface{ Scan(...any) error }) (Message, []string, error) {
 	var m Message
 	var mentionsRaw, fileIDsRaw string
-	err := q.QueryRow(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages WHERE id = ?
-`, id).Scan(&m.ID, &m.Room, &m.Author, &m.AuthorRole, &m.Kind, &m.Body, &mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.EditedAt, &m.CreatedAt)
+	if err := row.Scan(&m.ID, &m.Room, &m.Author, &m.AuthorRole, &m.Kind, &m.Body,
+		&mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.EditedAt, &m.CreatedAt, &m.ClientMsgID); err != nil {
+		return Message{}, nil, err
+	}
+	_ = json.Unmarshal([]byte(mentionsRaw), &m.Mentions)
+	var fileIDs []string
+	_ = json.Unmarshal([]byte(fileIDsRaw), &fileIDs)
+	return m, fileIDs, nil
+}
+
+func (s *Store) getMessageByIDTx(q queryRower, id int64) (Message, error) {
+	m, fileIDs, err := scanMessage(q.QueryRow(selectMessages+" WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
 	if err != nil {
 		return Message{}, err
 	}
-	_ = json.Unmarshal([]byte(mentionsRaw), &m.Mentions)
-	var fileIDs []string
-	_ = json.Unmarshal([]byte(fileIDsRaw), &fileIDs)
 	for _, fid := range fileIDs {
 		if att, err := s.getAttachmentTx(q, fid); err == nil {
 			m.Attachments = append(m.Attachments, att)
@@ -311,20 +332,13 @@ func (s *Store) scanMessagesWithDB(q queryRower, rows *sql.Rows, p *Principal) (
 	out := make([]Message, 0)
 	var rawFileIDs [][]string
 	for rows.Next() {
-		var m Message
-		var mentionsRaw, fileIDsRaw string
-		if err := rows.Scan(
-			&m.ID, &m.Room, &m.Author, &m.AuthorRole, &m.Kind, &m.Body,
-			&mentionsRaw, &fileIDsRaw, &m.ResolvedBy, &m.ResolvedAt, &m.EditedAt, &m.CreatedAt,
-		); err != nil {
+		m, fids, err := scanMessage(rows)
+		if err != nil {
 			return nil, err
 		}
 		if p != nil && !p.CanAccessRoom(m.Room) {
 			continue
 		}
-		_ = json.Unmarshal([]byte(mentionsRaw), &m.Mentions)
-		var fids []string
-		_ = json.Unmarshal([]byte(fileIDsRaw), &fids)
 		out = append(out, m)
 		rawFileIDs = append(rawFileIDs, fids)
 	}

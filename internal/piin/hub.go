@@ -731,9 +731,7 @@ func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, focusRooms
 			args = append(args, r)
 		}
 		args = append(args, p.Name)
-		query := fmt.Sprintf(`
-SELECT m.id, m.room, m.author, m.author_role, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.edited_at, m.created_at
-FROM messages m
+		query := fmt.Sprintf(selectMessages+`
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
 WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0)) AND m.author != ?
 ORDER BY m.id ASC
@@ -778,9 +776,7 @@ LIMIT 50
 			args = append(args, r)
 		}
 		args = append(args, afterID)
-		query := fmt.Sprintf(`
-SELECT m.id, m.room, m.author, m.author_role, m.kind, m.body, m.mentions_json, m.file_ids_json, m.resolved_by, m.resolved_at, m.edited_at, m.created_at
-FROM messages m
+		query := fmt.Sprintf(selectMessages+`
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
 WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0)) AND m.id > ?
 ORDER BY m.id ASC

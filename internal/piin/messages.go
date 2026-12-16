@@ -1,11 +1,14 @@
 package piin
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -54,8 +57,7 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 
 	// Keep the ID boundary explicit so SQLite can seek into (room, id) even
 	// when the requested page is far from the tail.
-	query := `SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages WHERE room = ?`
+	query := selectMessages + ` WHERE room = ?`
 	args := []any{room}
 	if kind != "" {
 		query += " AND kind = ?"
@@ -197,6 +199,23 @@ ON CONFLICT(principal, room) DO UPDATE SET
 	return err
 }
 
+var clientMsgIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// Compare the original request even after its message is edited or its question closed.
+func (s *Store) replayPost(tx *sql.Tx, p *Principal, room, key string, digest []byte) (Message, error) {
+	var id int64
+	var original []byte
+	err := tx.QueryRow(`SELECT id, post_digest FROM messages
+WHERE room = ? AND author = ? AND client_msg_id = ? AND client_msg_id != ''`, room, p.Name, key).Scan(&id, &original)
+	if err != nil {
+		return Message{}, err
+	}
+	if !bytes.Equal(original, digest) {
+		return Message{}, fmt.Errorf("%w: client_msg_id already used for a different post", ErrConflict)
+	}
+	return s.getMessageByIDTx(tx, id)
+}
+
 // PostMessage appends a message to a room (creating the room automatically if allowed by ACL).
 // When ResolvesID > 0, validates that the target is an open ask_human in the same room BEFORE inserting.
 func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
@@ -244,6 +263,19 @@ func (s *Store) postMessage(p *Principal, in PostInput, roster roomRoster) (Mess
 		return Message{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var digest []byte
+	if in.ClientMsgID != "" {
+		if !clientMsgIDPattern.MatchString(in.ClientMsgID) {
+			return Message{}, fmt.Errorf("%w: invalid client_msg_id", ErrInvalidInput)
+		}
+		payload, _ := json.Marshal([]any{body, kind, fileIDs, in.ResolvesID})
+		sum := sha256.Sum256(payload)
+		digest = sum[:]
+		if msg, err := s.replayPost(tx, p, in.Room, in.ClientMsgID, digest); !errors.Is(err, sql.ErrNoRows) {
+			return msg, err
+		}
+	}
 
 	if in.ResolvesID > 0 {
 		var targetRoom, targetKind, resolvedAt string
@@ -297,9 +329,9 @@ func (s *Store) postMessage(p *Principal, in PostInput, roster roomRoster) (Mess
 	now := nowUTC()
 
 	res, err := tx.Exec(`
-INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`, in.Room, p.Name, p.Role, kind, body, string(mentionsJSON), string(fileIDsJSON), now)
+INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at, client_msg_id, post_digest)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`, in.Room, p.Name, p.Role, kind, body, string(mentionsJSON), string(fileIDsJSON), now, in.ClientMsgID, digest)
 	if err != nil {
 		return Message{}, err
 	}
@@ -323,6 +355,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 
 	msg := Message{
 		ID:          msgID,
+		ClientMsgID: in.ClientMsgID,
 		Room:        in.Room,
 		Author:      p.Name,
 		AuthorRole:  p.Role,
@@ -570,9 +603,7 @@ func (s *Store) searchMessages(ctx context.Context, p *Principal, query, room, k
 	where += " AND INSTR(LOWER(body), LOWER(?)) > 0"
 	args = append(args, q, limit)
 
-	sqlQuery := fmt.Sprintf(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
+	sqlQuery := fmt.Sprintf(selectMessages+`
 WHERE %s
 ORDER BY id DESC
 LIMIT ?
@@ -603,9 +634,7 @@ func (s *Store) ListOpenQuestions(p *Principal) ([]Message, error) {
 	for _, r := range allowed {
 		args = append(args, r)
 	}
-	query := fmt.Sprintf(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
+	query := fmt.Sprintf(selectMessages+`
 WHERE room IN (%s) AND kind = 'ask_human' AND resolved_at = ''
 ORDER BY id DESC
 LIMIT 100

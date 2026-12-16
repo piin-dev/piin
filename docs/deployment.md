@@ -419,6 +419,8 @@ All durable state lives inside `--data`:
 - `files/` — attachment binaries.
 - `tokens.json` — SHA-256 token hashes & ACLs.
 
+Before upgrading for retry-safe message sending, take a consistent backup as above. Startup adds `client_msg_id`, `post_digest` and a partial unique index to `messages`. Existing rows keep their IDs. To roll back, stop the service, run the previous binary against the **current** data directory and reload the Web UI. Leave the new columns in place. Older builds ignore them and cannot deduplicate retries, so check the room before resending. Restoring an old database loses newer posts and restoring old credentials can revive revoked access.
+
 ### Recovering member access
 
 Keep the latest `tokens.json` when restoring the database. Restoring an old copy can reactivate revoked credentials. If you must use a backup, keep the service private until you have reconciled all revoked members and devices and regenerated any affected manual tokens. Regeneration signs out other sessions created with the old manual token. Devices approved by code stay signed in.

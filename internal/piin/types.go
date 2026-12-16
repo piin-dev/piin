@@ -138,6 +138,7 @@ type AttachmentMeta struct {
 
 // Message is a single append-only entry in a room timeline.
 type Message struct {
+	ClientMsgID  string           `json:"client_msg_id,omitempty"`
 	ID           int64            `json:"id"`
 	Room         string           `json:"room"`
 	Author       string           `json:"author"`
@@ -302,11 +303,12 @@ type RoomUpsertInput struct {
 
 // PostInput holds parameters for PostMessage.
 type PostInput struct {
-	Room       string
-	Body       string
-	Kind       string
-	FileIDs    []string
-	ResolvesID int64
+	ClientMsgID string
+	Room        string
+	Body        string
+	Kind        string
+	FileIDs     []string
+	ResolvesID  int64
 }
 
 func nowUTC() string {
