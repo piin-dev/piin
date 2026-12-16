@@ -39,11 +39,18 @@ new ResizeObserver(() => {
 }).observe($('timeline'));
 
 for (const btn of document.querySelectorAll('[data-language-toggle]')) {
-  btn.textContent = english ? '中文' : 'English';
+  const label = btn.querySelector('[lang]');
+  if (english) {
+    label.lang = 'zh-CN';
+    label.textContent = '中文';
+  }
+  btn.title = english ? 'Switch to Chinese' : '切换到英语';
   btn.addEventListener('click', () => {
     const hasDraft = state.boardDirty || state.editingMsgId || state.pendingFiles.length ||
       $('msgInput').value.trim() || [...state.drafts.values()].some(d => d.text || d.pendingFiles?.length);
     if (hasDraft) {
+      btn.closest('[popover]')?.hidePopover();
+      closeSheet();
       toast(english ? 'Save or discard your drafts before switching languages.' : '请先保存或清空草稿，再切换语言。');
       return;
     }
@@ -441,6 +448,7 @@ $('meMenuPopover').addEventListener('click', async (e) => {
     state.rooms = [];
     state.openQuestions = [];
     state.drafts.clear();
+    restoreRoomDraft(null);
     revokeThumbs();
     showLogin(signOutWarning);
   }

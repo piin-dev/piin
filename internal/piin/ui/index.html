@@ -21,6 +21,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0V8zM12 16v5"/></symbol>
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19.5 11.5l-7.8 7.8a5 5 0 0 1-7.07-7.07l8.13-8.13a3.33 3.33 0 0 1 4.71 4.71l-8.13 8.13a1.67 1.67 0 0 1-2.36-2.36l7.42-7.42"/></symbol>
@@ -67,12 +68,13 @@
   <div class="login-card">
     <div class="login-brand">
       <div class="brand-tile"><svg aria-hidden="true"><use href="#i-brand"/></svg></div>
-      <div>
-        <div class="login-title">Piin</div>
-        <div class="login-sub">登录你的工作区，继续上次的讨论</div>
-      </div>
+      <div class="login-title">Piin</div>
+      <button type="button" class="btn btn-ghost btn-sm" data-language-toggle>
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span lang="en">English</span>
+      </button>
+      <div class="login-sub">登录你的工作区，继续上次的讨论</div>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm login-language" data-language-toggle>English</button>
     <p id="joinLoginHint" class="field-hint" hidden>请使用管理员身份登录，查看设备接入申请。</p>
     <form id="loginForm" autocomplete="on">
       <h1 class="sr-only">登录 Piin</h1>
@@ -439,7 +441,10 @@
     <svg class="i i-sm pop-ico" aria-hidden="true"><use href="#i-refresh"/></svg>
     <div><strong>检查服务端更新</strong><span>检测新版本并支持一键重启升级</span></div>
   </button>
-  <button type="button" class="pop-item" data-language-toggle>English</button>
+  <button type="button" class="pop-item" data-language-toggle>
+    <svg class="i i-sm pop-ico" aria-hidden="true"><use href="#i-globe"/></svg>
+    <strong lang="en">English</strong>
+  </button>
   <button type="button" class="pop-item" data-me-act="theme">
     <svg class="i i-sm pop-ico" aria-hidden="true"><use href="#i-moon"/></svg>
     <div><strong id="meThemeLabel">切换主题</strong></div>
