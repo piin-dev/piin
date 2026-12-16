@@ -200,6 +200,10 @@ ON CONFLICT(principal, room) DO UPDATE SET
 // PostMessage appends a message to a room (creating the room automatically if allowed by ACL).
 // When ResolvesID > 0, validates that the target is an open ask_human in the same room BEFORE inserting.
 func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
+	return s.postMessage(p, in, nil)
+}
+
+func (s *Store) postMessage(p *Principal, in PostInput, roster roomRoster) (Message, error) {
 	s.Touch(p)
 	if !ValidRoomName(in.Room) {
 		return Message{}, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, in.Room)
@@ -287,7 +291,7 @@ func (s *Store) PostMessage(p *Principal, in PostInput) (Message, error) {
 		attachments = append(attachments, att)
 	}
 
-	mentions := extractMentions(body)
+	mentions := extractRoomMentions(body, in.Room, roster)
 	mentionsJSON, _ := json.Marshal(mentions)
 	fileIDsJSON, _ := json.Marshal(fileIDs)
 	now := nowUTC()
@@ -387,6 +391,10 @@ func (s *Store) ResolveMessage(p *Principal, messageID int64, reopen bool) (Mess
 // except changing the kind of an already-resolved ask_human (which requires admin permission to preserve audit history).
 // Admins may edit any accessible message's body and kind. Passing body == nil preserves the existing body.
 func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *string) (Message, error) {
+	return s.editMessage(p, messageID, body, kind, nil)
+}
+
+func (s *Store) editMessage(p *Principal, messageID int64, body *string, kind *string, roster roomRoster) (Message, error) {
 	s.Touch(p)
 	if messageID <= 0 {
 		return Message{}, fmt.Errorf("%w: invalid message id", ErrInvalidInput)
@@ -437,7 +445,7 @@ func (s *Store) EditMessage(p *Principal, messageID int64, body *string, kind *s
 		newKind = k
 	}
 
-	mentions := extractMentions(cleanBody)
+	mentions := extractRoomMentions(cleanBody, existing.Room, roster)
 	mentionsJSON, _ := json.Marshal(mentions)
 	now := nowUTC()
 

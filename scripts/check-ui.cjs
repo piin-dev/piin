@@ -256,6 +256,25 @@ async function interactions(browser, origin, fixture) {
   await page.keyboard.press('ArrowDown');
   await escape();
   console.log('interactions: message prefix, permissions and long names');
+  // Exact targets must outrank broadcasts and messages containing the same digits.
+  const ref = '#' + original.id;
+  for (const [typed, inserted] of [
+    ['@al', '@al'],
+    [ref, ref],
+    [ref + '/' + ref, ref + '/' + ref],
+    [ref + '/@orb', ref + '/@orbit'],
+    [ref + '，' + ref, ref + '，' + ref],
+    ['请＠orb', '请@orbit'],
+  ]) {
+    await page.fill('#msgInput', typed);
+    await visible('#mentionMenu');
+    await page.keyboard.press('Tab');
+    assert.equal(await value('#msgInput'), inserted + ' ');
+  }
+  for (const literal of ['name@orbit', 'https://example.org/?id=@orb', '~~~js\n@orb', 'PR ' + ref, 'color: ' + ref]) {
+    await page.fill('#msgInput', literal);
+    assert.ok(await page.isHidden('#mentionMenu'), 'Unexpected completion for ' + literal);
+  }
   await page.fill('#msgInput', '@' + 'l'.repeat(48));
   await visible('#mentionMenu');
   await page.keyboard.press('Enter');
@@ -592,6 +611,7 @@ async function main() {
         })
       ).token;
     const agent = await actor('orbit');
+    await actor('al');
     const longActor = await actor('l'.repeat(64));
     const reader = await actor('observer', ['atlas/*:read']);
     const create = (name) =>

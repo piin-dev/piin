@@ -3,7 +3,6 @@ package piin
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,10 +43,6 @@ const (
 	WaitModeMention = "mention" // strict: wake only on @self, @all, or (for humans) ask_human
 	WaitModeAll     = "all"     // firehose: wake on every message in watched rooms
 )
-
-// Capture the whole handle before validation. Truncating a long name here
-// could notify a different member who happens to share its prefix.
-var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-zA-Z0-9._-]+)`)
 
 var (
 	ErrForbidden    = errors.New("forbidden")
@@ -393,88 +388,4 @@ func NormalizeWaitMode(raw string) string {
 
 func normalizeProjectName(raw string) string {
 	return truncateUTF8(strings.TrimSpace(raw), 48)
-}
-
-var (
-	quotePrefixRe = regexp.MustCompile("^ {0,3}>[ \t]?")
-	fenceStartRe  = regexp.MustCompile("^(?:`{3,}|~{3,})")
-	tickRunRe     = regexp.MustCompile("`+")
-)
-
-// Match the code boundaries used by ui/markdown.js before deciding whom to wake.
-func stripCodeForMentions(body string) string {
-	if !strings.Contains(body, "@") || !strings.ContainsAny(body, "`~") {
-		return body
-	}
-	var text strings.Builder
-	var fence string
-	var fenceDepth int
-	for line := range strings.SplitSeq(body, "\n") {
-		depth := 0
-		for {
-			prefix := quotePrefixRe.FindString(line)
-			if prefix == "" {
-				break
-			}
-			line = line[len(prefix):]
-			depth++
-		}
-
-		// An unclosed fence inside a quote ends with that quote.
-		if fence != "" && depth >= fenceDepth {
-			end := strings.TrimSpace(line)
-			if depth == fenceDepth && strings.HasPrefix(end, fence) && strings.Trim(end, fence[:1]) == "" {
-				fence = ""
-			}
-			continue
-		}
-		fence = ""
-		line = strings.TrimLeft(line, " \t")
-		if start := fenceStartRe.FindString(line); start != "" &&
-			(start[0] == '~' || !strings.Contains(line[len(start):], "`")) {
-			fence, fenceDepth = start, depth
-			continue
-		}
-		appendOutsideCode(&text, line)
-		text.WriteByte('\n')
-	}
-	return text.String()
-}
-
-// Inline delimiters pair only with an equally long run on the same line.
-// An unmatched run is literal and must not swallow a later mention.
-func appendOutsideCode(text *strings.Builder, line string) {
-	runs := tickRunRe.FindAllStringIndex(line, -1)
-	from := 0
-	for i, open := range runs {
-		if open[0] < from {
-			continue
-		}
-		for _, close := range runs[i+1:] {
-			if close[1]-close[0] == open[1]-open[0] {
-				text.WriteString(line[from:open[0]])
-				text.WriteByte(' ')
-				from = close[1]
-				break
-			}
-		}
-	}
-	text.WriteString(line[from:])
-}
-
-func extractMentions(body string) []string {
-	matches := mentionRe.FindAllStringSubmatch(stripCodeForMentions(body), -1)
-	seen := make(map[string]struct{}, len(matches))
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		h := m[1]
-		if !ValidPrincipalName(h) {
-			continue
-		}
-		if _, ok := seen[h]; !ok {
-			seen[h] = struct{}{}
-			out = append(out, h)
-		}
-	}
-	return out
 }

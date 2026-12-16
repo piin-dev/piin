@@ -157,7 +157,7 @@ func (a *api) handleCloseRoom(w http.ResponseWriter, r *http.Request, p *Princip
 		writeJSON(w, http.StatusOK, CloseRoomResult{Room: detail})
 		return
 	}
-	res, err := a.store.CloseRoom(p, room, req.Summary, req.ToRoom)
+	res, err := a.store.closeRoom(p, room, req.Summary, req.ToRoom, a.auth.ListRoomMembers)
 	if err != nil {
 		handleStoreError(w, err)
 		return

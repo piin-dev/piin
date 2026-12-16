@@ -804,6 +804,57 @@ func TestMentionUsesWholeMemberName(t *testing.T) {
 	}
 }
 
+func TestMentionBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"Chinese and case", "请@Sam处理，＠IVY.Dev看一下。@sam", []string{"sam", "ivy.dev"}},
+		{"final periods", "Thanks @ivy.dev. @SAM... (@all-)", []string{"ivy.dev", "sam", "all-"}},
+		{"separators", "@sam/@ivy.dev；#42@alice @bob@carol", []string{"sam", "ivy.dev", "alice", "bob", "carol"}},
+		{"full width", "＠Sam＃42，＃8＠ivy.dev。", []string{"sam", "ivy.dev"}},
+		{"broadcast", "@ALL @all ＠All", []string{"all"}},
+		{"email", "a@sam.test a+b@ivy.dev sam＠example.net", nil},
+		{"non-message paths", "/people/@sam npm install @org/pkg", nil},
+		{"escape parity", "\\@sam \\＠all \\\\@ivy.dev", []string{"ivy.dev"}},
+		{"bare URL", "地址：https://example.org/@all?p=@sam#42，问@ivy.dev", []string{"ivy.dev"}},
+		{"link destination", "[Read](https://example.org/f(x)/@all?p=@sam) @ivy.dev", []string{"ivy.dev"}},
+		{"link label", "[@sam](https://example.org/@all)", []string{"sam"}},
+		{"Chinese link", "[说明](https://example.org/中文?rev=@all)@sam", []string{"sam"}},
+		{"adjacent link", "[Read](https://example.org/a(b))@sam", []string{"sam"}},
+		{"leading dots", "...@sam", []string{"sam"}},
+		{"inline example", "`＠Sam` `` `@all` `` **@ivy.dev**", []string{"ivy.dev"}},
+		{"quoted fence", "> ~~~\n> ＠Sam @ALL\n@ivy.dev", []string{"ivy.dev"}},
+		{"maximum", "@" + strings.Repeat("A", 64) + ".", []string{strings.Repeat("a", 64)}},
+		{"no partial names", "@" + strings.Repeat("a", 64) + "- @sam", []string{"sam"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractMentions(tc.body); !slices.Equal(got, tc.want) {
+				t.Errorf("mentions = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMentionsPreferNamesInTheTargetRoom(t *testing.T) {
+	calls := 0
+	roster := func(room string) []RoomMember {
+		calls++
+		if room != "atlas/main" {
+			t.Fatalf("unexpected roster lookup for %q", room)
+		}
+		return []RoomMember{{Name: "sam"}, {Name: "sam."}, {Name: "all."}}
+	}
+	got := extractRoomMentions("Thanks @Sam. @all... @pat. @sam", "atlas/main", roster)
+	if !slices.Equal(got, []string{"sam.", "all.", "pat", "sam"}) || calls != 1 {
+		t.Fatalf("mentions=%v lookups=%d", got, calls)
+	}
+	if got := extractRoomMentions("＠SAM, @ivy.dev", "atlas/review", roster); !slices.Equal(got, []string{"sam", "ivy.dev"}) {
+		t.Fatalf("unambiguous mentions: %v", got)
+	}
+}
+
 func TestCodeMentionsMatchMarkdown(t *testing.T) {
 	for _, tc := range []struct {
 		name string

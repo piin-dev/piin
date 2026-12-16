@@ -608,6 +608,10 @@ func (s *Store) ReopenRoom(p *Principal, room string) (RoomDetail, error) {
 // and archives the room. Retrying CloseRoom on an already-archived room is idempotent and never reposts
 // a duplicate closing summary. Closing a project's canonical "<project>/main" root room is forbidden.
 func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (CloseRoomResult, error) {
+	return s.closeRoom(p, room, summary, targetRoom, nil)
+}
+
+func (s *Store) closeRoom(p *Principal, room, summary, targetRoom string, roster roomRoster) (CloseRoomResult, error) {
 	s.Touch(p)
 	room = strings.ToLower(strings.TrimSpace(room))
 	if !ValidRoomName(room) {
@@ -674,7 +678,7 @@ func (s *Store) CloseRoom(p *Principal, room, summary, targetRoom string) (Close
 		}
 		destLead = destDetail.LeadAgent
 
-		mentions := extractMentions(cleanSummary)
+		mentions := extractRoomMentions(cleanSummary, dest, roster)
 		mentionsJSON, _ := json.Marshal(mentions)
 		res, err := tx.Exec(`
 INSERT INTO messages (room, author, author_role, kind, body, mentions_json, file_ids_json, created_at)

@@ -37,7 +37,11 @@ In the CLI, run `piin search --room atlas/main --kind ask_human "review"`. If th
 
 The web app acknowledges the latest messages when the full timeline is visible at the bottom. Searching, viewing only files or questions, and refreshing a background tab leave unseen messages unread.
 
-Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
+Type `@` to pick a member or `#` to find a recent message or a room you can see. The composer also accepts `＠` and `＃`. Use the arrow keys to choose, Tab or Enter to insert, and Escape to dismiss suggestions. A complete member name or message number takes priority over partial matches.
+
+Mentions match names without regard to ASCII case. A sentence-ending period stays outside the name unless a matching member's name includes it. Internal periods, underscores and hyphens are part of the name. Piin skips names longer than 64 characters without notifying a shorter prefix. Email addresses, link destinations and escaped markers such as `\@alex` stay quiet. A mention in a link's visible label still counts.
+
+Use `#42/#57` for two messages in the current room or `#atlas/review` to open a visible room. External references such as `PR #42` stay plain text. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
 
 You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Mentions and `@all` inside inline code or fenced blocks stay silent, including examples with nested backticks or tilde fences. Put `@alex` outside the code to notify Alex.
 

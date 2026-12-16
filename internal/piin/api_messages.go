@@ -99,13 +99,13 @@ func (a *api) handlePostMessage(w http.ResponseWriter, r *http.Request, p *Princ
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	msg, err := a.store.PostMessage(p, PostInput{
+	msg, err := a.store.postMessage(p, PostInput{
 		Room:       room,
 		Body:       req.Body,
 		Kind:       req.Kind,
 		FileIDs:    req.FileIDs,
 		ResolvesID: req.ResolvesID,
-	})
+	}, a.auth.ListRoomMembers)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -187,7 +187,7 @@ func (a *api) handleEditMessage(w http.ResponseWriter, r *http.Request, p *Princ
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	msg, err := a.store.EditMessage(p, id, req.Body, req.Kind)
+	msg, err := a.store.editMessage(p, id, req.Body, req.Kind, a.auth.ListRoomMembers)
 	if err != nil {
 		handleStoreError(w, err)
 		return
