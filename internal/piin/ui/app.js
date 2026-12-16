@@ -16,7 +16,7 @@ import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
 import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
-  initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges,
+  initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges, setUnreadBoundary,
   renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages, hideRefPreview,
   hasMessageChanges, leaveMessageEdit, applyFilter
 } from './timeline.js';
@@ -210,9 +210,7 @@ async function selectRoom(name, opts = {}) {
     state.roomCanBoard = data.can_board !== false;
     state.messages = data.messages || [];
     state.hasMoreOlder = Boolean(data.has_more);
-    state.unreadDividerId = (hadUnread > 0 && state.messages.length >= hadUnread)
-      ? state.messages[state.messages.length - hadUnread]?.id || 0
-      : 0;
+    setUnreadBoundary(hadUnread);
 
     state.roomLoading = false;
     applyRoomDetail(data.room);

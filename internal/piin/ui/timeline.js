@@ -17,6 +17,38 @@ let hooks = {};
 let cachedMsgsRef = null;
 let cachedMsgsLen = -1;
 let cachedMsgMap = new Map();
+// Only the current room needs temporary emphasis. The server owns unread counts.
+const freshMentions = new Set();
+const mentionsMe = m => m.author !== state.me?.name &&
+  (m.mentions?.includes(state.me?.name) || m.mentions?.includes('all'));
+
+export function setUnreadBoundary(count) {
+  freshMentions.clear();
+  state.unreadDividerId = 0;
+  for (let i = state.messages.length - 1; i >= 0 && count > 0; i--) {
+    const m = state.messages[i];
+    if (m.author === state.me?.name) continue;
+    count--;
+    state.unreadDividerId = m.id;
+    if (mentionsMe(m)) freshMentions.add(m.id);
+  }
+}
+
+const seen = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!target.isConnected) { seen.unobserve(target); continue; }
+    if (!isIntersecting || document.hidden) continue;
+    seen.unobserve(target);
+    freshMentions.delete(Number(target.dataset.msgId));
+    target.classList.replace('new-mention', 'seen-mention');
+  }
+}, { root: $('timeline') });
+
+function observeMentions() {
+  seen.disconnect();
+  for (const row of $('timelineCol').querySelectorAll('.new-mention')) seen.observe(row);
+}
+
 let activeRefTarget = null;
 let avatarPressTimer = null;
 let avatarPressOrigin = null;
@@ -27,7 +59,7 @@ function getRoomMsgMap() {
   if (list !== cachedMsgsRef || list.length !== cachedMsgsLen) {
     cachedMsgsRef = list;
     cachedMsgsLen = list.length;
-    cachedMsgMap = new Map(list.map(m => [m.id, m]));
+    cachedMsgMap = new Map(list.map((m, i) => [m.id, i]));
   }
   return cachedMsgMap;
 }
@@ -35,7 +67,7 @@ function getRoomMsgMap() {
 export function resolveRoomMsgRef(id) {
   if (!id || id <= 0) return null;
   const map = getRoomMsgMap();
-  const msg = map.get(id);
+  const msg = state.messages[map.get(id)];
   if (msg) return { loaded: true, msg };
   const list = state.messages || [];
   if (state.hasMoreOlder && list.length > 0 && id < list[0].id) {
@@ -90,6 +122,7 @@ function showRefPreview(btn) {
 
 export function initTimeline(h) {
   hooks = h;
+  document.addEventListener('visibilitychange', observeMentions);
   wireTimeline();
 }
 
@@ -258,6 +291,7 @@ export function renderTimelineFull(preserveScroll = false) {
   }
 
   if (filtered.length === 0) {
+    seen.disconnect();
     const label = esc(formatRoomLabel(state.currentRoom, state.roomDetail?.project || ''));
     const emptyTitle = state.filterKind === 'ask_human'
       ? (english ? 'No questions' : `${label} 暂无提问记录`)
@@ -285,6 +319,7 @@ export function renderTimelineFull(preserveScroll = false) {
   }
 
   $('timelineCol').innerHTML = parts.join('');
+  observeMentions();
   hydrateImages($('timelineCol'));
   if (preserveScroll) restoreScrollAnchor(anchor);
 }
@@ -307,7 +342,9 @@ export function patchMessageNode(msg) {
   const oldDetails = oldEl.querySelector('.resolved-details');
   const nextDetails = nextEl.querySelector('.resolved-details');
   if (oldDetails?.open && nextDetails) nextDetails.open = true;
+  seen.unobserve(oldEl);
   oldEl.replaceWith(nextEl);
+  if (nextEl.classList.contains('new-mention')) seen.observe(nextEl);
   hydrateImages(nextEl);
 }
 
@@ -345,6 +382,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   const prevVisibleList = activeMessagesList();
   const prevVisible = prevVisibleList[prevVisibleList.length - 1] || null;
   appendMessageToCurrentTimeline(msg);
+  if (mentionsMe(msg)) freshMentions.add(msg.id);
 
   if (matchesFilter(msg)) {
     const col = $('timelineCol');
@@ -356,6 +394,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
       }
       col.insertAdjacentHTML('beforeend', renderMessageHTML(msg, prevVisible, shouldAnimate));
       const newEl = col.querySelector(`[data-msg-id="${msg.id}"]`);
+      if (newEl.classList.contains('new-mention')) seen.observe(newEl);
       hydrateImages(newEl);
     }
   }
@@ -371,20 +410,44 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   }
 }
 
+function renderAttachment(a) {
+  if (a.expired) {
+    return `<div class="att-chip att-expired">
+      ${icon('file', 'i-sm')}
+      <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
+      <span class="att-chip-size">${english ? 'Expired' : '附件已过期'}</span>
+    </div>`;
+  }
+  if (a.is_image) {
+    return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
+      <span class="att-img-frame" data-img-state="loading">
+        <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+        <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
+      </span>
+      <div class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</div>
+    </button>`;
+  }
+  const previewable = canPreviewText(a);
+  return `<div class="att-chip">
+    ${icon('file', 'i-sm')}
+    <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
+    <span class="att-chip-size">${formatSize(a.size_bytes)}</span>
+    ${previewable ? `<button type="button" class="btn btn-sm btn-ghost" data-action="preview-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Preview' : '预览'}</button>` : ''}
+    <button type="button" class="btn btn-sm btn-ghost" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Download' : '下载'}</button>
+  </div>`;
+}
+
 export function renderMessageHTML(m, prev, animate) {
   const resolved = Boolean(m.resolved_at);
   const isEditing = state.editingMsgId === m.id;
   const grouped = !isEditing && shouldGroup(m, prev);
-  const mentionsMe = state.me && Array.isArray(m.mentions) && (
-    m.mentions.includes(state.me.name) ||
-    (m.mentions.includes('all') && m.author !== state.me.name)
-  );
   const cls = [
     'msg-row',
     `kind-${m.kind}`,
     grouped ? 'grouped' : '',
     resolved ? 'resolved' : '',
-    mentionsMe ? 'mentions-me' : '',
+    mentionsMe(m) ? 'mentions-me' : '',
+    freshMentions.has(m.id) && mentionsMe(m) ? 'new-mention' : '',
     animate ? 'live-in' : ''
   ].filter(Boolean).join(' ');
 
@@ -404,34 +467,17 @@ export function renderMessageHTML(m, prev, animate) {
   const pick = fileCount && !isEditing ? `<button type="button" class="pick-files" data-action="select-files" data-id="${m.id}" aria-haspopup="dialog">
     ${icon('download','i-sm')}${english ? 'Select files' : '选择下载'}${fileCount > 1 ? ' · ' + fileCount : ''}
   </button>` : '';
-  const attHTML = (m.attachments && m.attachments.length > 0)
-    ? `<div class="att-grid">${m.attachments.map(a => {
-        if (a.expired) {
-          return `<div class="att-chip att-expired">
-            ${icon('file', 'i-sm')}
-            <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
-            <span class="att-chip-size">${english ? 'Expired' : '附件已过期'}</span>
-          </div>`;
-        }
-        if (a.is_image) {
-          return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
-            <span class="att-img-frame" data-img-state="loading">
-              <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
-              <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
-            </span>
-            <div class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</div>
-          </button>`;
-        }
-        const previewable = canPreviewText(a);
-        return `<div class="att-chip">
-          ${icon('file', 'i-sm')}
-          <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
-          <span class="att-chip-size">${formatSize(a.size_bytes)}</span>
-          ${previewable ? `<button type="button" class="btn btn-sm btn-ghost" data-action="preview-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Preview' : '预览'}</button>` : ''}
-          <button type="button" class="btn btn-sm btn-ghost" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Download' : '下载'}</button>
-        </div>`;
-      }).join('')}</div>${pick}`
-    : '';
+  const files = m.attachments || [];
+  const placed = new Set();
+  const options = files.length ? {
+    ...mdRenderOpts,
+    inlineImage(index) {
+      const file = files[index];
+      if (!file?.is_image || file.expired || placed.has(file.id)) return '';
+      placed.add(file.id);
+      return renderAttachment(file);
+    }
+  } : mdRenderOpts;
 
   const editedHTML = m.edited_at
     ? `<span class="msg-edited" title="${esc(formatFullTime(m.edited_at))}">${english ? '(edited)' : '(已编辑)'}</span>`
@@ -462,10 +508,15 @@ export function renderMessageHTML(m, prev, animate) {
       </div>
     `;
   } else if (m.kind === 'ask_human' && resolved && m.body) {
-    bodyHTML = `<details class="resolved-details"><summary>${esc(stripMd(m.body).slice(0, 120))}</summary><div class="md resolved-preview">${renderMarkdown(m.body, mdRenderOpts)}</div></details>`;
+    bodyHTML = `<details class="resolved-details"><summary>${esc(stripMd(m.body).slice(0, 120))}</summary><div class="md resolved-preview">${renderMarkdown(m.body, options)}</div></details>`;
   } else if (m.body) {
-    bodyHTML = `<div class="md">${renderMarkdown(m.body, mdRenderOpts)}</div>`;
+    bodyHTML = `<div class="md">${renderMarkdown(m.body, options)}</div>`;
   }
+
+  // Old messages and attachments without a matching image marker keep the gallery.
+  const remaining = files.filter(file => !placed.has(file.id));
+  const attHTML = remaining.length || pick
+    ? `<div class="att-grid">${remaining.map(renderAttachment).join('')}${pick}</div>` : '';
 
   // Follow-up is a regular reply. Only the primary action resolves the question.
   const actionsHTML = (!isEditing && canPost && m.kind === 'ask_human')

@@ -32,6 +32,7 @@ export function stripMd(s) {
     return `\u0000IC${i}\u0000`;
   };
   const out = String(s || '')
+    .replace(/!\[image\]\(attachment:\d+\)/g, english ? '[image]' : '[图片]')
     .replace(/```[\s\S]*?```/g, ' [code] ')
     .replace(/(``+)([\s\S]*?)\1/g, (_, _ticks, code) => stash(code.trim()))
     .replace(/`([^`]+)`/g, (_, code) => stash(code))
@@ -184,7 +185,13 @@ function splitTableRow(line) {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
   if (s.endsWith('|')) s = s.slice(0, -1);
-  return s.split('|').map(c => c.trim());
+  // An escaped pipe or a pipe inside a code span belongs to the cell.
+  const cells = [''];
+  for (const [part] of s.matchAll(/\x60+[^\x60]+\x60+|\\\||[^|\\\x60]+|./gu)) {
+    if (part === '|') cells.push('');
+    else cells[cells.length - 1] += part === '\\|' ? '|' : part;
+  }
+  return cells.map(cell => cell.trim());
 }
 
 function isTableSep(line) {
@@ -216,6 +223,14 @@ export function renderMarkdown(raw, opts = null) {
       out.push(line.trim());
       continue;
     }
+    if (opts?.inlineImage) {
+      const marker = line.trim().match(/^!\[image\]\(attachment:([1-9]\d*)\)$/);
+      if (marker) {
+        closeList();
+        out.push(opts.inlineImage(Number(marker[1]) - 1) || (english ? '[Image unavailable]' : '【图片不可用】'));
+        continue;
+      }
+    }
     const h = line.match(/^(#{1,4})\s+(.+)$/);
     if (h) { closeList(); out.push(`<h${h[1].length}>${renderInline(h[2], opts)}</h${h[1].length}>`); continue; }
 
@@ -231,7 +246,7 @@ export function renderMarkdown(raw, opts = null) {
       }
       idx--;
       out.push(
-        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${headers.map(c => `<th>${renderInline(c, opts)}</th>`).join('')}</tr></thead><tbody>${
+        `<div class="md-table-wrap" role="region" tabindex="0" aria-label="${english ? 'Scrollable table' : '可横向滚动的表格'}"><table class="md-table"><thead><tr>${headers.map(c => `<th>${renderInline(c, opts)}</th>`).join('')}</tr></thead><tbody>${
           bodyRows.map(r => `<tr>${headers.map((_, ci) => `<td>${renderInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')
         }</tbody></table></div>`
       );
@@ -274,7 +289,18 @@ function renderInline(text, opts = null) {
   };
   let s = esc(text);
   // 1. Inline code spans first
-  s = s.replace(/`([^`]+)`/g, (_, c) => stash(`<code>${c}</code>`));
+  s = s.replace(/(`+)([^`]+?)\1/g, (_, ticks, c) => {
+    // An isolated reference in inline code is navigable, never a notification.
+    if (opts?.resolveMsgRef && /^#[1-9]\d*$/.test(c.trim())) {
+      const rendered = renderInlineNoLinks(c.trim(), opts);
+      if (rendered !== c.trim()) return stash(rendered);
+    }
+    if (/^@[a-z0-9][a-z0-9._-]{0,63}$/.test(c.trim())) {
+      const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
+      return stash(`<span class="mention reference" title="${hint}">${c.trim()}</span>`);
+    }
+    return stash(`<code>${c}</code>`);
+  });
   // 2. Markdown links [label](https://...) stashed BEFORE em/mention passes so href is never corrupted (D6)
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) =>
     stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${renderInlineNoLinks(label, null)}</a>`)

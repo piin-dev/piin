@@ -58,6 +58,10 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
 | `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
 
+### Image placement
+
+Mixed text and images use the same message payload. The web app recognizes an entire line such as `![image](attachment:2)` as the second item in that message's ordered attachment list, counting files of all types. Only an available image on the same message can be displayed there. This marker never requests an external image. Attachments without a placement remain in the gallery or file list. Plain-text clients can read the body and use the usual attachment metadata.
+
 ### Devices and sign-in methods
 
 The device list combines `token_web` (one browser profile), `token_cli` (one CLI binding) and `device_code` (one approved device). The current user's `device_id` identifies their own row. The list shows valid sign-ins, including offline devices. Direct API access reports `manual` and never creates a row.

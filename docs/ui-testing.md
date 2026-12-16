@@ -15,4 +15,6 @@ On Windows pass the path to the built `.exe`. Set `PIIN_UI_REPORT` to an output 
 
 The default matrix checks English and Chinese, both themes, touch and mouse layouts, compact and wide windows, landscape sizes and both sides of the pane breakpoints. The optional sweep also measures the English light conversation at every integer width from 320 through 2560 CSS pixels, at a fixed height of 844 pixels.
 
+For a faster feedback cycle, use `--interactions-only` to skip the layout matrix. The interaction suites exercise drafts, delayed navigation, board conflicts, read-only access, search recovery, long mentions, code references, wide tables and images inserted between paragraphs.
+
 Review the screenshots alongside [the interface handbook](design.html). Check the actual keyboard, selection, gestures and safe areas on mobile hardware before relying on emulation for a device-specific change. The keyboard case in the script simulates a change in visible height.

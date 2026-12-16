@@ -310,6 +310,191 @@ async function interactions(browser, origin, fixture) {
   await ctx.close();
 }
 
+async function checkConversation(browser, origin, { owner, agent, room, original, output }) {
+  console.log('conversation: read emphasis, code references, wide tables, mixed text and images');
+  const ctx = await browser.newContext({
+    locale: 'zh-CN',
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'reduce',
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 100));
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+  const click = (sel) => page.locator(sel).click();
+  const row = (id) => `[data-msg-id="${id}"]`;
+  const shot = async (name) => {
+    if (!output) return;
+    assert.equal(new URL(page.url()).origin, origin);
+    assert.equal(await page.inputValue('#tokenInput'), '');
+    await page.screenshot({
+      path: path.join(output, browser.browserType().name() + '-' + name + '.png'),
+      animations: 'disabled',
+    });
+  };
+  const post = async (body) => {
+    const res = await fetch(origin + '/api/rooms/' + room + '/messages', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + agent, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    assert.ok(res.ok);
+    return res.json();
+  };
+  const table =
+    '| Column | Value |' +
+    ' Metric |'.repeat(12) +
+    '\n|' +
+    ' --- |'.repeat(14) +
+    '\n| A\\|B | `cat a | sort` |' +
+    ' LongCell0123456789 |'.repeat(12);
+  const ref = await post('`#' + original.id + '` `@owner` `cmd @owner #1` \n```sh\n#1 @owner\n```');
+  assert.ok(!ref.mentions?.length);
+  const wide = await post(table);
+  const first = await post('@owner Please check the table.');
+  await page.goto(origin + '/?lang=zh#room/' + room);
+  await page.fill('#tokenInput', owner);
+  await click('#loginSubmitBtn');
+  await page.waitForSelector(row(first.id) + '.mentions-me:not(.new-mention)');
+  await page.locator('#timeline').evaluate((el) => (el.scrollTop = 0));
+  const marked = await post('@owner Please keep this paragraph with the chart.');
+  await page.waitForSelector(row(marked.id) + '.new-mention');
+  await page.locator(row(marked.id)).scrollIntoViewIfNeeded();
+  await page.waitForSelector(row(marked.id) + '.mentions-me:not(.new-mention)');
+  const example = page.locator(row(ref.id));
+  assert.equal(await example.locator('.msg-ref').count(), 1);
+  assert.equal(await example.locator('.mention.reference').count(), 1);
+  assert.equal(await example.locator('code .mention, code .msg-ref').count(), 0);
+  const wrap = page.locator(row(wide.id) + ' .md-table-wrap');
+  assert.equal(await wrap.locator('td').count(), 14);
+  assert.equal(await wrap.locator('td').first().innerText(), 'A|B');
+  assert.equal(await wrap.locator('td code').innerText(), 'cat a | sort');
+  for (const width of [320, 360, 390, 520, 768, 1080]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForFunction((w) => window.innerWidth === w, width);
+    await wrap.scrollIntoViewIfNeeded();
+    assert.ok(
+      await wrap.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        const outer = document.getElementById('timeline');
+        return (
+          el.scrollLeft > 0 &&
+          outer.scrollWidth <= outer.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= innerWidth + 1
+        );
+      }),
+      'only the table may scroll horizontally'
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await wrap.evaluate((el) => {
+    el.scrollLeft = 0;
+    el.scrollIntoView({ block: 'center' });
+  });
+  await shot('wide');
+  await page.reload();
+  await page.waitForSelector(row(marked.id));
+  assert.ok(
+    await page
+      .locator(row(marked.id))
+      .evaluate((el) => el.classList.contains('mentions-me') && !el.classList.contains('new-mention'))
+  );
+  const png = await page.locator(row(marked.id)).screenshot();
+  const photo = { name: 'example.png', mimeType: 'image/png', buffer: png };
+  const head = page.locator('#msgInput');
+  const editor = page.locator('#draftBody textarea');
+  await head.fill('请看上图，保留这行。');
+  await head.evaluate((el) => el.setSelectionRange(4, 4));
+  await page.locator('#filePicker').setInputFiles(photo);
+  await page.waitForSelector('.draft-image[data-status="ready"]');
+  assert.equal(await head.inputValue(), '请看上图');
+  assert.equal(await editor.nth(1).inputValue(), '，保留这行。');
+  await editor.nth(1).press('ArrowLeft');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'msgInput');
+  await head.press('ArrowRight');
+  await editor.nth(1).press('Backspace');
+  assert.equal(await head.inputValue(), '请看上图，保留这行。');
+  assert.equal(await editor.count(), 1);
+  await page.evaluate(() => {
+    const send = window.fetch.bind(window);
+    let fail = true;
+    window.fetch = async (url, o = {}) => {
+      if (fail && url.endsWith('/files') && o.method === 'POST') {
+        fail = false;
+        return new Response(JSON.stringify({ error: 'test' }), { status: 503 });
+      }
+      return send(url, o);
+    };
+  });
+  await head.fill('这一版请看这里。');
+  await page.locator('#filePicker').setInputFiles(photo);
+  await page.waitForSelector('[data-retry-upload]');
+  assert.ok(await page.isDisabled('#sendBtn'));
+  await click('[data-retry-upload]');
+  await page.waitForSelector('.draft-image[data-status="ready"]');
+  await editor.nth(1).fill('第二张保留表格，图片之间留文字。');
+  const paste = await editor.nth(1).evaluate((ta, b64) => {
+    const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(b64), (x) => x.charCodeAt(0));
+    data.items.add(new File([bytes], 'second.png', { type: 'image/png' }));
+    const e = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: data });
+    return !ta.dispatchEvent(e);
+  }, png.toString('base64'));
+  assert.ok(paste);
+  await page.waitForFunction(() => document.querySelectorAll('.draft-image[data-status="ready"]').length === 2);
+  await editor.last().fill('最后补一句说明。');
+  await editor.last().press('End');
+  await page.locator('#filePicker').setInputFiles(photo);
+  await page.waitForFunction(() => document.querySelectorAll('.draft-image[data-status="ready"]').length === 3);
+  await page.locator('.draft-image [data-remove-upload]').last().click();
+  assert.equal(await editor.count(), 3);
+  await page.evaluate(() => (location.hash = 'room/atlas/empty'));
+  await page.waitForSelector('.empty-state h2');
+  assert.equal(await editor.count(), 1);
+  await page.evaluate(() => (location.hash = 'room/atlas/main'));
+  await page.waitForSelector(row(marked.id));
+  assert.equal(await editor.count(), 3);
+  assert.equal(await editor.last().inputValue(), '最后补一句说明。');
+  await shot('mixed-draft');
+  const result = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
+  await click('#sendBtn');
+  const msg = await (await result).json();
+  assert.deepEqual(
+    msg.attachments.map((a) => a.filename),
+    ['example.png', 'second.png']
+  );
+  assert.equal(
+    msg.body,
+    '这一版请看这里。\n![image](attachment:1)\n第二张保留表格，图片之间留文字。\n![image](attachment:2)\n最后补一句说明。'
+  );
+  await page.reload();
+  const mixed = page.locator(row(msg.id));
+  await mixed.locator('[data-img-state="loaded"]').last().waitFor();
+  assert.equal(await mixed.locator('img[data-auth-img]').count(), 2);
+  assert.deepEqual(await mixed.locator('.md > *').evaluateAll((els) => els.map((e) => e.tagName)), [
+    'P',
+    'BUTTON',
+    'P',
+    'BUTTON',
+    'P',
+  ]);
+  await mixed.scrollIntoViewIfNeeded();
+  await shot('mixed-sent');
+  await mixed.locator('.att-img-btn').first().click();
+  await page.waitForSelector('#lightboxDlg[open]');
+  await page.keyboard.press('Escape');
+  await mixed.locator('.pick-files').click();
+  await page.waitForFunction(() => document.querySelectorAll('.file-choice input:checked').length === 2);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+}
+
 async function main() {
   const exe = path.resolve(process.argv[2]);
   assert.ok(fs.statSync(exe).isFile(), 'Pass the path to a freshly built Piin executable');
@@ -550,9 +735,15 @@ async function main() {
       await ctx.close();
       console.log(key, count, 'screens checked');
     };
-    for (const lang of ['en', 'zh-CN'])
-      for (const color of ['light', 'dark']) for (const touch of [false, true]) await matrix(lang, color, touch);
+    if (!process.argv.includes('--interactions-only')) {
+      for (const lang of ['en', 'zh-CN']) {
+        for (const color of ['light', 'dark']) {
+          for (const touch of [false, true]) await matrix(lang, color, touch);
+        }
+      }
+    }
     await interactions(browser, origin, { owner: token, reader, agent, room, q, original });
+    await checkConversation(browser, origin, { owner: token, agent, room, original, output });
     for (const [message, where] of failures) console.error(message, where.length, where.slice(0, 2).join(' / '));
     if (output)
       fs.writeFileSync(

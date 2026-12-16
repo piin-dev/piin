@@ -10,6 +10,32 @@ import { ingestLiveMessage, isNearBottom, patchMessageNode, scrollToBottom } fro
 let hooks = {};
 let tempFileSeq = 0;
 
+// Native text fields keep IME and selection behavior on both sides of a photo.
+// The first field owns the opening text. Each inline image owns the text after it.
+let activePart = null;
+const currentInput = () => activePart?.isConnected ? activePart : $('msgInput');
+const imageField = item => $('after-' + item.tempId);
+const isInline = item => item.after !== undefined;
+
+function rememberText(ta) {
+  if (ta === $('msgInput')) return;
+  const item = state.pendingFiles.find(f => imageField(f) === ta);
+  if (item) item.after = ta.value;
+}
+
+function messageBody(ready) {
+  const first = $('msgInput').value;
+  if (!first.trim() && !ready.some(f => f.after?.trim())) return '';
+  const parts = [first];
+  ready.forEach((item, i) => {
+    if (!isInline(item)) return;
+    if (item.meta.is_image) parts.push(`![image](attachment:${i+1})`);
+    parts.push(item.after);
+  });
+  return parts.join('\n').trim();
+}
+
+
 export function initComposer(h) {
   hooks = h;
   wireComposer();
@@ -18,6 +44,7 @@ export function initComposer(h) {
 export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyPrefix) {
   if (!room) return;
   const kind = state.composerKind || 'chat';
+  rememberText(currentInput());
   const text = $('msgInput')?.value || '';
   if (!text && state.pendingFiles.length === 0 && !state.resolving && kind === 'chat') {
     state.drafts.delete(room);
@@ -33,6 +60,8 @@ export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyP
 }
 
 export function restoreRoomDraft(room) {
+  activePart = null;
+  $('draftBody').replaceChildren($('msgInput'));
   const d = room ? state.drafts.get(room) : null;
   $('msgInput').value = d?.text || '';
   state.pendingFiles = d?.pendingFiles ? d.pendingFiles.slice() : [];
@@ -47,7 +76,7 @@ export function restoreRoomDraft(room) {
 }
 
 function insertComposerToken(token) {
-  const ta = $('msgInput');
+  const ta = currentInput();
   if (!ta || !token || state.sending || !caps().post || state.roomDetail?.archived_at) return;
   const start = ta.selectionStart ?? ta.value.length;
   const end = ta.selectionEnd ?? ta.value.length;
@@ -87,6 +116,7 @@ export function primeReply(id, resolve = false) {
 
   // Replace only a prefix we inserted and the writer left intact.
   const ta = $('msgInput');
+  rememberText(currentInput());
   const old = state.drafts.get(room)?.replyPrefix;
   const mention = orig.author === state.me?.name ? '' : `@${orig.author} `;
   const prefix = `${mention}#${id} `;
@@ -117,7 +147,7 @@ export function syncComposerAccess() {
   if (!box || !ta) return;
   box.hidden = archived;
   box.classList.toggle('is-readonly', !canPost);
-  ta.readOnly = !canPost || state.sending;
+  for (const field of $('draftBody').querySelectorAll('textarea')) field.readOnly = !canPost || state.sending;
   const lead = state.roomDetail?.lead_agent;
   const hint = lead && state.me?.role === 'human'
     ? (english ? `No mention? @${lead} gets notified.` : `不点名时会通知 @${lead}`)
@@ -125,7 +155,7 @@ export function syncComposerAccess() {
   ta.placeholder = canPost
     ? (english ? 'Write a message. ' : '输入消息。') + hint
     : (english ? 'Read-only room' : '此房间只读，仍可接收 @all 提醒');
-  if ($('attachBtn')) $('attachBtn').disabled = !canPost;
+  if ($('attachBtn')) $('attachBtn').disabled = !canPost || state.sending;
   if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
 }
@@ -153,34 +183,87 @@ export function syncComposerMode() {
   }
 }
 
-export function autoGrowInput() {
-  const ta = $('msgInput');
-  if (!ta) return;
+export function autoGrowInput(ta = currentInput()) {
   ta.style.height = 'auto';
   ta.style.height = ta.scrollHeight + 'px';
 }
 
+function fileControls(item) {
+  const retry = item.status === 'failed'
+    ? `<button type="button" class="btn btn-sm" data-retry-upload="${item.tempId}">${english ? 'Retry' : '重试'}</button>` : '';
+  return `${retry}<button type="button" class="icon-btn icon-btn-xs" data-remove-upload="${item.tempId}"
+    aria-label="${english ? 'Remove' : '移除附件'} ${esc(item.name)}">${icon('x', 'i-sm')}</button>`;
+}
+
+function insertImage(item, previous) {
+  const box = document.createElement('div');
+  box.className = 'draft-image';
+  box.dataset.photo = item.tempId;
+  const img = new Image();
+  img.alt = item.name;
+  const url = URL.createObjectURL(item.file);
+  img.onload = () => URL.revokeObjectURL(url);
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    img.replaceWith(document.createTextNode(english ? 'No preview' : '无法预览'));
+  };
+  img.src = url;
+  box.append(img, document.createElement('span'));
+  const field = $('msgInput').cloneNode(false);
+  field.id = 'after-' + item.tempId;
+  field.value = item.after;
+  field.placeholder = '';
+  field.setAttribute('aria-label', (english ? 'Text after ' : '图片后的文字 ') + item.name);
+  previous.after(box, field);
+  autoGrowInput(field);
+  return field;
+}
+
 export function renderPendingFiles() {
-  const container = $('pendingFiles');
-  container.innerHTML = state.pendingFiles.map((f, index) => {
-    const ico = f.status === 'uploading' ? icon('spinner', 'i-sm spin') : (f.meta?.is_image ? icon('image', 'i-sm') : icon('file', 'i-sm'));
-    const label = f.status === 'uploading'
-      ? `${esc(f.name)} · ${english ? 'Uploading…' : '上传中…'}`
-      : f.status === 'failed'
-        ? `${esc(f.name)} · ${english ? 'Failed' : '失败'}`
-        : `${esc(f.meta.filename)} (${formatSize(f.meta.size_bytes)})`;
-    const retry = f.status === 'failed' ? `<button type="button" class="btn btn-sm btn-ghost" data-retry-upload="${f.tempId}">${english ? 'Retry' : '重试'}</button>` : '';
-    return `<span class="pending-chip ${f.status === 'failed' ? 'failed' : ''}">
-      ${/^image\/(png|jpeg|gif|webp)$/i.test(f.file.type) ? `<img class="file-thumb" data-index="${index}" alt="">` : ico}<span>${label}</span>${retry}
-      <button type="button" class="icon-btn icon-btn-xs" data-remove-upload="${f.tempId}" aria-label="${english ? 'Remove' : '移除附件'} ${esc(f.name)}">${icon('x', 'i-sm')}</button>
-    </span>`;
-  }).join('');
-  for (const img of container.querySelectorAll('img')) {
-    const url = URL.createObjectURL(state.pendingFiles[img.dataset.index].file);
-    img.onload = img.onerror = () => URL.revokeObjectURL(url);
-    img.src = url;
+  const files = [];
+  let previous = $('msgInput');
+  for (const item of state.pendingFiles) {
+    const status = item.status === 'uploading' ? (english ? 'Uploading…' : '上传中…')
+      : item.status === 'failed' ? (english ? 'Failed' : '上传失败') : '';
+    if (isInline(item)) {
+      previous = imageField(item) || insertImage(item, previous);
+      const box = previous.previousElementSibling;
+      if (box.dataset.status !== item.status) {
+        box.dataset.status = item.status;
+        box.classList.toggle('failed', item.status === 'failed');
+        box.lastElementChild.innerHTML = status + fileControls(item);
+        box.lastElementChild.setAttribute('aria-live','polite');
+      }
+    } else {
+      files.push(`<span class="pending-chip${item.status === 'failed' ? ' failed' : ''}">
+        ${icon('file','i-sm')}<span title="${esc(item.name)}">${esc(item.name)} · ${status || formatSize(item.meta.size_bytes)}</span>${fileControls(item)}
+      </span>`);
+    }
   }
+  $('pendingFiles').innerHTML = files.join('');
   syncSendState();
+}
+
+function removeUpload(id) {
+  if (state.sending) return;
+  const item = state.pendingFiles.find(f => f.tempId === id);
+  if (!item) return;
+  if (isInline(item)) {
+    const tail = imageField(item);
+    const box = tail.previousElementSibling;
+    const head = box.previousElementSibling;
+    const caret = head.value.length;
+    head.value += tail.value;
+    box.remove();
+    tail.remove();
+    activePart = head;
+    autoGrowInput(head);
+    head.focus();
+    head.setSelectionRange(caret, caret);
+  }
+  state.pendingFiles = state.pendingFiles.filter(f => f !== item);
+  saveRoomDraft(state.currentRoom);
+  renderPendingFiles();
 }
 
 export function renderResolvingBar() {
@@ -199,12 +282,27 @@ export function uploadFiles(fileList) {
     toast(english ? 'This room is read-only. Uploads are disabled.' : '此房间只读，无法上传附件。');
     return;
   }
-  const targetRoom = state.currentRoom;
-  for (const file of Array.from(fileList)) {
-    const item = { tempId: ++tempFileSeq, name: file.name, file, room: targetRoom, status: 'uploading', meta: null };
-    state.pendingFiles.push(item);
-    saveRoomDraft(targetRoom);
-    renderPendingFiles();
+  if (state.sending) return;
+  const room = state.currentRoom;
+  closeMentionMenu();
+  for (const file of fileList) {
+    const item = { tempId: ++tempFileSeq, name: file.name, file, room, status: 'uploading', meta: null };
+    if (/^image\/(?:png|jpeg|gif|webp)$/i.test(file.type)) {
+      const field = currentInput();
+      const at = state.pendingFiles.findIndex(f => imageField(f) === field) + 1;
+      item.after = field.value.slice(field.selectionEnd);
+      field.value = field.value.slice(0, field.selectionStart);
+      rememberText(field);
+      autoGrowInput(field);
+      state.pendingFiles.splice(at, 0, item);
+      activePart = insertImage(item, field);
+      activePart.focus();
+      activePart.setSelectionRange(0, 0);
+      activePart.scrollIntoView({ block: 'nearest' });
+    } else {
+      state.pendingFiles.push(item);
+    }
+    saveRoomDraft(room);
     performUpload(item);
   }
 }
@@ -220,16 +318,10 @@ async function performUpload(item) {
     item.meta = meta;
   } catch (err) {
     item.status = 'failed';
-    toast(english ? `Could not upload ${item.name}. ${err.message}` : `上传 ${item.name} 失败。${err.message}`);
+    if (!isInline(item) && state.pendingFiles.includes(item))
+      toast(english ? `Could not upload ${item.name}. ${err.message}` : `上传 ${item.name} 失败。${err.message}`);
   }
-  const draft = state.drafts.get(item.room);
-  if (draft) {
-    const idx = draft.pendingFiles.findIndex(f => f.tempId === item.tempId);
-    if (idx >= 0) draft.pendingFiles[idx] = item;
-  }
-  if (item.room === state.currentRoom) {
-    renderPendingFiles();
-  }
+  if (item.room === state.currentRoom && state.pendingFiles.includes(item)) renderPendingFiles();
 }
 
 export async function sendMessage() {
@@ -243,8 +335,9 @@ export async function sendMessage() {
     toast(english ? 'Wait for uploads to finish. Retry or remove failed files.' : '请等附件上传完成。上传失败的附件可重试或移除。');
     return;
   }
-  const body = $('msgInput').value.trim();
+  rememberText(currentInput());
   const ready = state.pendingFiles.filter(f => f.status === 'ready' && f.room === room);
+  const body = messageBody(ready);
   if (!body && ready.length === 0) return;
 
   const kind = state.composerKind || 'chat';
@@ -255,10 +348,12 @@ export async function sendMessage() {
   const sentTempIds = new Set(ready.map(f => f.tempId));
   state.sending = true;
   $('sendBtn').disabled = true;
-  $('msgInput').readOnly = true;
+  syncComposerAccess();
   try {
     const msg = await api(roomApi(room, '/messages'), { method: 'POST', json: payload });
     if (state.currentRoom === room) {
+      activePart = null;
+      $('draftBody').replaceChildren($('msgInput'));
       $('msgInput').value = '';
       autoGrowInput();
       state.pendingFiles = state.pendingFiles.filter(f => !sentTempIds.has(f.tempId));
@@ -296,8 +391,7 @@ export async function sendMessage() {
     toast((english ? 'Could not send. ' : '发送失败。') + err.message);
   } finally {
     state.sending = false;
-    $('msgInput').readOnly = !caps().post;
-    syncSendState();
+    syncComposerAccess();
   }
 }
 
@@ -376,7 +470,7 @@ export function closeMentionMenu() {
 }
 
 function updateMentionAutocomplete() {
-  const ta = $('msgInput');
+  const ta = currentInput();
   if (!ta || document.activeElement !== ta || ta.readOnly) {
     closeMentionMenu();
     return;
@@ -403,7 +497,7 @@ function updateMentionAutocomplete() {
 }
 
 function applyMentionChoice(name) {
-  const ta = $('msgInput');
+  const ta = currentInput();
   if (!ta || !state.mentionRange) return;
   const { start, end } = state.mentionRange;
   const insert = `@${name} `;
@@ -418,16 +512,38 @@ function applyMentionChoice(name) {
 }
 
 function wireComposer() {
-  $('msgInput').addEventListener('input', () => {
+  const editor = $('draftBody');
+  editor.addEventListener('focusin', e => {
+    if (e.target.matches('textarea')) activePart = e.target;
+  });
+  editor.addEventListener('input', () => {
     autoGrowInput();
     syncSendState();
     updateMentionAutocomplete();
     saveRoomDraft(state.currentRoom);
   });
-  $('msgInput').addEventListener('click', updateMentionAutocomplete);
-  $('msgInput').addEventListener('blur', () => setTimeout(closeMentionMenu, 140));
-  $('msgInput').addEventListener('keydown', (e) => {
-    if (e.isComposing || e.keyCode === 229) return;
+  editor.addEventListener('click', updateMentionAutocomplete);
+  editor.addEventListener('focusout', () => setTimeout(closeMentionMenu, 140));
+  editor.addEventListener('keydown', (e) => {
+    const ta = e.target;
+    if (!ta.matches('textarea') || ta.readOnly || e.isComposing || e.keyCode === 229) return;
+    if (ta.selectionStart === ta.selectionEnd) {
+      const back = (e.key === 'Backspace' || e.key === 'ArrowLeft') && ta.selectionStart === 0;
+      const forward = (e.key === 'Delete' || e.key === 'ArrowRight') && ta.selectionEnd === ta.value.length;
+      const neighbor = back ? ta.previousElementSibling : forward ? ta.nextElementSibling : null;
+      if (neighbor?.dataset.photo) {
+        e.preventDefault();
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          removeUpload(Number(neighbor.dataset.photo));
+        } else {
+          const field = back ? neighbor.previousElementSibling : neighbor.nextElementSibling;
+          const offset = back ? field.value.length : 0;
+          field.focus();
+          field.setSelectionRange(offset, offset);
+        }
+        return;
+      }
+    }
     if (state.mentionOpen && state.mentionItems.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -458,7 +574,7 @@ function wireComposer() {
       if (!state.sending && !$('sendBtn').disabled) sendMessage();
     }
   });
-  $('msgInput').addEventListener('paste', (e) => {
+  editor.addEventListener('paste', (e) => {
     const files = Array.from(e.clipboardData?.items || []).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
     if (files.length > 0) {
       e.preventDefault();
@@ -480,15 +596,9 @@ function wireComposer() {
     e.target.value = '';
   });
 
-  $('pendingFiles').addEventListener('click', (e) => {
+  $('composerWrap').addEventListener('click', (e) => {
     const rem = e.target.closest('[data-remove-upload]');
-    if (rem) {
-      const tid = Number(rem.dataset.removeUpload);
-      state.pendingFiles = state.pendingFiles.filter(f => f.tempId !== tid);
-      saveRoomDraft(state.currentRoom);
-      renderPendingFiles();
-      return;
-    }
+    if (rem) return removeUpload(Number(rem.dataset.removeUpload));
     const ret = e.target.closest('[data-retry-upload]');
     if (ret) {
       const item = state.pendingFiles.find(f => f.tempId === Number(ret.dataset.retryUpload));

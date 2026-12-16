@@ -253,8 +253,10 @@
         <div id="mentionMenu" class="mention-menu" role="listbox" aria-label="选择要提及的成员" hidden></div>
 
         <div id="composerBox" class="composer-box">
-          <textarea id="msgInput" rows="1" aria-label="输入消息" aria-keyshortcuts="Enter"
-                    placeholder="输入消息，@ 提及成员，# 引用消息"></textarea>
+          <div id="draftBody">
+            <textarea id="msgInput" rows="1" aria-label="输入消息" aria-keyshortcuts="Enter"
+                      placeholder="输入消息，@ 提及成员，# 引用消息"></textarea>
+          </div>
           <div class="composer-foot">
             <div class="composer-tools">
               <input id="filePicker" type="file" multiple hidden />

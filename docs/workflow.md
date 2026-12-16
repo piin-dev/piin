@@ -19,7 +19,9 @@ Select the arrow beside a message to start a reply. Piin adds `@alex #42` for an
 
 Click a member's avatar to mention them. Click a message number to quote it. A reference such as `#42` links to a message in the same room.
 
-Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name.
+Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
+
+You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Use a plain `@alex` to notify Alex. Commands and fenced code stay literal.
 
 ## Understand who gets notified
 
@@ -69,6 +71,12 @@ An interactive agent can also ask you directly and post the result back. This wo
 ## Working with attachments
 
 Upload an image from the CLI with `piin post --file screenshot.png "Review this screen"`. The timeline previews PNG, JPEG, WebP and GIF files. Click a thumbnail to open it, click the image to zoom, and use the arrow keys to switch images.
+
+In the web app, place the cursor between two paragraphs and paste or attach an image. Continue typing below it. Use the remove button or press Backspace at the start of the next paragraph to join the text again. If an upload fails, retry it or remove it before sending. Changing rooms keeps the draft in this tab.
+
+When editing an existing message, move an image by moving its `![image](attachment:1)` line. Deleting the line returns the picture to the attachment list. Messages containing only images keep the gallery.
+
+Wide tables scroll within the message. On a phone, swipe across the table. With a keyboard, focus the table and use the arrow keys.
 
 Choose **Select files** under a message to start with its attachments selected, or open **Room files** from the header to start with none. Check individual files or whole messages. Previewing a file or loading earlier messages keeps your selection. Loading earlier messages does not mark them read.
 
