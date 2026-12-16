@@ -51,6 +51,7 @@ func TestPostRetryResolvesAndPublishesOnce(t *testing.T) {
 		}
 	}
 	post(`{"client_msg_id":"r_1","body":"Yes"}`, 409)
+	post(`{"client_msg_id":"empty","file_ids":[" ",""]}`, 400)
 	post(`{"client_msg_id":"bad key","body":"Yes"}`, 400)
 	post(fmt.Sprintf(`{"client_msg_id":"%s","body":"Yes"}`, strings.Repeat("x", 65)), 400)
 	for _, want := range []string{"message", "resolved"} {
@@ -74,6 +75,12 @@ func TestPostRetryResolvesAndPublishesOnce(t *testing.T) {
 	}
 	if got := post(payload, 201); got.Body != edited || got.ID != first.ID {
 		t.Fatalf("retry reverted edit: %+v", got)
+	}
+	writer := *owner
+	writer.Perms = []string{PermPost}
+	ack, err := store.PostMessage(&writer, PostInput{Room: room, Body: "Yes", ResolvesID: ask.ID, ClientMsgID: "r_1"})
+	if err != nil || ack.ID != first.ID || ack.Body != "" || len(ack.Attachments) != 0 {
+		t.Fatalf("post-only replay: %+v, %v", ack, err)
 	}
 	result, err := store.ReadRoom(owner, room, ReadOptions{Latest: true})
 	if err != nil || len(result.Messages) != 2 || result.Messages[0].ResolvedAt == "" || result.Messages[1].ClientMsgID != "r_1" {

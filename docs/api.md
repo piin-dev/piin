@@ -62,7 +62,7 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 
 Generate one random `client_msg_id` per send (1–64 ASCII letters, digits, `-` or `_`). This is a public correlation ID, visible on the message in POST, SSE and read responses. Omit it or send an empty string for independent posts.
 
-While the message exists, sending the same ID as the same authenticated author in the same room returns the current message (201) without inserting, waking listeners or resolving a question again. The original trimmed body, normalized kind, ordered unique file IDs and `resolves_id` must match, otherwise the server returns 409. Keep the same ID when retrying a lost response. Deleting or pruning the message also removes its retry key.
+While the message exists, sending the same ID as the same authenticated author in the same room returns the current message (201) without inserting, waking listeners or resolving a question again. A credential with post access alone gets only an acknowledgement on replay, without the body or attachment metadata. The original trimmed body, normalized kind, ordered unique file IDs and `resolves_id` must match, otherwise the server returns 409. Keep the same ID when retrying a lost response. Deleting or pruning the message also removes its retry key.
 
 ### Image placement
 

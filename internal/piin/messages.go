@@ -213,6 +213,11 @@ WHERE room = ? AND author = ? AND client_msg_id = ? AND client_msg_id != ''`, ro
 	if !bytes.Equal(original, digest) {
 		return Message{}, fmt.Errorf("%w: client_msg_id already used for a different post", ErrConflict)
 	}
+	// A post-only credential can confirm its own write, but must not read
+	// later edits or attachment metadata through a replay.
+	if !p.HasRoomPerm(room, PermRead) {
+		return Message{ID: id, Room: room, Author: p.Name, ClientMsgID: key}, nil
+	}
 	return s.getMessageByIDTx(tx, id)
 }
 
@@ -231,9 +236,6 @@ func (s *Store) postMessage(p *Principal, in PostInput, roster roomRoster) (Mess
 		return Message{}, ErrForbidden
 	}
 	body := strings.TrimSpace(in.Body)
-	if body == "" && len(in.FileIDs) == 0 {
-		return Message{}, fmt.Errorf("%w: message body or file_ids required", ErrInvalidInput)
-	}
 	if len(body) > MaxMessageBytes {
 		return Message{}, fmt.Errorf("%w: body exceeds %d bytes", ErrInvalidInput, MaxMessageBytes)
 	}
@@ -256,6 +258,9 @@ func (s *Store) postMessage(p *Principal, in PostInput, roster roomRoster) (Mess
 			seenFiles[fid] = struct{}{}
 			fileIDs = append(fileIDs, fid)
 		}
+	}
+	if body == "" && len(fileIDs) == 0 {
+		return Message{}, fmt.Errorf("%w: message body or file_ids required", ErrInvalidInput)
 	}
 
 	tx, err := s.db.Begin()
