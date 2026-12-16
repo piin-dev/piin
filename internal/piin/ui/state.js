@@ -121,6 +121,7 @@ export const state = {
   newRoomParentSlug: '',
   qsIdx: 0,
   qsSearchHits: [],
+  qsHasMore: false,
   qsSearchBusy: false,
   qsSearchFailed: false,
   updateInfo: null,

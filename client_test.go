@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,27 @@ func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(searchOut, "Adopted directory-scoped CLI profiles") {
 		t.Fatalf("search failed: err=%v out=%s", err, searchOut)
+	}
+	if _, err := captureStdout(t, func() error {
+		return runPostCmd([]string{"Second directory-scoped result"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recent, err := captureStdout(t, func() error {
+		return runSearchCmd([]string{"--limit", "1", "--json", "directory-scoped"})
+	})
+	var page struct {
+		Messages []piin.Message `json:"messages"`
+		HasMore  bool           `json:"has_more"`
+	}
+	if err != nil || json.Unmarshal([]byte(recent), &page) != nil || len(page.Messages) != 1 || !page.HasMore {
+		t.Fatalf("first page: err=%v result=%s", err, recent)
+	}
+	older, err := captureStdout(t, func() error {
+		return runSearchCmd([]string{"--before", strconv.FormatInt(page.Messages[0].ID, 10), "directory-scoped"})
+	})
+	if err != nil || strings.Contains(older, "Second") || !strings.Contains(older, "Adopted directory-scoped") {
+		t.Fatalf("earlier matches: err=%v result=%s", err, older)
 	}
 
 	// Switching cwd to UAV automatically switches identity to uav-agent and enforces strict isolation!

@@ -5,12 +5,12 @@ import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
   projectSlug, splitRoom, isMainRoom, formatRoomLabel, saveCollapsedGroups, totalOpenAsks, api, closeSheet
 } from './state.js';
-import { esc, icon, stripMd, formatTime, setHTMLIfChanged } from './markdown.js';
+import { esc, icon, stripMd, formatTime, dayLabel, setHTMLIfChanged } from './markdown.js';
 import { openNewProjectDialog, openNewSubroomDialog } from './dialogs.js';
 
 let hooks = {};
 let searchTimer = null;
-let searchSeq = 0;
+let searchRequest;
 
 export function initNav(h) {
   hooks = h;
@@ -228,11 +228,10 @@ export function openQuickSwitcher() {
   closeSheet(false);
   const dlg = $('quickSwitchDlg');
   if (!dlg) return;
-  state.qsIdx = 0;
-  state.qsSearchHits = [];
-  state.qsSearchBusy = state.qsSearchFailed = false;
   $('qsInput').value = '';
-  renderQuickSwitcher();
+  $('qsRoom').hidden = !state.currentRoom;
+  $('qsRoom').ariaPressed = $('qsQuestions').ariaPressed = 'false';
+  scheduleQuickSearch();
   if (!dlg.open) dlg.showModal();
   $('qsInput').focus();
 }
@@ -253,65 +252,104 @@ function canSearch(q) {
   return q.length >= 2 || /\p{Script=Han}/u.test(q);
 }
 
-function scheduleQuickSearch() {
+function scheduleQuickSearch(earlier = false) {
   clearTimeout(searchTimer);
+  searchRequest?.abort();
   const q = $('qsInput').value.trim();
-  const seq = ++searchSeq;
-  state.qsSearchHits = [];
-  state.qsSearchFailed = false;
-  if (!canSearch(q)) {
-    state.qsSearchBusy = false;
-    renderQuickSwitcher();
-    return;
+  const before = earlier && state.qsSearchHits.at(-1)?.id;
+  if (!before) {
+    state.qsIdx = 0;
+    state.qsSearchHits = [];
+    state.qsHasMore = false;
   }
-  state.qsSearchBusy = true;
+  state.qsSearchFailed = false;
+  state.qsSearchBusy = canSearch(q);
   renderQuickSwitcher();
+  if (!state.qsSearchBusy) return;
+  const params = new URLSearchParams({ q, limit: '8' });
+  if ($('qsRoom').ariaPressed === 'true') params.set('room', state.currentRoom);
+  if ($('qsQuestions').ariaPressed === 'true') params.set('kind', 'ask_human');
+  if (before) params.set('before_id', before);
+  searchRequest = new AbortController();
+  const { signal } = searchRequest;
   searchTimer = setTimeout(async () => {
     try {
-      const data = await api(`/api/search?q=${encodeURIComponent(q)}&limit=12`);
-      if (seq !== searchSeq) return;
-      state.qsSearchHits = data.messages || [];
+      const data = await api(`/api/search?${params}`, { signal });
+      if (signal.aborted) return;
+      const hits = data.messages || [];
+      if (before && hits.length) state.qsIdx = $('qsList').querySelectorAll('.qs-item').length;
+      state.qsSearchHits.push(...hits);
+      state.qsHasMore = Boolean(data.has_more);
     } catch (_) {
-      if (seq !== searchSeq) return;
+      if (signal.aborted) return;
       state.qsSearchFailed = true;
     } finally {
-      if (seq === searchSeq) {
+      if (!signal.aborted) {
         state.qsSearchBusy = false;
         renderQuickSwitcher();
       }
     }
-  }, 180);
+  }, earlier ? 0 : 180);
+}
+
+function searchExcerpt(body, query) {
+  let text = stripMd(body);
+  let start = text.toLowerCase().indexOf(query);
+  if (start < 0) {
+    text = body;
+    start = text.toLowerCase().indexOf(query);
+  }
+  if (start < 0) return esc(text.slice(0, 160));
+  const prefix = Array.from(text.slice(Math.max(0, start - 20), start)).slice(-10).join('');
+  const end = start + query.length;
+  return (start > prefix.length ? '…' : '') + esc(prefix) +
+    `<mark>${esc(text.slice(start, end))}</mark>` + esc(text.slice(end, end + 140));
+}
+
+function selectQuickItem(index) {
+  const list = $('qsList');
+  const input = $('qsInput');
+  const option = $(`qs-opt-${index}`);
+  list.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
+  state.qsIdx = index;
+  if (!option) return input.removeAttribute('aria-activedescendant');
+  option.setAttribute('aria-selected', 'true');
+  input.setAttribute('aria-activedescendant', option.id);
+  option.scrollIntoView({ block: 'nearest' });
 }
 
 export function renderQuickSwitcher() {
   const q = ($('qsInput')?.value || '').trim().toLowerCase();
-  const items = [];
-  for (const r of rankedRooms(q)) {
-    items.push({ type: 'room', room: r });
-  }
-  if (canSearch(q)) {
-    for (const m of state.qsSearchHits.slice(0, 8)) {
-      items.push({ type: 'msg', msg: m });
-    }
-  }
+  const filtered = $('qsRoom').ariaPressed === 'true' || $('qsQuestions').ariaPressed === 'true';
+  const items = filtered ? [] : rankedRooms(q).map(room => ({ type: 'room', room }));
+  for (const msg of state.qsSearchHits) items.push({ type: 'msg', msg });
   if (state.qsIdx >= items.length) state.qsIdx = 0;
 
-  let html = '';
-  const failure = english ? 'Message search failed. Try again.' : '消息搜索失败，请重试。';
-  if (!items.length && state.qsSearchFailed) {
-    html = `<div class="qs-empty" role="status">${failure}</div>`;
-  } else if (items.length === 0) {
-    const emptyText = state.qsSearchBusy
-      ? (english ? 'Searching messages…' : '正在搜索历史消息…')
-      : (canSearch(q) ? (english ? 'No matching rooms or messages' : '没有匹配的房间或消息') : (english ? 'No rooms yet' : '暂无房间'));
-    html = `<div class="qs-empty">${emptyText}</div>`;
+  let status = '';
+  if (state.qsSearchFailed) status = english ? 'Message search failed.' : '消息搜索失败。';
+  else if (state.qsSearchBusy) status = english ? 'Searching messages…' : '正在搜索消息…';
+  else if (!items.length) {
+    if (!q && !filtered) status = english ? 'No rooms yet' : '暂无房间';
+    else if (!canSearch(q)) status = english ? 'Enter a search term' : '请输入关键词';
+    else if (filtered) status = english ? 'No matching messages' : '没有匹配的消息';
+    else status = english ? 'No matching rooms or messages' : '没有匹配的房间或消息';
+  }
+  const announceCount = !status && canSearch(q);
+  const n = state.qsSearchHits.length;
+  $('qsStatus').className = announceCount ? 'sr-only' : 'qs-empty';
+  $('qsStatus').textContent = announceCount ? (english ? `Messages shown: ${n}` : `已显示 ${n} 条消息`) : status;
+  const more = $('qsMore');
+  more.hidden = state.qsSearchBusy || (!state.qsHasMore && !state.qsSearchFailed);
+  more.textContent = state.qsSearchFailed ? (english ? 'Retry' : '重试') : (english ? 'Show earlier matches' : '查看更早的匹配消息');
+  if (!items.length) {
+    $('qsList').replaceChildren();
   } else {
-    let addedMsgHeader = false;
-    html = items.map((it, i) => {
+    const firstMatch = items.length - n;
+    $('qsList').innerHTML = items.map((it, i) => {
       if (it.type === 'room') {
         const r = it.room;
         return `
-          <button type="button" class="qs-item" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-room="${esc(r.name)}">
+          <button type="button" class="qs-item" role="option" tabindex="-1" id="qs-opt-${i}" aria-selected="false" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
               <strong>${esc(formatRoomLabel(r.name, r.project || ''))}</strong>
               ${r.archived_at ? `<span class="pill pill-xs">${english ? 'Archived' : '已归档'}</span>` : ''}
@@ -325,32 +363,24 @@ export function renderQuickSwitcher() {
         `;
       }
       const m = it.msg;
-      const head = !addedMsgHeader
-        ? (addedMsgHeader = true, `<div class="qs-sec-head">${english ? 'Messages' : '匹配消息'}</div>`)
+      const head = i === firstMatch
+        ? `<div class="qs-sec-head" aria-hidden="true">${english ? 'Messages' : '匹配消息'}</div>`
         : '';
       return `${head}
-        <button type="button" class="qs-item qs-item-msg" role="option" id="qs-opt-${i}" aria-selected="${i === state.qsIdx}" data-qs-jump-room="${esc(m.room)}" data-qs-jump-msg="${m.id}">
+        <button type="button" class="qs-item qs-item-msg" role="option" tabindex="-1" id="qs-opt-${i}" aria-selected="false" data-qs-jump-room="${esc(m.room)}" data-qs-jump-msg="${m.id}">
           <span class="qs-item-main">
             <span class="qs-msg-meta">
-              <strong>${esc(formatRoomLabel(m.room))}</strong> · ${esc(m.author)} · ${formatTime(m.created_at)}
+              <strong>${esc(formatRoomLabel(m.room))}</strong><span>${esc(m.author)}</span><span>#${m.id}</span>
               ${m.kind === 'ask_human' ? `<span class="pill pill-ask pill-xs">${english ? 'Question' : '提问'}</span>` : ''}
+              <time>${esc(dayLabel(m.created_at))} ${esc(formatTime(m.created_at))}</time>
             </span>
-            <span class="qs-msg-body">${esc(stripMd(m.body))}</span>
+            <span class="qs-msg-body">${searchExcerpt(m.body, q)}</span>
           </span>
         </button>
       `;
     }).join('');
-    if (state.qsSearchFailed) html += `<div class="qs-empty" role="status">${failure}</div>`;
-    if (canSearch(q) && state.qsSearchBusy && !addedMsgHeader) {
-      html += `<div class="qs-sec-head">${english ? 'Searching messages…' : '正在搜索消息…'}</div>`;
-    }
   }
-  $('qsList').innerHTML = html;
-  if (items.length > 0) {
-    $('qsInput').setAttribute('aria-activedescendant', `qs-opt-${state.qsIdx}`);
-    const sel = $(`qs-opt-${state.qsIdx}`);
-    if (sel) sel.scrollIntoView({ block: 'nearest' });
-  } else $('qsInput').removeAttribute('aria-activedescendant');
+  selectQuickItem(state.qsIdx);
 }
 
 function wireNav() {
@@ -388,21 +418,33 @@ function wireNav() {
   $('quickSwitchBtn').addEventListener('click', () => openQuickSwitcher());
   $('quickSwitchDlg').addEventListener('close', () => {
     clearTimeout(searchTimer);
-    searchSeq++;
+    searchRequest?.abort();
+    state.qsSearchHits = [];
+    $('qsList').replaceChildren();
+    $('qsInput').value = '';
+    $('qsInput').removeAttribute('aria-activedescendant');
   });
-  $('qsInput').addEventListener('input', () => {
-    state.qsIdx = 0;
-    scheduleQuickSearch();
+  for (const filter of [$('qsRoom'), $('qsQuestions')]) {
+    filter.addEventListener('click', () => {
+      filter.ariaPressed = String(filter.ariaPressed !== 'true');
+      scheduleQuickSearch();
+      $('qsInput').focus();
+    });
+  }
+  $('qsMore').addEventListener('click', () => {
+    $('qsInput').focus();
+    scheduleQuickSearch(true);
   });
+  $('qsInput').addEventListener('input', () => scheduleQuickSearch());
   $('qsInput').addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     const opts = $('qsList').querySelectorAll('.qs-item');
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (opts.length) { state.qsIdx = (state.qsIdx + 1) % opts.length; renderQuickSwitcher(); }
+      if (opts.length) selectQuickItem((state.qsIdx + 1) % opts.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (opts.length) { state.qsIdx = (state.qsIdx - 1 + opts.length) % opts.length; renderQuickSwitcher(); }
+      if (opts.length) selectQuickItem((state.qsIdx - 1 + opts.length) % opts.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const target = opts[state.qsIdx];

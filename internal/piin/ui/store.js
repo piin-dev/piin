@@ -151,7 +151,6 @@ export function applyRoomDetail(detail) {
 export function applyIncomingMessageDelta(m) {
   if (!m || !m.room) return;
   const isMe = Boolean(state.me && m.author === state.me.name);
-  const isViewingRoom = state.view === 'room' && state.currentRoom === m.room;
 
   let room = state.rooms.find(r => r.name === m.room);
   if (!room) {
@@ -165,7 +164,7 @@ export function applyIncomingMessageDelta(m) {
   if (m.id > (room.last_message_id || 0)) {
     room.last_message_id = m.id;
     room.last_message_at = m.created_at;
-    if (!isMe && !isViewingRoom) {
+    if (!isMe) {
       room.unread_count = (room.unread_count || 0) + 1;
     }
   }
@@ -312,9 +311,9 @@ function syncAskState(m, prev) {
   if (state.view === 'overview') invalidate('overview');
 }
 
-export function markRoomLocallyRead(roomName) {
+export function markRoomLocallyRead(roomName, throughId) {
   const r = state.rooms.find(x => x.name === roomName);
-  if (r && r.unread_count > 0) {
+  if (r && r.unread_count > 0 && r.last_message_id <= throughId) {
     r.unread_count = 0;
     const ovR = state.overview?.rooms?.find(x => x.name === roomName);
     if (ovR) ovR.unread_count = 0;

@@ -505,13 +505,17 @@ func runSearchCmd(args []string) error {
 	roomFlag := fs.String("room", "", "limit search to one room slug")
 	kind := fs.String("kind", "", "filter by kind: chat | ask_human")
 	limit := fs.Int("limit", 20, "max matches (1-100)")
+	before := fs.Int64("before", 0, "search messages older than this message ID")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
+	}
+	if *before < 0 {
+		return errors.New("--before must be a positive message ID")
 	}
 
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if query == "" {
-		return errors.New("usage: piin search [--room <slug>] [--kind ask_human] <query>")
+		return errors.New("usage: piin search [--room <slug>] [--kind ask_human] [--before <id>] <query>")
 	}
 	cli, err := cf.resolve("")
 	if err != nil {
@@ -520,6 +524,9 @@ func runSearchCmd(args []string) error {
 	q := url.Values{}
 	q.Set("q", query)
 	q.Set("limit", strconv.Itoa(*limit))
+	if *before > 0 {
+		q.Set("before_id", strconv.FormatInt(*before, 10))
+	}
 	if *roomFlag != "" {
 		q.Set("room", strings.TrimPrefix(*roomFlag, "#"))
 	}
@@ -539,6 +546,7 @@ func runSearchCmd(args []string) error {
 	var res struct {
 		Query    string         `json:"query"`
 		Messages []piin.Message `json:"messages"`
+		HasMore  bool           `json:"has_more"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return err
@@ -547,6 +555,9 @@ func runSearchCmd(args []string) error {
 	for _, m := range res.Messages {
 		fmt.Printf("[#%s] ", m.Room)
 		printMessageLine(m)
+	}
+	if res.HasMore && len(res.Messages) > 0 {
+		fmt.Printf("For earlier matches, repeat with --before %d\n", res.Messages[len(res.Messages)-1].ID)
 	}
 	return nil
 }

@@ -84,6 +84,8 @@ const labels = {
   "清理或删除房间…": "Clear or delete…",
   "有新消息": "New messages",
   "切换与搜索": "Search",
+  "本房间": "This room",
+  "仅提问": "Questions only",
   "主题": "Theme",
   "关闭": "Close",
   "复制": "Copy",

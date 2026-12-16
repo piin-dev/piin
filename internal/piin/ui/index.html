@@ -428,6 +428,7 @@
 
 <div id="msgToolsPopover" class="pop-menu pop-sm" popover>
   <button type="button" class="pop-item" data-action="ref-msg"></button>
+  <button type="button" class="pop-item" data-action="copy-text"></button>
   <button type="button" class="pop-item" data-action="copy-link"></button>
   <button type="button" class="pop-item" data-action="edit-msg" hidden></button>
   <button type="button" class="pop-item pop-item-danger" data-action="del-msg" hidden></button>
@@ -497,9 +498,19 @@
         <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
       </button>
     </div>
-    <input id="qsInput" class="input" role="combobox" aria-expanded="true" aria-controls="qsList"
+    <input id="qsInput" class="input" role="combobox" aria-labelledby="qsTitle" aria-expanded="true" aria-controls="qsList"
            aria-autocomplete="list" placeholder="搜索房间、项目或全站历史消息…" autofocus />
-    <div id="qsList" class="qs-list" role="listbox"></div>
+    <div class="qs-filters">
+      <button type="button" class="btn btn-sm" id="qsRoom" aria-pressed="false">
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-hash"/></svg><span>本房间</span>
+      </button>
+      <button type="button" class="btn btn-sm" id="qsQuestions" aria-pressed="false">
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-ask"/></svg><span>仅提问</span>
+      </button>
+    </div>
+    <div id="qsList" class="qs-list" role="listbox" aria-labelledby="qsTitle"></div>
+    <div id="qsStatus" class="qs-empty" role="status"></div>
+    <button type="button" id="qsMore" class="btn btn-sm btn-block" hidden></button>
   </div>
 </dialog>
 

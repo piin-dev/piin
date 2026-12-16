@@ -248,8 +248,9 @@ async function interactions(browser, origin, fixture) {
   await visible('.qs-item-msg');
   await page.fill('#qsInput', 'forced-error');
   assert.equal(await page.locator('.qs-item-msg').count(), 0);
-  await visible('#qsList [role="status"]');
-  assert.match(await page.innerText('#qsList'), /failed/i);
+  await visible('#qsMore');
+  assert.match(await page.innerText('#qsStatus'), /failed/i);
+  assert.equal(await page.innerText('#qsMore'), 'Retry');
   await page.fill('#qsInput', 'preview');
   await visible('.qs-item-msg');
   await page.keyboard.press('ArrowDown');
@@ -509,6 +510,22 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await mixed.locator('.pick-files').click();
   await page.waitForFunction(() => document.querySelectorAll('.file-choice input:checked').length === 2);
   await page.keyboard.press('Escape');
+
+  // Seeing a filtered timeline must not consume regular messages for the same member on another device.
+  await click('#filterBtn');
+  await click('#filterPopover [data-filter="files"]');
+  const outside = await post('Unfiltered message');
+  await page.waitForSelector('#newMsgPill:visible');
+  await page.waitForTimeout(550);
+  assert.equal(await page.locator(row(outside.id)).count(), 0);
+  const unread = await fetch(origin + '/api/rooms/' + room + '/messages?advance=false', {
+    headers: { Authorization: 'Bearer ' + owner },
+  });
+  assert.ok((await unread.json()).messages.some(m => m.id === outside.id));
+  const read = page.waitForResponse(r => r.url().endsWith('/read') && r.request().method() === 'POST');
+  await click('#newMsgPill');
+  await page.waitForSelector(row(outside.id));
+  assert.equal((await (await read).json()).last_read_id, outside.id);
   assert.deepEqual(errors, []);
   await ctx.close();
 }
@@ -784,6 +801,22 @@ async function main() {
     assert.equal(await boardPage.locator(`[data-msg-id="${original.id}"]`).count(), 0);
     await boardPage.click(`#boardReadView [data-ref-id="${first.id}"]`);
     await boardPage.waitForSelector(`[data-msg-id="${first.id}"].flash`);
+    await boardPage.click('#quickSwitchBtn');
+    await boardPage.click('#qsRoom');
+    await boardPage.fill('#qsInput', 'Subsequent message');
+    await boardPage.waitForSelector('#qsMore:visible');
+    const ids = () => boardPage.locator('.qs-item-msg').evaluateAll(els => els.map(el => Number(el.dataset.qsJumpMsg)));
+    const recent = await ids();
+    assert.equal(recent.length, 8);
+    await boardPage.click('#qsMore');
+    await boardPage.waitForFunction(() => document.querySelectorAll('.qs-item-msg').length === 16);
+    const pages = await ids();
+    assert.deepEqual(pages.slice(0, 8), recent);
+    assert.ok(pages[8] < recent.at(-1));
+    assert.equal(await boardPage.locator('.qs-item-msg mark').count(), 16);
+    await boardPage.click('#qsQuestions');
+    await boardPage.waitForFunction(() => document.getElementById('qsStatus').textContent.includes('No matching'));
+    assert.equal((await ids()).length, 0);
     await boardPage.close();
     console.log('Read-only board, cross-room rejection and deep reference passed.');
 

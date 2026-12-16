@@ -6,18 +6,18 @@ import { english, localizeShell, sessionExpired } from './language.js';
 
 import {
   $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps, totalOpenAsks,
-  roomApi, formatRoomLabel, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
+  roomApi, formatRoomLabel, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs, prefersReducedMotion,
   openSheet, closeSheet, isDrawer, positionOverlay, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
 import { colorFor, renderAvatarInner } from './markdown.js';
-import { onInvalidate, setRoomsData, applyRoomDetail, markRoomLocallyRead } from './store.js';
+import { onInvalidate, setRoomsData, applyRoomDetail } from './store.js';
 import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
 import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges, setUnreadBoundary,
-  renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages, hideRefPreview,
+  renderTimelineFull, scrollToBottom, hydrateImages, hideRefPreview,
   hasMessageChanges, leaveMessageEdit, applyFilter, loadOlderMessages
 } from './timeline.js';
 import {
@@ -202,7 +202,7 @@ async function selectRoom(name, opts = {}) {
   try {
     const prevSummary = state.rooms.find(r => r.name === name);
     const hadUnread = prevSummary ? prevSummary.unread_count : 0;
-    const data = await api(`${roomApi(name, '/messages')}?latest=1&limit=50&advance=true`);
+    const data = await api(`${roomApi(name, '/messages')}?latest=1&limit=50&advance=false`);
     if (seq !== state.navSeq) return;
 
     state.roomMembers = data.members || [];
@@ -218,12 +218,14 @@ async function selectRoom(name, opts = {}) {
     $('togglePanelBtn').disabled = false;
     $('filterBtn').disabled = false;
     $('filesBtn').disabled = false;
-    markRoomLocallyRead(name);
     renderStageHeader();
     renderRoomPanel();
     syncComposerAccess();
     renderTimelineFull(false);
     scrollToBottom(false);
+    scheduleMarkRead();
+    const latest = state.rooms.find(r => r.name === name)?.last_message_id;
+    if (latest > (state.messages.at(-1)?.id || 0)) catchUpOpenRoom();
     return true;
   } catch (err) {
     if (seq === state.navSeq) {
@@ -255,7 +257,7 @@ async function jumpToMessage(room, msgId) {
   }
   const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
   if (!el) return false;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
   el.classList.remove('flash');
   void el.offsetWidth;
   el.classList.add('flash');
@@ -496,8 +498,10 @@ $('overviewSearchBtn').addEventListener('click', () => openQuickSwitcher());
 $('syncNowBtn').addEventListener('click', async () => {
   try {
     await refreshRooms();
-    if (state.view === 'room' && state.currentRoom) await catchUpOpenRoom(false);
-    else if (state.view === 'overview') await refreshOverview();
+    if (state.view === 'room' && state.currentRoom && !(await catchUpOpenRoom(false))) {
+      toast(english ? 'Could not sync messages. Try again.' : '消息同步失败，请重试。');
+      return;
+    }
     toast(english ? 'Synced latest state' : '已同步最新状态');
   } catch (err) {
     toast(english ? `Sync failed: ${err.message}` : `同步失败：${err.message}`);
@@ -599,12 +603,7 @@ window.addEventListener('beforeunload', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.token && state.me) {
     refreshRooms().catch(() => {});
-    if (state.view === 'room' && state.currentRoom) {
-      catchUpOpenRoom(false);
-      if (isNearBottom()) scheduleMarkRead();
-    } else if (state.view === 'overview') {
-      refreshOverview().catch(() => {});
-    }
+    if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false);
   }
 });
 async function handleHistoryNav() {

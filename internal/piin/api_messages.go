@@ -67,6 +67,7 @@ func (a *api) handleMarkRead(w http.ResponseWriter, r *http.Request, p *Principa
 	room := a.roomParam(r)
 	var req struct {
 		LastReadID int64 `json:"last_read_id"`
+		BoardRev   int64 `json:"board_rev"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSONBody(r, &req, 4096); err != nil {
@@ -74,7 +75,7 @@ func (a *api) handleMarkRead(w http.ResponseWriter, r *http.Request, p *Principa
 			return
 		}
 	}
-	cursor, err := a.store.MarkRead(p, room, req.LastReadID)
+	cursor, err := a.store.markRead(p, room, req.LastReadID, req.BoardRev)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -241,16 +242,26 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request, p *Principal)
 			writeJSONError(w, http.StatusBadRequest, "invalid limit")
 			return
 		}
-		limit = v
+		limit = min(v, maxSearchLimit)
 	}
-	msgs, err := a.store.SearchMessages(p, q.Get("q"), q.Get("room"), q.Get("kind"), limit)
+	var beforeID int64
+	if raw := q.Get("before_id"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid before_id")
+			return
+		}
+		beforeID = v
+	}
+	msgs, err := a.store.searchMessages(r.Context(), p, q.Get("q"), q.Get("room"), q.Get("kind"), limit+1, beforeID)
 	if err != nil {
 		handleStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"query":    strings.TrimSpace(q.Get("q")),
-		"messages": msgs,
+		"messages": msgs[:min(len(msgs), limit)],
+		"has_more": len(msgs) > limit,
 	})
 }
 

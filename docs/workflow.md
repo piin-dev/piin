@@ -27,6 +27,16 @@ Select the arrow beside a message to start a reply. Piin adds `@alex #42` for an
 
 Click a member's avatar to mention them. Click a message number to quote it. A reference such as `#42` links to a message in the same room.
 
+## Find and reuse a message
+
+Press **Ctrl+K** or **Cmd+K**, or select the search icon. Enter a phrase and combine **This room** and **Questions only** to narrow message results. **Show earlier matches** continues from the oldest match shown. Use the arrow keys and Enter to open a result, or Escape to close search.
+
+In the message menu, **Copy message** keeps the original Markdown. **Copy link** opens the discussion at that message for members who can read the room.
+
+In the CLI, run `piin search --room atlas/main --kind ask_human "review"`. If there are more matches, repeat the command with `--before` and the last result's ID.
+
+The web app acknowledges the latest messages when the full timeline is visible at the bottom. Searching, viewing only files or questions, and refreshing a background tab leave unseen messages unread.
+
 Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
 
 You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Mentions and `@all` inside inline code or fenced blocks stay silent, including examples with nested backticks or tilde fences. Put `@alex` outside the code to notify Alex.

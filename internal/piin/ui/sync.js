@@ -7,7 +7,7 @@ import {
   setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
   updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState, invalidate
 } from './store.js';
-import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, scrollToBottom } from './timeline.js';
+import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, isNearBottom } from './timeline.js';
 import { renderOverview } from './overview.js';
 import { renderRoomPanel, showBoardConflict } from './panel.js';
 import { renderNav } from './nav.js';
@@ -52,32 +52,45 @@ export async function refreshOverview() {
   renderOverview();
 }
 
-// B5 / S3 FIX: Explicit POST /api/rooms/{room}/read replaces the GET ?since_id=N-1&advance=true hack!
+// A fetch can finish after navigation. Acknowledge only the visible, unfiltered tail.
 export function scheduleMarkRead() {
   clearTimeout(state.markReadTimer);
+  const room = state.currentRoom;
+  const seq = state.navSeq;
+  const lastId = state.messages.at(-1)?.id || 0;
+  const boardRev = state.roomDetail?.board_rev || 0;
+  if (!room || (!lastId && !boardRev) || state.filterKind !== 'all' || document.hidden || state.roomLoading) return;
   state.markReadTimer = setTimeout(async () => {
-    if (!state.currentRoom || state.messages.length === 0 || document.hidden) return;
-    const room = state.currentRoom;
-    const lastId = state.messages[state.messages.length - 1].id;
+    if (room !== state.currentRoom || seq !== state.navSeq || document.hidden ||
+        state.filterKind !== 'all' || state.roomLoading || !isNearBottom()) return;
+    const dialog = document.querySelector('dialog[open]');
+    if (dialog) {
+      dialog.addEventListener('close', scheduleMarkRead, { once: true });
+      return;
+    }
+    if ($('stage').inert) {
+      $('stage').addEventListener('focusin', scheduleMarkRead, { once: true });
+      return;
+    }
     try {
-      await api(roomApi(room, '/read'), {
+      const ack = await api(roomApi(room, '/read'), {
         method: 'POST',
-        json: { last_read_id: lastId }
+        json: { last_read_id: lastId, board_rev: boardRev }
       });
-      if (room === state.currentRoom) markRoomLocallyRead(room);
+      if (seq === state.navSeq) markRoomLocallyRead(room, ack.last_read_id);
     } catch (_) {}
   }, 400);
 }
 
 // D2 FIX: Non-destructive catch-up for the currently open room (preserves board draft, composer draft, scroll!).
 export async function catchUpOpenRoom(replaceMessages = false) {
-  if (!state.currentRoom) return;
+  if (!state.currentRoom || state.roomLoading) return;
   const room = state.currentRoom;
   const seq = state.navSeq;
   try {
     const q = (!replaceMessages && state.messages.length > 0)
-      ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=${document.hidden ? 'false' : 'true'}`
-      : `latest=1&limit=50&advance=${document.hidden ? 'false' : 'true'}`;
+      ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=false`
+      : 'latest=1&limit=50&advance=false';
     const data = await api(`${roomApi(room, '/messages')}?${q}`);
     if (state.currentRoom !== room || state.navSeq !== seq) return;
 
@@ -92,8 +105,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
       state.messages = data.messages || [];
       state.hasMoreOlder = Boolean(data.has_more);
       state.askMessages = null;
-      renderTimelineFull(false);
-      scrollToBottom(false);
+      renderTimelineFull(true);
     } else if (data.has_more) {
       // Gap exceeds 100 messages (e.g. after long sleep): reload latest tail cleanly.
       return catchUpOpenRoom(true);
@@ -101,8 +113,11 @@ export async function catchUpOpenRoom(replaceMessages = false) {
       if (couldPost !== state.roomCanPost) renderTimelineFull(true);
       for (const m of data.messages || []) ingestLiveMessage(m, false);
     }
-    if (!document.hidden) markRoomLocallyRead(room);
-  } catch (_) {}
+    scheduleMarkRead();
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 export function startSSE() {

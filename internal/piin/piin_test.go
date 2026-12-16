@@ -139,6 +139,89 @@ func TestAuthFileHotReloadFailClosedAndValidation(t *testing.T) {
 	}
 }
 
+func TestSearchOlderMatchesWithinAccess(t *testing.T) {
+	store, _, tokens, srv := setupTestEnv(t)
+	author := &Principal{Name: "claude", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost}}
+	post := func(room, kind string) int64 {
+		t.Helper()
+		msg, err := store.PostMessage(author, PostInput{Room: room, Body: "Review 搜索", Kind: kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg.ID
+	}
+	const room = "support/feedback"
+	first := post(room, KindAskHuman)
+	post(room, KindChat)
+	last := post(room, KindAskHuman)
+	post("boa/main", KindAskHuman)
+	client := &http.Client{Transport: &bearerTransport{token: tokens["bot"]}}
+	search := func(filter string, status int) ([]Message, bool) {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/api/search?q=review&limit=1&kind=ask_human" + filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("filter %s returned %d, want %d", filter, resp.StatusCode, status)
+		}
+		var page struct {
+			Messages []Message `json:"messages"`
+			HasMore  bool      `json:"has_more"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Messages, page.HasMore
+	}
+	page, more := search("", http.StatusOK)
+	if len(page) != 1 || page[0].ID != last || !more {
+		t.Fatalf("first page = %v, more = %t", page, more)
+	}
+	post(room, KindAskHuman)
+	page, more = search(fmt.Sprintf("&room=%s&before_id=%d", room, last), http.StatusOK)
+	if len(page) != 1 || page[0].ID != first || more {
+		t.Fatalf("second page = %v, more = %t", page, more)
+	}
+	search("&room=boa/main", http.StatusForbidden)
+	for _, bad := range []string{"0", "-1", "invalid"} {
+		search("&before_id="+bad, http.StatusBadRequest)
+	}
+}
+
+func TestReadAcknowledgesOnlyDisplayedRevisionAndMessages(t *testing.T) {
+	store, _, tokens, srv := setupTestEnv(t)
+	writer := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard}}
+	reader := &Principal{Name: "codex", Role: RoleAgent, Rooms: []string{"*"}, Perms: []string{PermRead}}
+	const room = "atlas/main"
+	board := "first"
+	if _, err := store.CreateOrUpdateRoom(writer, RoomUpsertInput{Name: room, Board: &board}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateBoard(writer, room, "new revision", 1); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := store.PostMessage(writer, PostInput{Room: room, Body: "arrived after the empty room loaded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &bearerTransport{token: tokens["codex"]}}
+	resp, err := client.Post(srv.URL+"/api/rooms/"+room+"/read", "application/json",
+		strings.NewReader(`{"last_read_id":0,"board_rev":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	got, err := store.ReadRoom(reader, room, ReadOptions{})
+	if resp.StatusCode != http.StatusOK || err != nil || !got.BoardChanged || got.Cursor != 0 || len(got.Messages) != 1 || got.Messages[0].ID != msg.ID {
+		t.Fatalf("newer content must remain unread: status=%d result=%+v err=%v", resp.StatusCode, got, err)
+	}
+	if cursor, err := store.MarkRead(reader, room, 0); err != nil || cursor != msg.ID {
+		t.Fatalf("legacy mark through latest: %d, %v", cursor, err)
+	}
+}
+
 func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 	store, _, tokens, srv := setupTestEnvWithStorage(t, 1024, 1500)
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}

@@ -125,7 +125,7 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin check [room...] [--all] [--quiet] [--as <alias>] [--json]
       Fast passive unread check for harness hooks (emits 0 bytes when idle with --quiet).
 
-  piin search [--room <slug>] [--kind ask_human|chat] [--as <alias>] <query>
+  piin search [--room <slug>] [--kind ask_human|chat] [--before <id>] [--limit 20] [--as <alias>] [--json] <query>
       Search message history across accessible rooms.
 
   piin file upload [--room <slug>] [--as <alias>] <path>  |  piin file get <file_id> [-o <path>] [-f]

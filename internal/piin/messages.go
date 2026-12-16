@@ -1,6 +1,7 @@
 package piin
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -46,58 +47,36 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 		savedCursor   int64
 		savedBoardRev int64
 	)
-	_ = tx.QueryRow(`SELECT last_read_id, last_board_rev FROM cursors WHERE principal = ? AND room = ?`, p.Name, room).Scan(&savedCursor, &savedBoardRev)
-
-	var (
-		rows    *sql.Rows
-		reverse bool
-	)
-	if opts.Latest || opts.BeforeID != nil {
-		before := int64(0)
-		if opts.BeforeID != nil && *opts.BeforeID > 0 {
-			before = *opts.BeforeID
-		}
-		if kind != "" {
-			rows, err = tx.Query(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
-WHERE room = ? AND kind = ? AND (? = 0 OR id < ?)
-ORDER BY id DESC
-LIMIT ?
-`, room, kind, before, before, limit+1)
-		} else {
-			rows, err = tx.Query(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
-WHERE room = ? AND (? = 0 OR id < ?)
-ORDER BY id DESC
-LIMIT ?
-`, room, before, before, limit+1)
-		}
-		reverse = true
-	} else {
-		effectiveSince := savedCursor
-		if opts.SinceID != nil {
-			effectiveSince = *opts.SinceID
-		}
-		if kind != "" {
-			rows, err = tx.Query(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
-WHERE room = ? AND kind = ? AND id > ?
-ORDER BY id ASC
-LIMIT ?
-`, room, kind, effectiveSince, limit+1)
-		} else {
-			rows, err = tx.Query(`
-SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
-FROM messages
-WHERE room = ? AND id > ?
-ORDER BY id ASC
-LIMIT ?
-`, room, effectiveSince, limit+1)
-		}
+	err = tx.QueryRow(`SELECT last_read_id, last_board_rev FROM cursors WHERE principal = ? AND room = ?`, p.Name, room).Scan(&savedCursor, &savedBoardRev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ReadResult{}, err
 	}
+
+	// Keep the ID boundary explicit so SQLite can seek into (room, id) even
+	// when the requested page is far from the tail.
+	query := `SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
+FROM messages WHERE room = ?`
+	args := []any{room}
+	if kind != "" {
+		query += " AND kind = ?"
+		args = append(args, kind)
+	}
+	reverse := opts.Latest || opts.BeforeID != nil
+	if reverse {
+		if opts.BeforeID != nil && *opts.BeforeID > 0 {
+			query += " AND id < ?"
+			args = append(args, *opts.BeforeID)
+		}
+		query += " ORDER BY id DESC"
+	} else {
+		since := savedCursor
+		if opts.SinceID != nil {
+			since = *opts.SinceID
+		}
+		query += " AND id > ? ORDER BY id ASC"
+		args = append(args, since)
+	}
+	rows, err := tx.Query(query+" LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return ReadResult{}, err
 	}
@@ -149,6 +128,12 @@ LIMIT ?
 
 // MarkRead monotonically advances principal p's read cursor for room to lastReadID (or the room's latest ID when <= 0).
 func (s *Store) MarkRead(p *Principal, room string, lastReadID int64) (int64, error) {
+	return s.markRead(p, room, lastReadID, 0)
+}
+
+// An explicit board revision can be acknowledged without consuming a message
+// that arrived after an empty room was rendered.
+func (s *Store) markRead(p *Principal, room string, lastReadID, boardRev int64) (int64, error) {
 	s.Touch(p)
 	if !ValidRoomName(room) {
 		return 0, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
@@ -163,7 +148,8 @@ func (s *Store) MarkRead(p *Principal, room string, lastReadID int64) (int64, er
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := getRoomDetailTx(tx, room); err != nil {
+	detail, err := getRoomDetailTx(tx, room)
+	if err != nil {
 		return 0, err
 	}
 	var maxRoomID int64
@@ -171,10 +157,10 @@ func (s *Store) MarkRead(p *Principal, room string, lastReadID int64) (int64, er
 		return 0, err
 	}
 	target := lastReadID
-	if target <= 0 || target > maxRoomID {
+	if (target <= 0 && boardRev <= 0) || target > maxRoomID {
 		target = maxRoomID
 	}
-	if err := advanceCursorTx(tx, p.Name, room, target, nowUTC()); err != nil {
+	if err := advanceCursorWithBoardTx(tx, p.Name, room, max(0, target), min(max(0, boardRev), detail.BoardRev), nowUTC()); err != nil {
 		return 0, err
 	}
 	var current int64
@@ -185,10 +171,6 @@ func (s *Store) MarkRead(p *Principal, room string, lastReadID int64) (int64, er
 		return 0, err
 	}
 	return current, nil
-}
-
-func advanceCursorTx(tx *sql.Tx, principal, room string, msgID int64, now string) error {
-	return advanceCursorWithBoardTx(tx, principal, room, msgID, 0, now)
 }
 
 func advanceCursorWithBoardTx(tx *sql.Tx, principal, room string, msgID, boardRev int64, now string) error {
@@ -522,8 +504,17 @@ func (s *Store) DeleteMessage(p *Principal, messageID int64) (string, error) {
 	return room, nil
 }
 
+const maxSearchLimit = 100
+
 // SearchMessages searches message bodies across rooms accessible to p (optional room & kind filters).
 func (s *Store) SearchMessages(p *Principal, query, room, kind string, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	return s.searchMessages(context.Background(), p, query, room, kind, min(limit, maxSearchLimit), 0)
+}
+
+func (s *Store) searchMessages(ctx context.Context, p *Principal, query, room, kind string, limit int, beforeID int64) ([]Message, error) {
 	s.Touch(p)
 	if !p.HasPerm(PermRead) {
 		return nil, ErrForbidden
@@ -532,7 +523,10 @@ func (s *Store) SearchMessages(p *Principal, query, room, kind string, limit int
 	if q == "" {
 		return nil, fmt.Errorf("%w: search query required", ErrInvalidInput)
 	}
-	var filterRooms []string
+	if kind = NormalizeKind(kind); kind != "" && !ValidKind(kind) {
+		return nil, fmt.Errorf("%w: invalid kind %q", ErrInvalidInput, kind)
+	}
+	var allowed []string
 	if room = strings.ToLower(strings.TrimSpace(room)); room != "" {
 		if !ValidRoomName(room) {
 			return nil, fmt.Errorf("%w: invalid room name %q", ErrInvalidInput, room)
@@ -540,37 +534,33 @@ func (s *Store) SearchMessages(p *Principal, query, room, kind string, limit int
 		if !p.CanAccessRoom(room) {
 			return nil, ErrForbidden
 		}
-		filterRooms = []string{room}
-	}
-	if kind = NormalizeKind(kind); kind != "" && !ValidKind(kind) {
-		return nil, fmt.Errorf("%w: invalid kind %q", ErrInvalidInput, kind)
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	allowed, err := s.allowedRooms(p, filterRooms)
-	if err != nil {
-		return nil, err
+		allowed = []string{room}
+	} else {
+		var err error
+		allowed, err = s.allowedRooms(p, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(allowed) == 0 {
 		return []Message{}, nil
 	}
 
-	args := make([]any, 0, len(allowed)+3)
+	args := make([]any, 0, len(allowed)+4)
 	for _, r := range allowed {
 		args = append(args, r)
 	}
-	where := fmt.Sprintf("room IN (%s) AND INSTR(LOWER(body), LOWER(?)) > 0", sqlInPlaceholders(len(allowed)))
-	args = append(args, q)
+	where := fmt.Sprintf("room IN (%s)", sqlInPlaceholders(len(allowed)))
+	if beforeID > 0 {
+		where += " AND id < ?"
+		args = append(args, beforeID)
+	}
 	if kind != "" {
 		where += " AND kind = ?"
 		args = append(args, kind)
 	}
-	args = append(args, limit)
+	where += " AND INSTR(LOWER(body), LOWER(?)) > 0"
+	args = append(args, q, limit)
 
 	sqlQuery := fmt.Sprintf(`
 SELECT id, room, author, author_role, kind, body, mentions_json, file_ids_json, resolved_by, resolved_at, edited_at, created_at
@@ -579,7 +569,7 @@ WHERE %s
 ORDER BY id DESC
 LIMIT ?
 `, where)
-	rows, err := s.db.Query(sqlQuery, args...)
+	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, err
 	}

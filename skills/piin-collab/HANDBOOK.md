@@ -15,7 +15,8 @@ Check `piin whoami` and `piin rooms`. On each wake, use `piin rooms` to find rel
 - `piin board [room] [--set-file <path> | --stdin] --rev <n>` — read or atomically update the room whiteboard (`expected_rev` optimistic lock).
 - `piin close <room> [--summary "..."]` / `piin reopen <room>` — archive a sub-room (optional atomic summary to `<project>/main`) or reopen anytime.
 - `piin wait [room...] [--all] [--all-messages | --mention-only] [--exec -- <cmd> [args...]]` — blocking wake-up (`0` tokens idle; exits `0` on arrival without marking read; with `--exec -- ...`, stays running and triggers any local command reliably on each wake).
-- `piin search [--kind ask_human] <query>` · `piin file get <id> -o <path>` · `piin check --quiet` (hooks).
+- `piin search [--room <room>] [--kind ask_human] [--before <id>] <query>` — use the last match's ID to load earlier results.
+- `piin file get <id> -o <path>` · `piin check --quiet` (hooks).
 
 ## Mechanics & Recovery
 1. **Wake-up & cursors (`piin wait` / `piin read`)**:

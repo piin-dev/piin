@@ -400,7 +400,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   }
 
   const isMine = state.me && msg.author === state.me.name;
-  if (atBottom || isMine) {
+  if (isMine || (atBottom && state.filterKind === 'all')) {
     scrollToBottom(shouldAnimate);
     if (!isMine && !document.hidden) hooks.scheduleMarkRead?.();
   } else {
@@ -733,19 +733,22 @@ export async function applyFilter(kind) {
   }
   renderTimelineFull(false);
   scrollToBottom(false);
+  if (kind === 'all') hooks.scheduleMarkRead?.();
   return true;
 }
 
 function wireTimeline() {
   $('timeline').addEventListener('scroll', () => {
     hideRefPreview();
-    if (isNearBottom() && state.unseenBelow > 0) {
+    if (state.filterKind === 'all' && isNearBottom() &&
+        (state.unseenBelow > 0 || state.rooms.some(r => r.name === state.currentRoom && r.unread_count))) {
       state.unseenBelow = 0;
       $('newMsgPill').hidden = true;
       hooks.scheduleMarkRead?.();
     }
   });
   $('newMsgPill').addEventListener('click', () => {
+    if (state.filterKind !== 'all') return applyFilter('all');
     scrollToBottom(true);
     hooks.scheduleMarkRead?.();
   });
@@ -850,9 +853,15 @@ function wireTimeline() {
       const code = btn.parentElement.querySelector('code')?.textContent || '';
       toast(await copyText(code) ? (english ? 'Code copied' : '已复制代码') : (english ? 'Copy failed' : '复制失败'));
     },
+    'copy-text': async (btn) => {
+      const msg = activeMessagesList().find(m => m.id === Number(btn.dataset.id));
+      if (!msg?.body) return;
+      toast(await copyText(msg.body) ? (english ? 'Message copied' : '已复制消息原文') : (english ? 'Copy failed' : '复制失败'));
+    },
     'copy-link': async (btn) => {
       const url = `${location.origin}${location.pathname}#room/${state.currentRoom}/${btn.dataset.id}`;
       if (await copyText(url)) toast(english ? `Copied link to #${btn.dataset.id}` : `已复制 #${btn.dataset.id} 链接`);
+      else toast(english ? 'Copy failed' : '复制失败');
     },
     'ref-msg': (btn) => {
       const id = Number(btn.dataset.id);
@@ -978,20 +987,23 @@ function wireTimeline() {
   $('timelineCol').addEventListener('click', e => {
     const trigger = e.target.closest('button[data-tools-for]');
     if (trigger) {
-      const id = trigger.dataset.toolsFor;
+      const id = Number(trigger.dataset.toolsFor);
       const moderate = trigger.dataset.moderate === 'yes';
       const names = {
         'ref-msg': (english ? 'Quote #' : '引用 #') + id,
+        'copy-text': english ? 'Copy message' : '复制原文',
         'copy-link': english ? 'Copy link' : '复制消息链接',
         'edit-msg': english ? 'Edit message' : '编辑消息',
         'del-msg': english ? 'Delete message' : '删除消息'
       };
-      const icons = { 'ref-msg': 'hash', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
+      const icons = { 'ref-msg': 'hash', 'copy-text': 'copy', 'copy-link': 'link', 'edit-msg': 'edit', 'del-msg': 'trash' };
+      const hasText = Boolean(activeMessagesList().find(m => m.id === id)?.body);
       for (const button of tools.querySelectorAll('button')) {
         const key = button.dataset.action;
         button.innerHTML = icon(icons[key], 'i-sm') + esc(names[key]);
         button.dataset.id = id;
         button.hidden = key === 'ref-msg' ? !caps().post || Boolean(state.roomDetail?.archived_at)
+          : key === 'copy-text' ? !hasText
           : !moderate && (key === 'edit-msg' || key === 'del-msg');
       }
       requestAnimationFrame(() => {
