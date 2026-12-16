@@ -521,8 +521,12 @@ async function checkConversation(browser, origin, { owner, agent, room, original
     msg.body,
     '这一版请看这里。\n![image](attachment:1)\n第二张保留表格，图片之间留文字。\n![image](attachment:2)\n最后补一句说明。'
   );
+  // Response headers can arrive before the composer has handled a successful send.
+  await page.waitForFunction(() => !document.getElementById('msgInput').value &&
+    !document.querySelector('.room-btn[aria-current="page"] .draft-marker'));
   await page.reload();
   const mixed = page.locator(row(msg.id));
+  await mixed.waitFor();
   assert.equal(await head.inputValue(), '');
   assert.equal(await page.locator('.room-btn[aria-current="page"] .draft-marker').count(), 0);
   await mixed.locator('[data-img-state="loaded"]').last().waitFor();

@@ -612,7 +612,7 @@ window.addEventListener('storage', (event) => {
   }
 });
 window.addEventListener('beforeunload', (e) => {
-  if (!flushDrafts() || (state.boardEditing && state.boardDirty) || hasMessageChanges()) {
+  if (!flushDrafts() || state.sending || (state.boardEditing && state.boardDirty) || hasMessageChanges()) {
     e.preventDefault();
     e.returnValue = '';
   }

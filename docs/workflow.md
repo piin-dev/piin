@@ -35,6 +35,8 @@ In the message menu, **Copy message** keeps the original Markdown. **Copy link**
 
 In the CLI, run `piin search --room atlas/main --kind ask_human "review"`. If there are more matches, repeat the command with `--before` and the last result's ID.
 
+An accent badge such as **@2** counts unread messages that mention you or `@all`. A separate neutral badge counts other unread messages. An amber question count tracks open decisions, including ones you have already read.
+
 The web app acknowledges the latest messages when the full timeline is visible at the bottom. Searching, viewing only files or questions, and refreshing a background tab leave unseen messages unread.
 
 Type `@` to pick a member or `#` to find a recent message or a room you can see. The composer also accepts `＠` and `＃`. Use the arrow keys to choose, Tab or Enter to insert, and Escape to dismiss suggestions. A complete member name or message number takes priority over partial matches.

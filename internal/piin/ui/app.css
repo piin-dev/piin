@@ -315,7 +315,10 @@
     background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); font-weight: var(--weight-strong);
     box-shadow: inset var(--indicator) 0 var(--accent);
   }
-  .room-left { display: flex; align-items: center; gap: var(--pair-gap); min-width: 0; }
+  .room-btn, .room-group-toggle { flex-wrap: wrap; row-gap: 2px; }
+  .room-left { display: flex; align-items: center; gap: var(--pair-gap); min-width: 0; max-width: 100%; }
+  #roomsList .room-badges { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-left: auto; }
+  #roomsList .room-badges .pill { padding-inline: var(--space-1); font-size: var(--fs-micro); }
   .room-hash { color: var(--muted); font-weight: var(--weight-medium); width: 1ch; text-align: center; flex: none; opacity: .75; }
   .room-slug { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .draft-marker { display: inline-flex; flex: none; align-items: center; color: var(--text-2); }

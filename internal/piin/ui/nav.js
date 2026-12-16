@@ -211,9 +211,11 @@ export function renderNav() {
           <div class="room-group ${collapsed ? 'is-collapsed' : ''}">
             <div class="room-group-head">
               <button type="button" class="room-group-toggle" data-toggle-group="${esc(gKey)}" aria-expanded="${collapsed ? 'false' : 'true'}">
-                <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg>
-                <span class="room-group-label">${esc(label)}</span>
-                ${collapsed && list.some(r => state.drafts.has(r.name)) ? draftMarker : ''}
+                <span class="room-left">
+                  ${icon('chevron', 'i-sm chev')}
+                  <span class="room-group-label">${esc(label)}</span>
+                  ${collapsed && list.some(r => state.drafts.has(r.name)) ? draftMarker : ''}
+                </span>
                 ${foldedBadges}
               </button>
               ${actions}
