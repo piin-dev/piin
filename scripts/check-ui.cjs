@@ -409,11 +409,11 @@ async function checkConversation(browser, origin, { owner, agent, room, original
       animations: 'disabled',
     });
   };
-  const post = async (body) => {
+  const post = async (body, kind = 'chat') => {
     const res = await fetch(origin + '/api/rooms/' + room + '/messages', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + agent, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body }),
+      body: JSON.stringify({ body, kind }),
     });
     assert.ok(res.ok);
     return res.json();
@@ -594,6 +594,8 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await page.waitForSelector(row(outside.id));
   assert.equal((await (await read).json()).last_read_id, outside.id);
   await checkOutbox(page, room);
+  const question = await post('Close this question?', 'ask_human');
+  await checkResolveRollback(page, question.id);
   assert.deepEqual(errors, []);
   await ctx.close();
 }
@@ -665,6 +667,58 @@ async function checkOutbox(page, room) {
   await visible('Offline copy');
   assert.equal(await outbox.count(), 0);
   assert.equal(await page.inputValue('#msgInput'), later);
+
+  // A delayed full refresh can arrive after a new live message.
+  await page.evaluate(async () => {
+    const { catchUpOpenRoom } = await import('/assets/sync.js');
+    const real = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (!String(url).includes('/messages?latest=1')) return real(url, opts);
+      window.fetch = real;
+      const response = await real(url, opts);
+      await new Promise(resolve => { window.releaseRefresh = resolve; });
+      return response;
+    };
+    window.refreshDone = catchUpOpenRoom(true);
+  });
+  await page.waitForFunction(() => Boolean(window.releaseRefresh));
+  await send('Newer than the snapshot');
+  await visible('Newer than the snapshot');
+  assert.ok(await page.evaluate(() => { window.releaseRefresh(); return window.refreshDone; }));
+  assert.equal(await page.locator('#timelineCol').getByText('Newer than the snapshot', { exact: true }).count(), 1);
+}
+
+async function checkResolveRollback(page, id) {
+  const row = page.locator(`[data-msg-id="${id}"]`);
+  await row.locator('[data-action="reply-resolve"]').click();
+  const draft = await page.inputValue('#msgInput');
+  for (const committed of [false, true]) {
+    // A rejection must restore the reply target. A lost response must not reopen a resolved question.
+    await page.evaluate(write => {
+      const real = window.fetch.bind(window);
+      delete window.finishResolve;
+      window.fetch = async (url, opts) => {
+        if (!String(url).endsWith('/resolve')) return real(url, opts);
+        window.fetch = real;
+        if (write) await (await real(url, opts)).text();
+        await new Promise(resolve => { window.finishResolve = resolve; });
+        throw new TypeError('Connection lost');
+      };
+    }, committed);
+    await row.locator('[data-action="ask-more"]').click();
+    await page.click('[data-ask-act="resolve-only"]');
+    await page.waitForFunction(() => Boolean(window.finishResolve));
+    await row.locator('.resolved-details').waitFor();
+    if (committed) await page.waitForSelector('#resolvingBar', { state: 'hidden' });
+    await page.evaluate(() => { window.finishResolve(); });
+    if (committed) {
+      assert.equal(await row.locator('.resolved-details').count(), 1);
+    } else {
+      await row.locator('[data-action="reply-resolve"]').waitFor();
+      assert.ok(await page.isVisible('#resolvingBar'));
+    }
+    assert.equal(await page.inputValue('#msgInput'), draft);
+  }
 }
 
 async function main() {

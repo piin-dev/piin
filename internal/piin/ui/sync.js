@@ -6,7 +6,7 @@ import { $, TOKEN_KEY, state, roomApi, api } from './state.js';
 import {
   setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
   updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState,
-  saveRoomSnapshot, evictRoomSnapshot, markRoomSnapshotsStale, invalidate
+  readRoomPage, saveRoomSnapshot, evictRoomSnapshot, markRoomSnapshotsStale, invalidate
 } from './store.js';
 import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, isNearBottom } from './timeline.js';
 import { renderOverview } from './overview.js';
@@ -90,11 +90,8 @@ export async function catchUpOpenRoom(replaceMessages = false) {
   const room = state.currentRoom;
   const seq = state.navSeq;
   try {
-    const q = (!replaceMessages && state.messages.length > 0)
-      ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=false`
-      : 'latest=1&limit=50&advance=false';
-    const data = await api(`${roomApi(room, '/messages')}?${q}`);
-    if (state.currentRoom !== room || state.navSeq !== seq) return;
+    const data = await readRoomPage(room, replaceMessages ? 0 : state.messages.at(-1)?.id);
+    if (!data || state.currentRoom !== room || state.navSeq !== seq) return;
 
     data.messages?.forEach(confirmSend);
     const couldPost = state.roomCanPost;
@@ -104,7 +101,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     applyRoomDetail(data.room);
     syncComposerAccess();
 
-    if (replaceMessages) {
+    if (data.replace) {
       state.messages = data.messages || [];
       state.hasMoreOlder = Boolean(data.has_more);
       state.askMessages = null;
@@ -116,15 +113,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
       if (couldPost !== state.roomCanPost) renderTimelineFull(true);
       for (const m of data.messages || []) ingestLiveMessage(m, false);
     }
-    saveRoomSnapshot(room, {
-      roomDetail: state.roomDetail,
-      messages: state.messages,
-      hasMoreOlder: state.hasMoreOlder,
-      members: state.roomMembers,
-      canPost: state.roomCanPost,
-      canBoard: state.roomCanBoard,
-      stale: false
-    });
+    saveRoomSnapshot();
     scheduleMarkRead();
     return true;
   } catch (err) {

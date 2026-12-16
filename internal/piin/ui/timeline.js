@@ -10,7 +10,7 @@ import {
   esc, icon, stripMd, renderAvatarHTML, formatSize, formatTime, formatFullTime,
   dayKey, dayLabel, copyText, renderMarkdown
 } from './markdown.js';
-import { appendMessageToCurrentTimeline, updateMessageInStore, removeMessageFromState } from './store.js';
+import { appendMessageToCurrentTimeline, changeMessage, removeMessageFromState } from './store.js';
 import { confirmDialog, openLightbox, openTextPreview, canPreviewText } from './dialogs.js';
 
 let hooks = {};
@@ -411,11 +411,8 @@ export function removeMessageNode(id) {
 
 export function ingestLiveMessage(msg, shouldAnimate = true) {
   if (!msg || msg.room !== state.currentRoom || state.roomLoading) return;
-  if (state.messages.some(m => m.id === msg.id)) {
-    updateMessageInStore(msg);
-    patchMessageNode(msg);
-    return;
-  }
+  // POST and SSE can deliver the same creation. Edits have their own event.
+  if (state.messages.some(m => m.id === msg.id)) return;
   const atBottom = isNearBottom();
   const prevVisibleList = activeMessagesList();
   const prevVisible = prevVisibleList[prevVisibleList.length - 1] || null;
@@ -425,7 +422,9 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
 
   if (matchesFilter(msg)) {
     const col = $('timelineCol');
-    if (col.querySelector('.empty-state')) {
+    if (prevVisible?.id > msg.id) {
+      renderTimelineFull(true);
+    } else if (col.querySelector('.empty-state')) {
       renderTimelineFull(false);
     } else {
       if (!prevVisible || dayKey(prevVisible.created_at) !== dayKey(msg.created_at)) {
@@ -737,52 +736,58 @@ async function saveInlineEdit(id) {
   const payload = { body };
   if (kindSel) payload.kind = kindSel.value;
   const orig = activeMessagesList().find(m => m.id === id) || state.messages.find(m => m.id === id);
-  const prev = orig ? { ...orig } : null;
+  if (!orig) return;
   const draftText = ta.value;
-  const draftKind = kindSel ? kindSel.value : (orig?.kind || 'chat');
-
-  if (prev) {
-    state.editingMsgId = 0;
-    state.editingDraftText = '';
-    state.editingDraftKind = '';
-    const optimistic = { ...prev, body, kind: payload.kind || prev.kind, edited_at: new Date().toISOString() };
-    updateMessageInStore(optimistic);
-    patchMessageNode(optimistic);
-  } else {
-    ta.readOnly = true;
-    ta.closest('.msg-edit-box')?.querySelectorAll('select, button').forEach(btn => { btn.disabled = true; });
-  }
+  const draftKind = payload.kind || orig.kind;
+  state.editingMsgId = 0;
+  state.editingDraftText = '';
+  state.editingDraftKind = '';
+  const patch = { ...payload, edited_at: new Date().toISOString() };
   try {
-    const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: payload });
-    updateMessageInStore(updated);
-    patchMessageNode(updated);
-    toast(english ? 'Message updated' : '消息已更新');
+    const saved = await changeMessage(orig, patch, `/api/messages/${id}`,
+      { method: 'PATCH', json: payload }, paintChange);
+    if (saved) toast(english ? 'Message updated' : '消息已更新');
   } catch (err) {
-    if (prev) {
-      updateMessageInStore(prev);
-      if (state.currentRoom === prev.room && !state.editingMsgId) {
-        state.editingMsgId = id;
-        state.editingDraftText = draftText;
-        state.editingDraftKind = draftKind;
-        const list = activeMessagesList();
-        const idx = list.findIndex(x => x.id === id);
-        const el = $('timelineCol').querySelector(`[data-msg-id="${id}"]`);
-        if (el && idx >= 0) {
-          const tpl = document.createElement('template');
-          tpl.innerHTML = renderMessageHTML(prev, idx > 0 ? list[idx - 1] : null, false).trim();
-          const row = tpl.content.firstElementChild;
-          el.replaceWith(row);
-          hydrateImages(row);
-          $('inlineEditTa')?.focus();
-        }
-      } else {
-        patchMessageNode(prev);
-      }
-    } else {
-      ta.readOnly = false;
-      ta.closest('.msg-edit-box')?.querySelectorAll('select, button').forEach(btn => { btn.disabled = false; });
+    if (state.currentRoom === orig.room && !state.editingMsgId && activeMessagesList().some(m => m.id === id)) {
+      state.editingMsgId = id;
+      state.editingDraftText = draftText;
+      state.editingDraftKind = draftKind;
+      renderTimelineFull(true);
+      $('inlineEditTa')?.focus();
     }
     toast((english ? 'Could not save. ' : '保存失败，') + err.message);
+  }
+}
+
+function paintChange(m) {
+  if (m.room !== state.currentRoom) return;
+  // Rolling back a type change may put a removed row back into a filtered list.
+  if (!$('timelineCol').querySelector(`[data-msg-id="${m.id}"]`) && activeMessagesList().some(x => x.id === m.id)) {
+    renderTimelineFull(true);
+  } else {
+    patchMessageNode(m);
+  }
+}
+
+export async function changeQuestion(id, action) {
+  const orig = state.currentRoom
+    ? state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id)
+    : state.overview?.open_questions?.find(m => m.id === id) || state.openQuestions.find(m => m.id === id);
+  if (!orig) return;
+  const convert = action === 'to-chat';
+  const reopen = action === 'reopen';
+  const patch = convert ? { kind: 'chat', resolved_by: '', resolved_at: '' }
+    : reopen ? { resolved_by: '', resolved_at: '' }
+    : { resolved_by: state.me.name, resolved_at: new Date().toISOString() };
+  const url = `/api/messages/${id}` + (convert ? '' : '/resolve');
+  const options = convert ? { method: 'PATCH', json: { kind: 'chat' } } : { method: 'POST', json: { reopen } };
+  try {
+    if (!await changeMessage(orig, patch, url, options, paintChange)) return;
+    if (convert) toast(english ? 'Converted to a message' : '已转为普通消息');
+    else if (reopen) toast(english ? 'Reopened' : '已重新标记为待处理');
+    else toast(english ? 'Question resolved' : '已解决该问题');
+  } catch (err) {
+    toast(err.message);
   }
 }
 
@@ -880,66 +885,19 @@ function wireTimeline() {
     const { id, author } = state.askMenuTarget;
     $('askMorePopover').hidePopover();
     if (btn.dataset.askAct === 'delegate') {
+      const room = state.currentRoom;
+      const account = state.me;
       const ok = await confirmDialog({
         title: english ? `Let the agents decide #${id}?` : `将 #${id} 交给助手决定？`,
         body: english ? `Notify @${author} and mark this question resolved.` : `将通知 @${author} 自行决定，并把问题标记为已解决。`,
         confirmText: english ? 'Delegate and resolve' : '交给助手并解决'
       });
-      if (!ok) return;
-      try {
-        const msg = await api(roomApi(state.currentRoom, '/messages'), {
-          method: 'POST',
-          json: {
-            body: english ? `@${author} #${id} Please decide together and update the whiteboard.` : `@${author} #${id} 请你们商量决定，并把结论写到白板上。`,
-            kind: 'chat',
-            resolves_id: id
-          }
-        });
-        ingestLiveMessage(msg, true);
-        const orig = state.messages.find(m => m.id === id);
-        if (orig) {
-          const updated = { ...orig, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() };
-          updateMessageInStore(updated);
-          patchMessageNode(updated);
-        }
-        toast(english ? 'Delegated and resolved' : '已交给助手决定，并标记为已解决');
-      } catch (err) {
-        toast(err.message);
-      }
-    } else if (btn.dataset.askAct === 'resolve-only') {
-      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
-      const prev = orig ? { ...orig } : null;
-      if (prev) {
-        const optimistic = { ...prev, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() };
-        updateMessageInStore(optimistic);
-        patchMessageNode(optimistic);
-      }
-      try {
-        const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
-        updateMessageInStore(updated);
-        patchMessageNode(updated);
-        toast(english ? 'Question resolved' : '已解决该问题');
-      } catch (err) {
-        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
-        toast(err.message);
-      }
-    } else if (btn.dataset.askAct === 'to-chat') {
-      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
-      const prev = orig ? { ...orig } : null;
-      if (prev) {
-        const optimistic = { ...prev, kind: 'chat', resolved_by: '', resolved_at: '' };
-        updateMessageInStore(optimistic);
-        patchMessageNode(optimistic);
-      }
-      try {
-        const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: { kind: 'chat' } });
-        updateMessageInStore(updated);
-        patchMessageNode(updated);
-        toast(english ? 'Converted to a message' : '已转为普通消息');
-      } catch (err) {
-        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
-        toast(err.message);
-      }
+      if (!ok || state.me !== account || room !== state.currentRoom || !caps().post || state.roomDetail?.archived_at) return;
+      const text = english ? `@${author} #${id} Please decide together and update the whiteboard.`
+        : `@${author} #${id} 请你们商量决定，并把结论写到白板上。`;
+      hooks.queueMessage(room, { text, kind: 'chat', pendingFiles: [], resolving: { id } });
+    } else {
+      await changeQuestion(id, btn.dataset.askAct);
     }
   });
 
@@ -1062,25 +1020,7 @@ function wireTimeline() {
       if (!pop.matches(':popover-open')) pop.showPopover();
       positionOverlay(pop, btn);
     },
-    'reopen': async (btn) => {
-      const id = Number(btn.dataset.id);
-      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
-      const prev = orig ? { ...orig } : null;
-      if (prev) {
-        const optimistic = { ...prev, resolved_by: '', resolved_at: '' };
-        updateMessageInStore(optimistic);
-        patchMessageNode(optimistic);
-      }
-      try {
-        const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: { reopen: true } });
-        updateMessageInStore(updated);
-        patchMessageNode(updated);
-        toast((english ? 'Reopened' : '已重新标记为待处理'));
-      } catch (err) {
-        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
-        toast(err.message);
-      }
-    }
+    'reopen': (btn) => changeQuestion(Number(btn.dataset.id), 'reopen')
   };
 
   const tools = $('msgToolsPopover');

@@ -1,7 +1,7 @@
 // Single state writer & rAF-batched view invalidation scheduler.
 // Eliminates per-message /api/rooms refetch cascades by applying SSE deltas directly.
 
-import { state, messageMentionsMe, updateDocumentTitle } from './state.js';
+import { state, messageMentionsMe, updateDocumentTitle, api, roomApi } from './state.js';
 import { discardDraft, forgetSend, scheduleDraftSave } from './drafts.js';
 
 const listeners = new Map(); // area -> Set<fn>
@@ -11,30 +11,63 @@ const MAX_ROOM_CACHE = 12;
 const MAX_CACHED_MESSAGES = 50;
 let rafScheduled = false;
 
-export function saveRoomSnapshot(roomName, snap) {
-  if (!roomName || !snap?.roomDetail) return;
-  const msgs = Array.isArray(snap.messages) ? snap.messages : [];
-  const trimmed = msgs.length > MAX_CACHED_MESSAGES;
-  const tail = trimmed ? msgs.slice(-MAX_CACHED_MESSAGES) : msgs.slice();
-  roomCache.delete(roomName);
-  roomCache.set(roomName, {
-    roomDetail: { ...snap.roomDetail },
-    messages: tail,
-    hasMoreOlder: Boolean(snap.hasMoreOlder || trimmed),
-    members: Array.isArray(snap.members) ? snap.members.slice() : [],
-    canPost: Boolean(snap.canPost),
-    canBoard: Boolean(snap.canBoard),
-    stale: Boolean(snap.stale)
-  });
-  while (roomCache.size > MAX_ROOM_CACHE) {
-    const oldest = roomCache.keys().next().value;
-    if (oldest === roomName) break;
-    roomCache.delete(oldest);
+// One open-room read can be superseded by navigation or a newer refresh.
+// Replay writes observed during the request before accepting its older snapshot.
+let reading;
+const pendingChanges = new Map();
+
+function recordChange(room, id, message, added = false) {
+  if (!reading || reading.room !== room) return;
+  const changes = reading.changes;
+  changes.set(id, { message, added: added || changes.get(id)?.added });
+}
+
+export async function readRoomPage(room, since = 0) {
+  if (reading?.room === room) since = Math.min(since, reading.since);
+  const read = { room, since, changes: new Map() };
+  reading = read;
+  const query = since ? `since_id=${since}&limit=100` : 'latest=1&limit=50';
+  try {
+    const data = await api(`${roomApi(room, '/messages')}?${query}&advance=false`);
+    if (reading !== read) return null;
+    if (read.changes.size) {
+      const messages = new Map((data.messages || []).map(m => [m.id, m]));
+      for (const [id, { message, added }] of read.changes) {
+        if (!message) messages.delete(id);
+        else if (added || messages.has(id)) messages.set(id, message);
+      }
+      data.messages = [...messages.values()].sort((a, b) => a.id - b.id);
+    }
+    if (pendingChanges.size && data.messages) {
+      data.messages = data.messages.map(m => pendingChanges.get(m.id) || m);
+    }
+    if (read.detail) data.room = read.detail;
+    return { ...data, replace: !since };
+  } finally {
+    if (reading === read) reading = null;
   }
 }
 
+export function saveRoomSnapshot() {
+  const room = state.currentRoom;
+  if (!room || state.roomLoading || state.roomDetail?.name !== room) return;
+  const summary = state.rooms.find(r => r.name === room);
+  if (!summary || (summary.read_only && state.roomCanPost)) return evictRoomSnapshot(room);
+  roomCache.delete(room);
+  roomCache.set(room, {
+    roomDetail: { ...state.roomDetail },
+    messages: state.messages.slice(-MAX_CACHED_MESSAGES),
+    hasMoreOlder: state.hasMoreOlder || state.messages.length > MAX_CACHED_MESSAGES,
+    members: state.roomMembers.slice(),
+    canPost: state.roomCanPost,
+    canBoard: state.roomCanBoard,
+    stale: reading?.room === room || !state.sseConnected
+  });
+  if (roomCache.size > MAX_ROOM_CACHE) roomCache.delete(roomCache.keys().next().value);
+}
+
 export function getRoomSnapshot(roomName) {
-  if (!roomName || !roomCache.has(roomName)) return null;
+  if (!roomCache.has(roomName)) return null;
   const snap = roomCache.get(roomName);
   roomCache.delete(roomName);
   roomCache.set(roomName, snap);
@@ -58,6 +91,8 @@ export function markRoomSnapshotsStale() {
 }
 
 export function clearRoomSnapshots() {
+  reading = null;
+  pendingChanges.clear();
   roomCache.clear();
 }
 
@@ -83,6 +118,11 @@ export function invalidate(...areas) {
 
 export function setRoomsData(rooms, openQuestions = null) {
   state.rooms = rooms || [];
+  for (const [name, cached] of roomCache) {
+    const room = state.rooms.find(r => r.name === name);
+    if (!room || Boolean(room.archived_at) !== Boolean(cached.roomDetail.archived_at) ||
+        (room.read_only && cached.canPost)) evictRoomSnapshot(name);
+  }
   for (const send of state.outbox.values()) {
     if (!state.rooms.some(r => r.name === send.room)) forgetSend(send);
   }
@@ -148,6 +188,7 @@ export function applyPresence(list) {
 
 export function applyRoomDetail(detail) {
   if (!detail || !detail.name) return;
+  if (reading?.room === detail.name) reading.detail = detail;
   const archivedAt = detail.archived_at ?? '';
   if (detail.name === state.currentRoom) {
     state.roomDetail = { ...(state.roomDetail || {}), ...detail, archived_at: archivedAt };
@@ -220,8 +261,14 @@ export function applyRoomDetail(detail) {
   if (state.view === 'overview') invalidate('overview');
 }
 
+function insertMessage(list, message) {
+  if (!list.length || list.at(-1).id < message.id) list.push(message);
+  else list.splice(list.findIndex(m => m.id > message.id), 0, message);
+}
+
 export function applyIncomingMessageDelta(m) {
   if (!m || !m.room) return;
+  recordChange(m.room, m.id, m, true);
   const isMe = Boolean(state.me && m.author === state.me.name);
 
   let room = state.rooms.find(r => r.name === m.room);
@@ -249,7 +296,7 @@ export function applyIncomingMessageDelta(m) {
     if (ci >= 0) {
       cached.messages[ci] = m;
     } else {
-      cached.messages.push(m);
+      insertMessage(cached.messages, m);
       if (cached.messages.length > MAX_CACHED_MESSAGES) {
         cached.messages.splice(0, cached.messages.length - MAX_CACHED_MESSAGES);
         cached.hasMoreOlder = true;
@@ -289,13 +336,13 @@ export function appendMessageToCurrentTimeline(m) {
     prev = state.messages[idx];
     state.messages[idx] = m;
   } else {
-    state.messages.push(m);
+    insertMessage(state.messages, m);
   }
   if (state.askMessages) {
     const ai = state.askMessages.findIndex(x => x.id === m.id);
     if (m.kind === 'ask_human') {
       if (ai >= 0) state.askMessages[ai] = m;
-      else state.askMessages.push(m);
+      else insertMessage(state.askMessages, m);
     } else if (ai >= 0) {
       state.askMessages.splice(ai, 1);
     }
@@ -318,10 +365,37 @@ function clearReplyTarget(room, id) {
   }
 }
 
-// Only replace timeline entries already loaded in the current room.
-export function updateMessageInStore(m) {
+// SSE or a later operation can take ownership before the HTTP response arrives.
+// Only the outstanding change may commit or roll back its own preview.
+export async function changeMessage(original, patch, url, options, render) {
+  const preview = { ...original, ...patch };
+  const { id } = original;
+  pendingChanges.set(id, preview);
+  updateMessageInStore(preview, true);
+  render(preview);
+  let result;
+  try {
+    result = await api(url, options);
+  } catch (err) {
+    if (pendingChanges.get(id) !== preview) return false;
+    updateMessageInStore(original);
+    render(original);
+    throw err;
+  }
+  if (pendingChanges.get(id) !== preview) return false;
+  updateMessageInStore(result);
+  render(result);
+  return true;
+}
+
+// Only a confirmed change can detach the reply target from a draft.
+export function updateMessageInStore(m, preview = false) {
   if (!m) return { inTimeline: false, prev: null };
-  if (m.resolved_at || m.kind !== 'ask_human') clearReplyTarget(m.room, m.id);
+  recordChange(m.room, m.id, m);
+  if (!preview) {
+    pendingChanges.delete(m.id);
+    if (m.resolved_at || m.kind !== 'ask_human') clearReplyTarget(m.room, m.id);
+  }
   let prev = state.openQuestions.find(q => q.id === m.id) || null;
   let inTimeline = false;
   if (m.room === state.currentRoom) {
@@ -335,7 +409,7 @@ export function updateMessageInStore(m) {
       const ai = state.askMessages.findIndex(x => x.id === m.id);
       if (m.kind === 'ask_human') {
         if (ai >= 0) state.askMessages[ai] = m;
-        else state.askMessages.push(m);
+        else insertMessage(state.askMessages, m);
         inTimeline = true;
       } else if (ai >= 0) {
         state.askMessages.splice(ai, 1);
@@ -354,6 +428,8 @@ export function updateMessageInStore(m) {
 }
 
 export function removeMessageFromState(id, roomName) {
+  pendingChanges.delete(id);
+  recordChange(roomName, id, null);
   clearReplyTarget(roomName, id);
   const prev = state.messages.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   state.messages = state.messages.filter(m => m.id !== id);
@@ -438,6 +514,7 @@ export function removeRoomFromState(roomName) {
   }
   discardDraft(roomName);
   evictRoomSnapshot(roomName);
+  for (const [id, m] of pendingChanges) if (m.room === roomName) pendingChanges.delete(id);
   for (const send of state.outbox.values()) if (send.room === roomName) forgetSend(send);
   updateDocumentTitle();
   invalidate('nav', 'header');

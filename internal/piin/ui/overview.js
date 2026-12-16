@@ -9,7 +9,6 @@ import {
 import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, boardTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { renderRoomBadgesHTML } from './nav.js';
-import { updateMessageInStore } from './store.js';
 
 let hooks = {};
 export function initOverview(h) {
@@ -346,22 +345,7 @@ function wireOverview() {
     const resBtn = e.target.closest('[data-ov-resolve-id]');
     if (resBtn) {
       const id = Number(resBtn.dataset.ovResolveId);
-      const orig = state.openQuestions.find(q => q.id === id) || state.overview?.open_questions?.find(q => q.id === id);
-      const prev = orig ? { ...orig } : null;
-      if (prev) {
-        updateMessageInStore({ ...prev, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() });
-      } else {
-        resBtn.disabled = true;
-      }
-      try {
-        const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
-        updateMessageInStore(updated);
-        toast(english ? 'Question resolved' : '已解决该问题');
-      } catch (err) {
-        if (prev) updateMessageInStore(prev);
-        else resBtn.disabled = false;
-        toast(err.message);
-      }
+      await hooks.changeQuestion(id, 'resolve-only');
       return;
     }
     const repBtn = e.target.closest('[data-ov-reply-id]');

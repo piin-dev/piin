@@ -262,7 +262,7 @@ export function fetchThumb(fileId) {
     const url = URL.createObjectURL(blob);
     return { url, blob };
   })().catch(err => {
-    state.thumbCache.delete(fileId);
+    if (state.thumbCache.get(fileId) === p) state.thumbCache.delete(fileId);
     throw err;
   });
   state.thumbCache.set(fileId, p);

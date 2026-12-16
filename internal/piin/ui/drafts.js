@@ -111,6 +111,8 @@ export function discardDraft(room) {
 // One key per send keeps the next draft and concurrent tabs independent.
 export function rememberSend(room, draft) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  // The upload is complete. Keep its metadata and placement, release the File.
+  for (const item of draft.pendingFiles) delete item.file;
   state.outbox.set(id, { id, room, draft, resolvesId: draft.resolving?.id, status: 'queued' });
   try { localStorage.setItem(prefix() + room + ':' + id, stored(draft)); }
   catch (_) { warnStorage(); }
@@ -121,6 +123,15 @@ export function forgetSend({ room, id }) {
   if (!state.me) return;
   try { localStorage.removeItem(prefix() + room + ':' + id); }
   catch (_) { warnStorage(); }
+}
+
+// A different tab may have retried, edited or discarded this recovered copy.
+export function forgetStoredCopy(key) {
+  if (!key || !state.me || !key.startsWith(prefix())) return;
+  const send = state.outbox.get(key.slice(key.lastIndexOf(':') + 1));
+  if (!send || send.status !== 'failed' || key !== prefix() + send.room + ':' + send.id) return;
+  state.outbox.delete(send.id);
+  return send.room;
 }
 
 export function hasDraft(room) {

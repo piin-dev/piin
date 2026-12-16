@@ -1,6 +1,6 @@
 import { initFilePicker } from './files.js';
-import { clearDrafts, flushDrafts, loadDrafts } from './drafts.js';
-import { confirmSend } from './outbox.js';
+import { clearDrafts, flushDrafts, forgetStoredCopy, loadDrafts } from './drafts.js';
+import { confirmSend, queueMessage, renderOutbox } from './outbox.js';
 import { initJoinReview, openJoinReview, resetJoinReview, receiveJoinRequests } from './join.js';
 import { english, localizeShell, sessionExpired } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
@@ -8,11 +8,11 @@ import { english, localizeShell, sessionExpired } from './language.js';
 
 import {
   $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps, totalOpenAsks,
-  roomApi, formatRoomLabel, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs, prefersReducedMotion,
+  formatRoomLabel, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs, prefersReducedMotion,
   openSheet, closeSheet, isDrawer, positionOverlay, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
 import { colorFor, renderAvatarInner } from './markdown.js';
-import { onInvalidate, setRoomsData, applyRoomDetail, saveRoomSnapshot, getRoomSnapshot, clearRoomSnapshots } from './store.js';
+import { onInvalidate, setRoomsData, applyRoomDetail, readRoomPage, saveRoomSnapshot, getRoomSnapshot, clearRoomSnapshots } from './store.js';
 import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
@@ -20,7 +20,7 @@ import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from '
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges, setUnreadBoundary,
   renderTimelineFull, scrollToBottom, hydrateImages, hideRefPreview,
-  hasMessageChanges, leaveMessageEdit, applyFilter, loadOlderMessages
+  hasMessageChanges, leaveMessageEdit, applyFilter, loadOlderMessages, changeQuestion
 } from './timeline.js';
 import {
   initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeReply,
@@ -105,17 +105,7 @@ async function selectOverview(opts = {}) {
   ++state.navSeq;
   if (state.currentRoom) {
     saveRoomDraft(state.currentRoom);
-    if (!state.roomLoading && state.roomDetail?.name === state.currentRoom) {
-      saveRoomSnapshot(state.currentRoom, {
-        roomDetail: state.roomDetail,
-        messages: state.messages,
-        hasMoreOlder: state.hasMoreOlder,
-        members: state.roomMembers,
-        canPost: state.roomCanPost,
-        canBoard: state.roomCanBoard,
-        stale: false
-      });
-    }
+    saveRoomSnapshot();
   }
   state.roomLoading = false;
   state.boardEditing = false;
@@ -158,17 +148,7 @@ async function selectRoom(name, opts = {}) {
   if (name !== state.currentRoom && !(await mayLeaveRoom(opts.fromHash))) return false;
   if (state.currentRoom && state.currentRoom !== name) {
     saveRoomDraft(state.currentRoom);
-    if (!state.roomLoading && state.roomDetail?.name === state.currentRoom) {
-      saveRoomSnapshot(state.currentRoom, {
-        roomDetail: state.roomDetail,
-        messages: state.messages,
-        hasMoreOlder: state.hasMoreOlder,
-        members: state.roomMembers,
-        canPost: state.roomCanPost,
-        canBoard: state.roomCanBoard,
-        stale: false
-      });
-    }
+    saveRoomSnapshot();
   }
   const seq = ++state.navSeq;
   state.view = 'room';
@@ -260,8 +240,8 @@ async function selectRoom(name, opts = {}) {
 
   $('timeline').setAttribute('aria-busy', 'true');
   try {
-    const data = await api(`${roomApi(name, '/messages')}?latest=1&limit=50&advance=false`);
-    if (seq !== state.navSeq) return;
+    const data = await readRoomPage(name);
+    if (!data || seq !== state.navSeq) return;
 
     state.roomMembers = data.members || [];
     state.roomCanPost = data.can_post !== false;
@@ -273,15 +253,7 @@ async function selectRoom(name, opts = {}) {
 
     state.roomLoading = false;
     applyRoomDetail(data.room);
-    saveRoomSnapshot(name, {
-      roomDetail: state.roomDetail,
-      messages: state.messages,
-      hasMoreOlder: state.hasMoreOlder,
-      members: state.roomMembers,
-      canPost: state.roomCanPost,
-      canBoard: state.roomCanBoard,
-      stale: false
-    });
+    saveRoomSnapshot();
     $('roomPanel').inert = false;
     $('togglePanelBtn').disabled = false;
     $('filterBtn').disabled = false;
@@ -423,6 +395,8 @@ const sharedHooks = {
   insertMention,
   insertMsgRef,
   primeReply,
+  queueMessage,
+  changeQuestion,
   openMembersDialog,
   catchUpOpenRoom,
   scheduleMarkRead,
@@ -667,6 +641,10 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('pagehide', flushDrafts);
 window.addEventListener('storage', (event) => {
+  if (event.newValue === null && forgetStoredCopy(event.key)) {
+    renderOutbox();
+    renderNav();
+  }
   if (event.key === TOKEN_KEY && state.token && event.oldValue === state.token && !event.newValue) {
     state.token = '';
     resetWorkspace();

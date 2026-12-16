@@ -3,7 +3,7 @@ import { english } from './language.js';
 // question resolution, delivery_hint toast feedback, and @mention/@all autocomplete.
 
 import { $, state, caps, roomApi, isCoarsePointer, api, toast, fetchThumb } from './state.js';
-import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
+import { esc, icon, stripMd, renderAvatarHTML, formatSize, isInsideOpenFence, isCssColorPrefix, isExternalRefPrefix } from './markdown.js';
 import { invalidate } from './store.js';
 import { discardDraft, scheduleDraftSave } from './drafts.js';
 import { isNearBottom, scrollToBottom } from './timeline.js';
@@ -383,47 +383,6 @@ export function sendMessage() {
 
 // --- @Mention / @all & #Message / #Room Autocomplete ---
 
-function isInsideOpenFence(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceDepth = 0;
-  for (let i = 0; i < lines.length - 1; i++) {
-    let line = lines[i];
-    let depth = 0;
-    while (true) {
-      const m = line.match(/^ {0,3}>\s?/);
-      if (!m) break;
-      depth++;
-      line = line.slice(m[0].length);
-    }
-    if (fenceChar && depth >= fenceDepth) {
-      const end = line.trim();
-      if (depth === fenceDepth && end.length >= fenceLen && [...end].every(c => c === fenceChar)) {
-        fenceChar = '';
-      }
-      continue;
-    }
-    fenceChar = '';
-    const fm = line.match(/^([ \t]*)(`{3,}|~{3,})([^\n]*)$/);
-    if (fm && !(fm[2][0] === '`' && fm[3].includes('`'))) {
-      fenceChar = fm[2][0];
-      fenceLen = fm[2].length;
-      fenceDepth = depth;
-    }
-  }
-  if (!fenceChar) return false;
-  let cur = lines[lines.length - 1];
-  let curDepth = 0;
-  while (true) {
-    const m = cur.match(/^ {0,3}>\s?/);
-    if (!m) break;
-    curDepth++;
-    cur = cur.slice(m[0].length);
-  }
-  return curDepth >= fenceDepth;
-}
-
 function findActiveComposerTrigger(before) {
   if (isInsideOpenFence(before)) return null;
   const lineStart = before.lastIndexOf('\n') + 1;
@@ -531,8 +490,8 @@ function findActiveComposerTrigger(before) {
         continue;
       }
       const beforeHash = line.slice(Math.max(0, i - 24), i);
-      const isCssColor = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i.test(beforeHash);
-      const isExternalRef = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i.test(beforeHash);
+      const isCssColor = isCssColorPrefix(beforeHash);
+      const isExternalRef = isExternalRefPrefix(beforeHash);
       const rest = line.slice(i + 1);
       // 6a. Completed #project/room slug followed by a non-slug separator, slash, or next trigger.
       const roomM = rest.match(/^([a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63})(?=[^a-zA-Z0-9._-])/i);

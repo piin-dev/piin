@@ -37,7 +37,7 @@ function pendingRow(send) {
   const preview = [draft.text, ...draft.pendingFiles.flatMap(f => [f.name, f.after])].filter(Boolean).join(' · ');
   const label = failed ? (english ? 'Unconfirmed' : '未确认')
     : status === 'queued' ? (english ? 'Queued' : '等待发送') : (english ? 'Sending…' : '发送中…');
-  return `<div class="outgoing" data-send-id="${send.id}" data-status="${status}">
+  return `<div class="outgoing" data-send-id="${esc(send.id)}" data-status="${status}">
     <div class="outgoing-body"><span class="outgoing-status">${label}</span>
       <span dir="auto">${esc(preview)}</span>${error ? `<div class="outgoing-error">${esc(error)}</div>` : ''}
     </div>
