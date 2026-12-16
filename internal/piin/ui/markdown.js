@@ -24,24 +24,39 @@ export function icon(id, cls = '') {
   return `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 }
 
+function parseQuotePrefix(line) {
+  let depth = 0;
+  let rest = line;
+  while (true) {
+    const m = rest.match(/^ {0,3}>\s?/);
+    if (!m) break;
+    depth++;
+    rest = rest.slice(m[0].length);
+  }
+  return { depth, rest };
+}
+
 function stripFencedBlocksForPreview(src) {
   const lines = src.split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    // Unwrap optional blockquote markers so fences inside `>` strip cleanly too.
-    const unquoted = lines[i].replace(/^(?: {0,3}>\s?)+/, '');
-    const fence = matchFenceOpen(unquoted);
+    const { depth, rest } = parseQuotePrefix(lines[i]);
+    const fence = matchFenceOpen(rest);
     if (fence) {
       out.push(' [code] ');
       i++;
       while (i < lines.length) {
-        const body = lines[i].replace(/^(?: {0,3}>\s?)+/, '');
-        if (isFenceClose(body, fence)) break;
+        const cur = parseQuotePrefix(lines[i]);
+        if (cur.depth < depth) {
+          i--;
+          break;
+        }
+        if (cur.depth === depth && isFenceClose(cur.rest, fence)) break;
         i++;
       }
       continue;
     }
-    out.push(unquoted);
+    out.push(rest);
   }
   return out.join('\n');
 }

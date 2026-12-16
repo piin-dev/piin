@@ -149,6 +149,17 @@ async function main() {
 
     const unclosed = stripMd('开头\n```js\nline1\nline2');
     assert.equal(unclosed, '开头 [code]');
+
+    // Quote-depth boundaries: leaving a blockquote ends an unclosed fence; deeper quote cannot close an outer fence.
+    const qExit = '> ~~~\n> @example\n@alex';
+    assert.equal(stripMd(qExit), '[code] @alex');
+    const qExitHtml = renderMarkdown(qExit, opts);
+    assert.ok(qExitHtml.includes('<code>@example</code>') && qExitHtml.includes('<span class="mention">@alex</span>'));
+
+    const qInner = '~~~\n> ~~~\n@sample\n~~~\n@alex';
+    assert.equal(stripMd(qInner), '[code] @alex');
+    const qInnerHtml = renderMarkdown(qInner, opts);
+    assert.ok(qInnerHtml.includes('&gt; ~~~\n@sample') && qInnerHtml.includes('<span class="mention">@alex</span>'));
   }
 
   console.log('ALL MARKDOWN PARSER TESTS PASSED (13 suites)');
