@@ -51,6 +51,11 @@ function inspect(area) {
     );
   }
   if (area === 'login') check('login top clipped', css('.login-card').getBoundingClientRect().top >= 0);
+  if (area === 'search' && innerHeight <= 460) {
+    const dialog = css('#quickSwitchDlg').getBoundingClientRect();
+    const close = css('#quickSwitchDlg .dlg-head button').getBoundingClientRect();
+    check('search close button clipped', close.right <= dialog.right && close.left >= css('#qsInput').getBoundingClientRect().right);
+  }
   if (area === 'room' || area === 'long') {
     const nav = css('#navRail'),
       panel = css('#roomPanel');
@@ -953,6 +958,8 @@ async function main() {
         [320, 640],
         [390, 844],
         [568, 320],
+        [844, 390],
+        [932, 460],
         [1280, 800],
       ]);
       await page.keyboard.press('Escape');

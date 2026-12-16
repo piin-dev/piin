@@ -1166,7 +1166,7 @@
     #quickSwitchDlg { --dialog-height: calc(var(--view-height) - var(--space-4)); }
     #quickSwitchDlg .dlg-inner { position: relative; padding: var(--space-2); }
     #qsTitle { display: none; }
-    #quickSwitchDlg .dlg-head { position: absolute; inset: var(--space-2) var(--space-2) auto auto; margin: 0; }
+    #quickSwitchDlg .dlg-head { position: absolute; inset: var(--space-2) var(--space-2) auto auto; width: var(--hit); margin: 0; }
     #qsInput { width: calc(100% - var(--hit) - var(--space-2)); }
     .qs-filters { margin-top: var(--space-2); }
     .qs-list { min-height: 76px; }
