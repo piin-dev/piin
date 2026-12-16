@@ -8,6 +8,7 @@ import {
 } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, boardTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
+import { renderRoomBadgesHTML } from './nav.js';
 import { updateMessageInStore } from './store.js';
 
 let hooks = {};
@@ -239,6 +240,14 @@ export function renderOverview() {
         const canSuggestArchive = !isMainRoom(r.name) && Boolean(r.parent) && r.open_questions === 0 && r.unread_count === 0 && idleDays >= 7;
         const sp = splitRoom(r.name);
         const unread = splitUnreadCounts(r, false);
+        const idleTag = canSuggestArchive ? `<span class="ov-idle-tag" title="${english ? 'No activity for a week and no open questions. Consider archiving.' : '该子房已连续 7 天以上无活动且无待处理，可考虑结项归档'}">${english ? 'Inactive' : '可归档'}</span>` : '';
+        const cardBadges = renderRoomBadgesHTML({
+          openQuestions: r.open_questions || 0,
+          mentions: unread.mentions,
+          other: unread.other,
+          askStyle: 'label',
+          extraHTML: idleTag
+        }).html;
         const titleHTML = sp
           ? `<span class="room-crumb-proj">${esc(r.project || (sp.project === DEFAULT_PROJECT_SLUG ? DEFAULT_PROJECT_NAME : sp.project))}</span><span class="room-crumb-sep">/</span><span>${esc(sp.slug)}</span>`
           : `<span><span class="room-hash">#</span>${esc(r.name)}</span>${r.project ? `<span class="token-tag">${esc(r.project)}</span>` : ''}`;
@@ -246,12 +255,7 @@ export function renderOverview() {
           <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
             <div class="ov-card-head">
               <span class="ov-card-title" title="${esc(formatRoomLabel(r.name, r.project))}">${titleHTML}</span>
-              <span class="room-badges">
-                ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} ${english ? 'open' : '待处理'}</span>` : ''}
-                ${unread.mentions > 0 ? `<span class="pill pill-accent" title="${esc(english ? `${unread.mentions} mention${unread.mentions === 1 ? '' : 's'}` : `${unread.mentions} 条提及你`)}">@${unread.mentions}</span>` : ''}
-                ${unread.other > 0 ? `<span class="pill pill-unread" title="${esc(english ? `${unread.other} unread` : `${unread.other} 条未读讨论`)}">${unread.other}</span>` : ''}
-                ${canSuggestArchive ? `<span class="ov-idle-tag" title="${english ? 'No activity for a week and no open questions. Consider archiving.' : '该子房已连续 7 天以上无活动且无待处理，可考虑结项归档'}">${english ? 'Inactive' : '可归档'}</span>` : ''}
-              </span>
+              <span class="room-badges">${cardBadges}</span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
             ${r.board?.trim() && r.board_updated_at ? `<time class="ov-board-time" datetime="${esc(r.board_updated_at)}" title="${esc(formatFullTime(r.board_updated_at))}">${esc(boardTime(r.board_updated_at))}</time>` : ''}
@@ -342,13 +346,20 @@ function wireOverview() {
     const resBtn = e.target.closest('[data-ov-resolve-id]');
     if (resBtn) {
       const id = Number(resBtn.dataset.ovResolveId);
-      resBtn.disabled = true;
+      const orig = state.openQuestions.find(q => q.id === id) || state.overview?.open_questions?.find(q => q.id === id);
+      const prev = orig ? { ...orig } : null;
+      if (prev) {
+        updateMessageInStore({ ...prev, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() });
+      } else {
+        resBtn.disabled = true;
+      }
       try {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
         updateMessageInStore(updated);
         toast(english ? 'Question resolved' : '已解决该问题');
       } catch (err) {
-        resBtn.disabled = false;
+        if (prev) updateMessageInStore(prev);
+        else resBtn.disabled = false;
         toast(err.message);
       }
       return;

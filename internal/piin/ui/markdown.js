@@ -24,6 +24,41 @@ export function icon(id, cls = '') {
   return `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 }
 
+const CSS_COLOR_PREFIX_RE = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i;
+const EXTERNAL_REF_PREFIX_RE = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i;
+
+export function isCssColorPrefix(before) {
+  return CSS_COLOR_PREFIX_RE.test(String(before || ''));
+}
+
+export function isExternalRefPrefix(before) {
+  return EXTERNAL_REF_PREFIX_RE.test(String(before || ''));
+}
+
+export function isInsideOpenFence(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let fence = null;
+  let fenceDepth = 0;
+  for (let idx = 0; idx < lines.length - 1; idx++) {
+    const { depth, rest } = parseQuotePrefix(lines[idx]);
+    if (fence) {
+      if (depth < fenceDepth) {
+        fence = null;
+      } else {
+        if (depth === fenceDepth && isFenceClose(rest, fence)) fence = null;
+        continue;
+      }
+    }
+    const opened = matchFenceOpen(rest);
+    if (opened) {
+      fence = opened;
+      fenceDepth = depth;
+    }
+  }
+  if (!fence) return false;
+  return parseQuotePrefix(lines[lines.length - 1]).depth >= fenceDepth;
+}
+
 function parseQuotePrefix(line) {
   let depth = 0;
   let rest = line;
@@ -850,8 +885,8 @@ function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
           const tok = s.slice(i + 1, j);
           if (/^[1-9][0-9]*$/.test(tok)) {
             const id = Number(tok);
-            const isCssColor = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i.test(plainTail);
-            const isExternalRef = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i.test(plainTail);
+            const isCssColor = isCssColorPrefix(plainTail);
+            const isExternalRef = isExternalRefPrefix(plainTail);
             if (Number.isSafeInteger(id) && !isCssColor && !isExternalRef) {
               const ref = opts.resolveMsgRef(id);
               if (ref) {

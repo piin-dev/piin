@@ -6,7 +6,60 @@ import { discardDraft, scheduleDraftSave } from './drafts.js';
 
 const listeners = new Map(); // area -> Set<fn>
 const dirtyAreas = new Set();
+const roomCache = new Map(); // room -> { roomDetail, messages, hasMoreOlder, members, canPost, canBoard, stale }
+const MAX_ROOM_CACHE = 12;
+const MAX_CACHED_MESSAGES = 50;
 let rafScheduled = false;
+
+export function saveRoomSnapshot(roomName, snap) {
+  if (!roomName || !snap?.roomDetail) return;
+  const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+  const trimmed = msgs.length > MAX_CACHED_MESSAGES;
+  const tail = trimmed ? msgs.slice(-MAX_CACHED_MESSAGES) : msgs.slice();
+  roomCache.delete(roomName);
+  roomCache.set(roomName, {
+    roomDetail: { ...snap.roomDetail },
+    messages: tail,
+    hasMoreOlder: Boolean(snap.hasMoreOlder || trimmed),
+    members: Array.isArray(snap.members) ? snap.members.slice() : [],
+    canPost: Boolean(snap.canPost),
+    canBoard: Boolean(snap.canBoard),
+    stale: Boolean(snap.stale)
+  });
+  while (roomCache.size > MAX_ROOM_CACHE) {
+    const oldest = roomCache.keys().next().value;
+    if (oldest === roomName) break;
+    roomCache.delete(oldest);
+  }
+}
+
+export function getRoomSnapshot(roomName) {
+  if (!roomName || !roomCache.has(roomName)) return null;
+  const snap = roomCache.get(roomName);
+  roomCache.delete(roomName);
+  roomCache.set(roomName, snap);
+  return {
+    roomDetail: { ...snap.roomDetail },
+    messages: snap.messages.slice(),
+    hasMoreOlder: snap.hasMoreOlder,
+    members: snap.members.slice(),
+    canPost: snap.canPost,
+    canBoard: snap.canBoard,
+    stale: snap.stale
+  };
+}
+
+export function evictRoomSnapshot(roomName) {
+  if (roomName) roomCache.delete(roomName);
+}
+
+export function markRoomSnapshotsStale() {
+  for (const snap of roomCache.values()) snap.stale = true;
+}
+
+export function clearRoomSnapshots() {
+  roomCache.clear();
+}
 
 export function onInvalidate(area, fn) {
   if (!listeners.has(area)) listeners.set(area, new Set());
@@ -100,6 +153,17 @@ export function applyRoomDetail(detail) {
       state.roomCanBoard = false;
     }
   }
+  const cached = roomCache.get(detail.name);
+  if (cached) {
+    const wasArchived = Boolean(cached.roomDetail?.archived_at);
+    cached.roomDetail = { ...cached.roomDetail, ...detail, archived_at: archivedAt };
+    if (archivedAt) {
+      cached.canPost = false;
+      cached.canBoard = false;
+    } else if (wasArchived) {
+      cached.stale = true;
+    }
+  }
   const idx = state.rooms.findIndex(r => r.name === detail.name);
   if (idx >= 0) {
     const prevArchived = Boolean(state.rooms[idx].archived_at);
@@ -173,6 +237,19 @@ export function applyIncomingMessageDelta(m) {
       room.unread_count = (room.unread_count || 0) + 1;
       if (messageMentionsMe(m)) {
         room.unread_mentions = (room.unread_mentions || 0) + 1;
+      }
+    }
+  }
+  const cached = m.room !== state.currentRoom ? roomCache.get(m.room) : null;
+  if (cached) {
+    const ci = cached.messages.findIndex(x => x.id === m.id);
+    if (ci >= 0) {
+      cached.messages[ci] = m;
+    } else {
+      cached.messages.push(m);
+      if (cached.messages.length > MAX_CACHED_MESSAGES) {
+        cached.messages.splice(0, cached.messages.length - MAX_CACHED_MESSAGES);
+        cached.hasMoreOlder = true;
       }
     }
   }
@@ -262,6 +339,12 @@ export function updateMessageInStore(m) {
         inTimeline = true;
       }
     }
+  } else {
+    const cached = roomCache.get(m.room);
+    if (cached) {
+      const ci = cached.messages.findIndex(x => x.id === m.id);
+      if (ci >= 0) cached.messages[ci] = m;
+    }
   }
   syncAskState(m, prev);
   return { inTimeline, prev };
@@ -273,6 +356,10 @@ export function removeMessageFromState(id, roomName) {
   state.messages = state.messages.filter(m => m.id !== id);
   if (state.askMessages) {
     state.askMessages = state.askMessages.filter(m => m.id !== id);
+  }
+  const cached = roomName ? roomCache.get(roomName) : null;
+  if (cached) {
+    cached.messages = cached.messages.filter(m => m.id !== id);
   }
   const hadOpenAsk = state.openQuestions.some(q => q.id === id) || (prev && prev.kind === 'ask_human' && !prev.resolved_at);
   state.openQuestions = state.openQuestions.filter(q => q.id !== id);
@@ -347,6 +434,7 @@ export function removeRoomFromState(roomName) {
     state.overview.open_questions = state.overview.open_questions.filter(q => q.room !== roomName);
   }
   discardDraft(roomName);
+  evictRoomSnapshot(roomName);
   updateDocumentTitle();
   invalidate('nav', 'header');
   if (state.view === 'overview') invalidate('overview');

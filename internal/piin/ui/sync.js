@@ -5,7 +5,8 @@ import { english, sessionExpired } from './language.js';
 import { $, TOKEN_KEY, state, roomApi, api } from './state.js';
 import {
   setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
-  updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState, invalidate
+  updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState,
+  saveRoomSnapshot, evictRoomSnapshot, markRoomSnapshotsStale, invalidate
 } from './store.js';
 import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, isNearBottom } from './timeline.js';
 import { renderOverview } from './overview.js';
@@ -113,9 +114,19 @@ export async function catchUpOpenRoom(replaceMessages = false) {
       if (couldPost !== state.roomCanPost) renderTimelineFull(true);
       for (const m of data.messages || []) ingestLiveMessage(m, false);
     }
+    saveRoomSnapshot(room, {
+      roomDetail: state.roomDetail,
+      messages: state.messages,
+      hasMoreOlder: state.hasMoreOlder,
+      members: state.roomMembers,
+      canPost: state.roomCanPost,
+      canBoard: state.roomCanBoard,
+      stale: false
+    });
     scheduleMarkRead();
     return true;
-  } catch (_) {
+  } catch (err) {
+    if (err?.status === 403 || err?.status === 404) evictRoomSnapshot(room);
     return false;
   }
 }
@@ -145,6 +156,7 @@ export function startSSE() {
 
         setConnUI(true);
         backoff = 1200;
+        markRoomSnapshotsStale();
         refreshRooms().catch(() => {});
         if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false).catch(() => {});
 
@@ -238,6 +250,7 @@ function handleSSEChunk(chunk) {
   }
 
   if (ev.type === 'room_cleared' && ev.room) {
+    evictRoomSnapshot(ev.room);
     if (state.view === 'room' && ev.room === state.currentRoom) {
       catchUpOpenRoom(true);
     }

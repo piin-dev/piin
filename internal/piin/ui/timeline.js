@@ -736,22 +736,52 @@ async function saveInlineEdit(id) {
   const kindSel = $('inlineEditKind');
   const payload = { body };
   if (kindSel) payload.kind = kindSel.value;
-  ta.readOnly = true;
-  const controls = ta.closest('.msg-edit-box').querySelectorAll('select, button');
-  controls.forEach(btn => { btn.disabled = true; });
+  const orig = activeMessagesList().find(m => m.id === id) || state.messages.find(m => m.id === id);
+  const prev = orig ? { ...orig } : null;
+  const draftText = ta.value;
+  const draftKind = kindSel ? kindSel.value : (orig?.kind || 'chat');
+
+  if (prev) {
+    state.editingMsgId = 0;
+    state.editingDraftText = '';
+    state.editingDraftKind = '';
+    const optimistic = { ...prev, body, kind: payload.kind || prev.kind, edited_at: new Date().toISOString() };
+    updateMessageInStore(optimistic);
+    patchMessageNode(optimistic);
+  } else {
+    ta.readOnly = true;
+    ta.closest('.msg-edit-box')?.querySelectorAll('select, button').forEach(btn => { btn.disabled = true; });
+  }
   try {
     const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: payload });
-    if (state.editingMsgId === id) {
-      state.editingMsgId = 0;
-      state.editingDraftText = '';
-      state.editingDraftKind = '';
-    }
     updateMessageInStore(updated);
     patchMessageNode(updated);
     toast(english ? 'Message updated' : '消息已更新');
   } catch (err) {
-    ta.readOnly = false;
-    controls.forEach(btn => { btn.disabled = false; });
+    if (prev) {
+      updateMessageInStore(prev);
+      if (state.currentRoom === prev.room && !state.editingMsgId) {
+        state.editingMsgId = id;
+        state.editingDraftText = draftText;
+        state.editingDraftKind = draftKind;
+        const list = activeMessagesList();
+        const idx = list.findIndex(x => x.id === id);
+        const el = $('timelineCol').querySelector(`[data-msg-id="${id}"]`);
+        if (el && idx >= 0) {
+          const tpl = document.createElement('template');
+          tpl.innerHTML = renderMessageHTML(prev, idx > 0 ? list[idx - 1] : null, false).trim();
+          const row = tpl.content.firstElementChild;
+          el.replaceWith(row);
+          hydrateImages(row);
+          $('inlineEditTa')?.focus();
+        }
+      } else {
+        patchMessageNode(prev);
+      }
+    } else {
+      ta.readOnly = false;
+      ta.closest('.msg-edit-box')?.querySelectorAll('select, button').forEach(btn => { btn.disabled = false; });
+    }
     toast((english ? 'Could not save. ' : '保存失败，') + err.message);
   }
 }
@@ -877,21 +907,37 @@ function wireTimeline() {
         toast(err.message);
       }
     } else if (btn.dataset.askAct === 'resolve-only') {
+      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
+      const prev = orig ? { ...orig } : null;
+      if (prev) {
+        const optimistic = { ...prev, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() };
+        updateMessageInStore(optimistic);
+        patchMessageNode(optimistic);
+      }
       try {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
         updateMessageInStore(updated);
         patchMessageNode(updated);
         toast(english ? 'Question resolved' : '已解决该问题');
       } catch (err) {
+        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
         toast(err.message);
       }
     } else if (btn.dataset.askAct === 'to-chat') {
+      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
+      const prev = orig ? { ...orig } : null;
+      if (prev) {
+        const optimistic = { ...prev, kind: 'chat', resolved_by: '', resolved_at: '' };
+        updateMessageInStore(optimistic);
+        patchMessageNode(optimistic);
+      }
       try {
         const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: { kind: 'chat' } });
         updateMessageInStore(updated);
         patchMessageNode(updated);
         toast(english ? 'Converted to a message' : '已转为普通消息');
       } catch (err) {
+        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
         toast(err.message);
       }
     }
@@ -1018,12 +1064,20 @@ function wireTimeline() {
     },
     'reopen': async (btn) => {
       const id = Number(btn.dataset.id);
+      const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id);
+      const prev = orig ? { ...orig } : null;
+      if (prev) {
+        const optimistic = { ...prev, resolved_by: '', resolved_at: '' };
+        updateMessageInStore(optimistic);
+        patchMessageNode(optimistic);
+      }
       try {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: { reopen: true } });
         updateMessageInStore(updated);
         patchMessageNode(updated);
         toast((english ? 'Reopened' : '已重新标记为待处理'));
       } catch (err) {
+        if (prev) { updateMessageInStore(prev); patchMessageNode(prev); }
         toast(err.message);
       }
     }

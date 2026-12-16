@@ -243,8 +243,15 @@ export async function api(path, opts = {}) {
   return data;
 }
 
+const MAX_THUMB_CACHE = 48;
+
 export function fetchThumb(fileId) {
-  if (state.thumbCache.has(fileId)) return state.thumbCache.get(fileId);
+  if (state.thumbCache.has(fileId)) {
+    const existing = state.thumbCache.get(fileId);
+    state.thumbCache.delete(fileId);
+    state.thumbCache.set(fileId, existing);
+    return existing;
+  }
   const p = (async () => {
     const res = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
       headers: { Authorization: 'Bearer ' + state.token }
@@ -258,6 +265,13 @@ export function fetchThumb(fileId) {
     throw err;
   });
   state.thumbCache.set(fileId, p);
+  while (state.thumbCache.size > MAX_THUMB_CACHE) {
+    const oldestKey = state.thumbCache.keys().next().value;
+    if (oldestKey === fileId) break;
+    const evicted = state.thumbCache.get(oldestKey);
+    state.thumbCache.delete(oldestKey);
+    evicted?.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
+  }
   return p;
 }
 

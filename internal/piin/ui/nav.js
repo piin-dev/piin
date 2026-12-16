@@ -18,6 +18,38 @@ export function initNav(h) {
   wireNav();
 }
 
+// Single source of truth for the 3-tier room badge strip across sidebar, collapsed groups, quick switcher, and overview.
+export function renderRoomBadgesHTML({ openQuestions = 0, mentions = 0, other = 0, askStyle = 'plain', readOnly = false, extraHTML = '' }) {
+  const badges = [];
+  const srBits = [];
+  if (readOnly) {
+    badges.push(`<span class="pill pill-xs">${english ? 'Read only' : '只读'}</span>`);
+    srBits.push(english ? 'Read only' : '只读');
+  }
+  if (openQuestions > 0) {
+    if (askStyle === 'icon') {
+      badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${openQuestions}</span></span>`);
+    } else if (askStyle === 'label') {
+      badges.push(`<span class="pill pill-ask">${openQuestions} ${english ? 'open' : '待处理'}</span>`);
+    } else {
+      badges.push(`<span class="pill pill-ask">${openQuestions}</span>`);
+    }
+    srBits.push(english ? `${openQuestions} open` : `${openQuestions} 个待处理`);
+  }
+  if (mentions > 0) {
+    const mTitle = english ? `${mentions} mention${mentions === 1 ? '' : 's'}` : `${mentions} 条提及你`;
+    badges.push(`<span class="pill pill-accent" title="${esc(mTitle)}">@${mentions}</span>`);
+    srBits.push(mTitle);
+  }
+  if (other > 0) {
+    const oTitle = english ? `${other} unread` : `${other} 条未读讨论`;
+    badges.push(`<span class="pill pill-unread" title="${esc(oTitle)}">${other}</span>`);
+    srBits.push(oTitle);
+  }
+  if (extraHTML) badges.push(extraHTML);
+  return { html: badges.join(''), srText: srBits.join(english ? ', ' : '，'), count: badges.length };
+}
+
 function projectGroupKey(room, byName) {
   const sp = splitRoom(room.name);
   if (sp) return sp.project;
@@ -128,33 +160,20 @@ export function renderNav() {
       displaySlug = r.name.slice(projSlugKey.length + 1);
     }
 
-    const badges = [];
-    const srBits = [];
-    if (r.read_only && !r.archived_at) {
-      badges.push(`<span class="pill pill-xs">${english ? 'Read only' : '只读'}</span>`);
-      srBits.push(english ? 'Read only' : '只读');
-    }
-    if (r.open_questions > 0) {
-      badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
-      srBits.push(english ? `${r.open_questions} open` : `${r.open_questions} 个待处理`);
-    }
     const unread = splitUnreadCounts(r, true);
-    if (unread.mentions > 0) {
-      const mTitle = english ? `${unread.mentions} mention${unread.mentions === 1 ? '' : 's'}` : `${unread.mentions} 条提及你`;
-      badges.push(`<span class="pill pill-accent" title="${esc(mTitle)}">@${unread.mentions}</span>`);
-      srBits.push(mTitle);
-    }
-    if (unread.other > 0) {
-      const oTitle = english ? `${unread.other} unread` : `${unread.other} 条未读讨论`;
-      badges.push(`<span class="pill pill-unread" title="${esc(oTitle)}">${unread.other}</span>`);
-      srBits.push(oTitle);
-    }
+    const { html: badgeHTML, srText, count: badgeCount } = renderRoomBadgesHTML({
+      openQuestions: r.open_questions || 0,
+      mentions: unread.mentions,
+      other: unread.other,
+      askStyle: 'icon',
+      readOnly: Boolean(r.read_only && !r.archived_at)
+    });
     const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
       <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="${esc(labelTitle)}${r.topic ? ' · ' + esc(r.topic) : ''}">
         <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span>${state.drafts.has(r.name) ? draftMarker : ''}</span>
-        ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
-        ${srBits.length ? `<span class="sr-only">${esc(srBits.join(english ? ', ' : '，'))}</span>` : ''}
+        ${badgeCount ? `<span class="room-badges" aria-hidden="true">${badgeHTML}</span>` : ''}
+        ${srText ? `<span class="sr-only">${esc(srText)}</span>` : ''}
       </button>
     `;
   };
@@ -193,13 +212,8 @@ export function renderNav() {
         const gAsks = list.reduce((s, x) => s + (x.open_questions || 0), 0);
         const gMentions = list.reduce((s, x) => s + splitUnreadCounts(x, true).mentions, 0);
         const gOther = list.reduce((s, x) => s + splitUnreadCounts(x, true).other, 0);
-        const foldedBadges = collapsed ? `
-          <span class="room-badges">
-            ${gAsks > 0 ? `<span class="pill pill-ask">${gAsks}</span>` : ''}
-            ${gMentions > 0 ? `<span class="pill pill-accent">@${gMentions}</span>` : ''}
-            ${gOther > 0 ? `<span class="pill pill-unread">${gOther}</span>` : ''}
-          </span>
-        ` : '';
+        const foldedHTML = collapsed ? renderRoomBadgesHTML({ openQuestions: gAsks, mentions: gMentions, other: gOther }).html : '';
+        const foldedBadges = foldedHTML ? `<span class="room-badges">${foldedHTML}</span>` : '';
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
             <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="${english ? 'New room in ' + esc(label) : '在「' + esc(label) + '」中新建房间'}" title="${english ? 'New room' : '新建房间'}">
@@ -375,6 +389,7 @@ export function renderQuickSwitcher() {
       if (it.type === 'room') {
         const r = it.room;
         const u = splitUnreadCounts(r, false);
+        const qsBadges = renderRoomBadgesHTML({ openQuestions: r.open_questions || 0, mentions: u.mentions, other: u.other }).html;
         return `
           <button type="button" class="qs-item" role="option" tabindex="-1" id="qs-opt-${i}" aria-selected="false" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
@@ -382,11 +397,7 @@ export function renderQuickSwitcher() {
               ${r.archived_at ? `<span class="pill pill-xs">${english ? 'Archived' : '已归档'}</span>` : ''}
               ${r.topic ? `<span class="qs-sub">${esc(r.topic)}</span>` : ''}
             </span>
-            <span class="room-badges">
-              ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions}</span>` : ''}
-              ${u.mentions > 0 ? `<span class="pill pill-accent">@${u.mentions}</span>` : ''}
-              ${u.other > 0 ? `<span class="pill pill-unread">${u.other}</span>` : ''}
-            </span>
+            <span class="room-badges">${qsBadges}</span>
           </button>
         `;
       }

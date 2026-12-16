@@ -11,7 +11,7 @@ import {
   openSheet, closeSheet, isDrawer, positionOverlay, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
 import { colorFor, renderAvatarInner } from './markdown.js';
-import { onInvalidate, setRoomsData, applyRoomDetail } from './store.js';
+import { onInvalidate, setRoomsData, applyRoomDetail, saveRoomSnapshot, getRoomSnapshot, clearRoomSnapshots } from './store.js';
 import { initDialogs, confirmDialog } from './dialogs.js';
 import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
@@ -102,8 +102,21 @@ async function mayLeaveRoom(fromHash = false) {
 async function selectOverview(opts = {}) {
   if (!(await mayLeaveRoom(opts.fromHash))) return;
   ++state.navSeq;
+  if (state.currentRoom) {
+    saveRoomDraft(state.currentRoom);
+    if (!state.roomLoading && state.roomDetail?.name === state.currentRoom) {
+      saveRoomSnapshot(state.currentRoom, {
+        roomDetail: state.roomDetail,
+        messages: state.messages,
+        hasMoreOlder: state.hasMoreOlder,
+        members: state.roomMembers,
+        canPost: state.roomCanPost,
+        canBoard: state.roomCanBoard,
+        stale: false
+      });
+    }
+  }
   state.roomLoading = false;
-  if (state.currentRoom) saveRoomDraft(state.currentRoom);
   state.boardEditing = false;
   state.boardDirty = false;
   state.editingMsgId = 0;
@@ -144,6 +157,17 @@ async function selectRoom(name, opts = {}) {
   if (name !== state.currentRoom && !(await mayLeaveRoom(opts.fromHash))) return false;
   if (state.currentRoom && state.currentRoom !== name) {
     saveRoomDraft(state.currentRoom);
+    if (!state.roomLoading && state.roomDetail?.name === state.currentRoom) {
+      saveRoomSnapshot(state.currentRoom, {
+        roomDetail: state.roomDetail,
+        messages: state.messages,
+        hasMoreOlder: state.hasMoreOlder,
+        members: state.roomMembers,
+        canPost: state.roomCanPost,
+        canBoard: state.roomCanBoard,
+        stale: false
+      });
+    }
   }
   const seq = ++state.navSeq;
   state.view = 'room';
@@ -154,26 +178,8 @@ async function selectRoom(name, opts = {}) {
   $('timeline').hidden = false;
 
   const isSameRoom = name === state.currentRoom;
+  const cached = !isSameRoom ? getRoomSnapshot(name) : null;
   if (!isSameRoom) {
-    revokeThumbs();
-    state.roomDetail = null;
-    state.roomCanPost = false;
-    state.roomCanBoard = false;
-    state.messages = [];
-    state.roomMembers = [];
-    const loading = document.createElement('p');
-    loading.className = 'empty-state';
-    loading.setAttribute('role', 'status');
-    loading.textContent = english ? 'Loading messages…' : '正在加载消息…';
-    $('timelineCol').replaceChildren(loading);
-    $('curRoomName').textContent = formatRoomLabel(name);
-    $('curRoomTopic').hidden = true;
-    $('headerAskBtn').hidden = true;
-    $('togglePanelBtn').disabled = true;
-    $('editBoardBtn').disabled = true;
-    $('filterBtn').disabled = true;
-    $('filesBtn').disabled = true;
-    $('roomPanel').inert = true;
     state.boardEditing = false;
     state.boardDirty = false;
     state.editingMsgId = 0;
@@ -185,11 +191,31 @@ async function selectRoom(name, opts = {}) {
     // Reset settings <details> closed when switching rooms so whiteboard leads immediately!
     const det = $('roomSettingsDetails');
     if (det) det.open = false;
+
+    if (!cached) {
+      state.roomDetail = null;
+      state.roomCanPost = false;
+      state.roomCanBoard = false;
+      state.messages = [];
+      state.roomMembers = [];
+      const loading = document.createElement('p');
+      loading.className = 'empty-state';
+      loading.setAttribute('role', 'status');
+      loading.textContent = english ? 'Loading messages…' : '正在加载消息…';
+      $('timelineCol').replaceChildren(loading);
+      $('curRoomName').textContent = formatRoomLabel(name);
+      $('curRoomTopic').hidden = true;
+      $('headerAskBtn').hidden = true;
+      $('togglePanelBtn').disabled = true;
+      $('editBoardBtn').disabled = true;
+      $('filterBtn').disabled = true;
+      $('filesBtn').disabled = true;
+      $('roomPanel').inert = true;
+    }
   }
 
   state.currentRoom = name;
-  state.roomLoading = true;
-  state.unseenBelow = 0;
+  state.roomLoading = !cached;
   state.unseenBelow = 0;
   state.unseenMentionsBelow = 0;
   $('newMsgPill').hidden = true;
@@ -204,10 +230,35 @@ async function selectRoom(name, opts = {}) {
     history[method](null, '', `#room/${name}`);
   }
 
+  const prevSummary = state.rooms.find(r => r.name === name);
+  const hadUnread = prevSummary ? prevSummary.unread_count : 0;
+
+  if (cached) {
+    state.roomDetail = cached.roomDetail;
+    state.roomMembers = cached.members;
+    state.roomCanPost = cached.canPost;
+    state.roomCanBoard = cached.canBoard;
+    state.messages = cached.messages;
+    state.hasMoreOlder = cached.hasMoreOlder;
+    setUnreadBoundary(hadUnread);
+    $('timeline').setAttribute('aria-busy', 'false');
+    $('roomPanel').inert = false;
+    $('togglePanelBtn').disabled = false;
+    $('filterBtn').disabled = false;
+    $('filesBtn').disabled = false;
+    renderStageHeader();
+    renderRoomPanel();
+    syncComposerAccess();
+    renderTimelineFull(false);
+    scrollToBottom(false);
+    // Stale-while-revalidate in the background so switching rooms is instant yet authoritative.
+    const revalidate = catchUpOpenRoom(Boolean(cached.stale));
+    if (opts.awaitFresh) await revalidate;
+    return true;
+  }
+
   $('timeline').setAttribute('aria-busy', 'true');
   try {
-    const prevSummary = state.rooms.find(r => r.name === name);
-    const hadUnread = prevSummary ? prevSummary.unread_count : 0;
     const data = await api(`${roomApi(name, '/messages')}?latest=1&limit=50&advance=false`);
     if (seq !== state.navSeq) return;
 
@@ -220,6 +271,15 @@ async function selectRoom(name, opts = {}) {
 
     state.roomLoading = false;
     applyRoomDetail(data.room);
+    saveRoomSnapshot(name, {
+      roomDetail: state.roomDetail,
+      messages: state.messages,
+      hasMoreOlder: state.hasMoreOlder,
+      members: state.roomMembers,
+      canPost: state.roomCanPost,
+      canBoard: state.roomCanBoard,
+      stale: false
+    });
     $('roomPanel').inert = false;
     $('togglePanelBtn').disabled = false;
     $('filterBtn').disabled = false;
@@ -250,7 +310,7 @@ async function selectRoom(name, opts = {}) {
 
 async function jumpToMessage(room, msgId) {
   if (state.view !== 'room' || state.currentRoom !== room) {
-    if (!(await selectRoom(room))) return false;
+    if (!(await selectRoom(room, { awaitFresh: Boolean(msgId) }))) return false;
   }
   if (!msgId || state.roomLoading || state.currentRoom !== room) return false;
   const seq = state.navSeq;
@@ -276,6 +336,7 @@ function resetWorkspace() {
   ++state.navSeq;
   clearTimeout(state.markReadTimer);
   clearDrafts();
+  clearRoomSnapshots();
   state.sending = false;
   state.me = state.currentRoom = state.roomDetail = state.overview = null;
   state.boardEditing = state.boardDirty = state.roomCanPost = state.roomCanBoard = false;
