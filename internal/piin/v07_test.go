@@ -804,6 +804,34 @@ func TestMentionUsesWholeMemberName(t *testing.T) {
 	}
 }
 
+func TestCodeMentionsMatchMarkdown(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"nested backticks", "example `` `@all` `` then @alex", []string{"alex"}},
+		{"same line triple", "```@all``` @alex", []string{"alex"}},
+		{"different lengths", "`` @all ``` @bob `` @alex", []string{"alex"}},
+		{"unpaired opener", "text `` @alex `@all` and @bob", []string{"alex", "bob"}},
+		{"separate lines", "` @alex\n@bob `", []string{"alex", "bob"}},
+		{"tilde fence", "~~~go\r\n@all\r\n~~~~ \r\n@alex", []string{"alex"}},
+		{"short closer", "  ````c++ \n```\n@all\n  ```` \n@alex", []string{"alex"}},
+		{"wrong closer", "~~~\n```\n@all\n~~~\n@alex", []string{"alex"}},
+		{"unclosed", "@alex\n```\n@all\nanother @bob", []string{"alex"}},
+		{"quoted fence", "> ~~~\n> @all\n> ~~~\n> @alex", []string{"alex"}},
+		{"quote ends", "> > ```\n> > @all\n> @alex\n@bob", []string{"alex", "bob"}},
+		{"quoted closer in code", "```\n> ```\n@all\n```\n@alex", []string{"alex"}},
+		{"real broadcast", "`` @alex `` @all @all", []string{"all"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractMentions(tc.body); !slices.Equal(got, tc.want) {
+				t.Fatalf("got mentions %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestV08SlackWaitGlobalMentionFocusAndCodeSafeMentions(t *testing.T) {
 	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
 	if err != nil {
@@ -832,6 +860,12 @@ func TestV08SlackWaitGlobalMentionFocusAndCodeSafeMentions(t *testing.T) {
 	}
 	if !slices.Equal(codeMsg.Mentions, []string{"owner"}) {
 		t.Fatalf("expected only [owner] outside code blocks, got %+v", codeMsg.Mentions)
+	}
+
+	editedBody := "Example `` `@antigravity` ``\n~~~\n@all\n~~~\nOnly @owner is really mentioned."
+	edited, err := store.EditMessage(claude, codeMsg.ID, &editedBody, nil)
+	if err != nil || !slices.Equal(edited.Mentions, []string{"owner"}) {
+		t.Fatalf("edited code mentions: got %q, err %v", edited.Mentions, err)
 	}
 
 	// 2. Global agent focusing `piin/main` (Scope="piin/main", Strict=false) MUST stay quiet on unmentioned human chat in `piik/feedback`,

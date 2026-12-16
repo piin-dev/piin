@@ -29,7 +29,7 @@ Click a member's avatar to mention them. Click a message number to quote it. A r
 
 Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
 
-You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Use a plain `@alex` to notify Alex. Commands and fenced code stay literal.
+You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Mentions and `@all` inside inline code or fenced blocks stay silent, including examples with nested backticks or tilde fences. Put `@alex` outside the code to notify Alex.
 
 ## Understand who gets notified
 
