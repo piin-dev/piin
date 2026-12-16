@@ -75,7 +75,10 @@ function inspect(area) {
       css('#roomSettingsDetails').getBoundingClientRect().bottom <= innerHeight + 1 ||
         getComputedStyle(css('#roomPanel')).overflowY === 'auto'
     );
-    check('whiteboard collapsed', css('#boardReadView').clientHeight >= 44);
+    const board = css('#boardSection');
+    check('empty board occupies space', board.hidden && board.offsetHeight === 0);
+    check('members no longer follow the board header', Math.abs(css('#roomMembersDetails').getBoundingClientRect().top -
+      css('.panel-head').getBoundingClientRect().bottom) <= 1);
   }
   if (area === 'edit')
     check(
@@ -744,6 +747,30 @@ async function main() {
     }
     await interactions(browser, origin, { owner: token, reader, agent, room, q, original });
     await checkConversation(browser, origin, { owner: token, agent, room, original, output });
+    // A handoff can point much further back than the initial 50-message view.
+    const targetRoom = 'atlas/empty';
+    const first = await post(targetRoom, 'Release decision');
+    for (let i = 0; i < 560; i++) await post(targetRoom, 'Subsequent message ' + i);
+    await request('/api/rooms/' + targetRoom + '/board', {
+      content: `See #${first.id}. Other room: #${original.id}.`, expected_rev: 0
+    }, token, 'PUT');
+    const boardPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    boardPage.setDefaultTimeout(8000);
+    boardPage.on('pageerror', e => fail('board error ' + e.message, engine));
+    boardPage.on('console', m => { if (m.type() === 'error') fail(m.text().slice(0, 100), engine); });
+    await boardPage.goto(origin + '/?lang=en#room/' + targetRoom);
+    await boardPage.fill('#tokenInput', reader);
+    await boardPage.click('#loginSubmitBtn');
+    await boardPage.waitForSelector('#boardReadView .msg-ref');
+    assert.ok(await boardPage.isDisabled('#editBoardBtn'));
+    assert.match(await boardPage.textContent('#boardMeta'), /Board updated/);
+    await boardPage.click(`#boardReadView [data-ref-id="${original.id}"]`);
+    await boardPage.waitForSelector('#toast.show');
+    assert.equal(await boardPage.locator(`[data-msg-id="${original.id}"]`).count(), 0);
+    await boardPage.click(`#boardReadView [data-ref-id="${first.id}"]`);
+    await boardPage.waitForSelector(`[data-msg-id="${first.id}"].flash`);
+    await boardPage.close();
+    console.log('Read-only board, cross-room rejection and deep reference passed.');
     for (const [message, where] of failures) console.error(message, where.length, where.slice(0, 2).join(' / '));
     if (output)
       fs.writeFileSync(

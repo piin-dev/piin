@@ -6,7 +6,7 @@ import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
   projectSlug, splitRoom, isMainRoom, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, formatSize, setHTMLIfChanged } from './markdown.js';
+import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, boardTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
 import { updateMessageInStore } from './store.js';
 
@@ -252,6 +252,7 @@ export function renderOverview() {
               </span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
+            ${r.board?.trim() && r.board_updated_at ? `<time class="ov-board-time" datetime="${esc(r.board_updated_at)}" title="${esc(formatFullTime(r.board_updated_at))}">${esc(boardTime(r.board_updated_at))}</time>` : ''}
             ${parsed.excerpt ? `<div class="ov-board-excerpt">${esc(parsed.excerpt)}</div>` : ''}
             ${parsed.total > 0 ? `
               <div class="ov-progress" aria-label="${english ? 'Checklist' : '白板清单进度'} ${parsed.done}/${parsed.total}">
@@ -266,7 +267,7 @@ export function renderOverview() {
               <span class="ov-card-meta">
                 <span>${esc(modeLabel)}</span>
                 <span>·</span>
-                <span>${r.last_message_at ? formatTime(r.last_message_at) : (r.board_rev > 0 ? `rev ${r.board_rev}` : (english ? 'Idle' : '暂无动态'))}</span>
+                <span>${r.last_message_at ? formatTime(r.last_message_at) : (english ? 'No messages' : '暂无消息')}</span>
               </span>
             </div>
           </button>

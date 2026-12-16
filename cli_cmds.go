@@ -182,6 +182,14 @@ func runReadCmd(args []string) error {
 	return nil
 }
 
+func boardVersion(room piin.RoomDetail) string {
+	label := fmt.Sprintf("rev %d", room.BoardRev)
+	if room.BoardUpdatedAt != "" {
+		label += " · updated " + room.BoardUpdatedAt
+	}
+	return label
+}
+
 func printReadResult(res piin.ReadResult, forceBoard, noBoard bool) {
 	mode := res.Room.Autonomy
 	if res.Room.LeadAgent != "" {
@@ -191,17 +199,21 @@ func printReadResult(res piin.ReadResult, forceBoard, noBoard bool) {
 	if res.Room.Project != "" {
 		proj = " [" + res.Room.Project + "]"
 	}
-	fmt.Printf("=== #%s%s | %s | board rev %d ===\n", res.Room.Name, proj, mode, res.Room.BoardRev)
+	showBoard := !noBoard && strings.TrimSpace(res.Room.Board) != ""
+	board := ""
+	if showBoard {
+		board = " | board " + boardVersion(res.Room)
+		if !forceBoard && !res.BoardChanged {
+			board += " (unchanged)"
+		}
+	}
+	fmt.Printf("=== #%s%s | %s%s ===\n", res.Room.Name, proj, mode, board)
 	if res.Room.Topic != "" {
 		fmt.Printf("Topic: %s\n", res.Room.Topic)
 	}
-	if !noBoard && strings.TrimSpace(res.Room.Board) != "" {
-		if forceBoard || res.BoardChanged {
-			fmt.Println("\n--- Board ---")
-			fmt.Println(res.Room.Board)
-		} else {
-			fmt.Printf("Board: rev %d (unchanged since last read; run `piin board %s` to view)\n", res.Room.BoardRev, res.Room.Name)
-		}
+	if showBoard && (forceBoard || res.BoardChanged) {
+		fmt.Println("\n--- Board ---")
+		fmt.Println(res.Room.Board)
 	}
 	fmt.Printf("\n--- Messages (%d, cursor=%d) ---\n", len(res.Messages), res.Cursor)
 	for _, m := range res.Messages {
@@ -426,7 +438,11 @@ func runBoardCmd(args []string) error {
 		if cf.asJSON {
 			return printJSONValue(res.Room)
 		}
-		fmt.Printf("#%s board (rev %d, updated by %s)\n", res.Room.Name, res.Room.BoardRev, res.Room.BoardUpdatedBy)
+		version := boardVersion(res.Room)
+		if res.Room.BoardUpdatedBy != "" {
+			version += " by " + res.Room.BoardUpdatedBy
+		}
+		fmt.Printf("#%s board (%s)\n", res.Room.Name, version)
 		if res.Room.Project != "" {
 			fmt.Printf("Project: %s\n", res.Room.Project)
 		}

@@ -901,10 +901,11 @@
     display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex: none;
   }
   .panel-title { display: inline-flex; align-items: center; gap: var(--pair-gap); font-weight: var(--weight-strong); font-size: var(--fs-ui); }
-  .board-section { flex: 1 0 auto; min-height: min(14rem, 52dvh); display: flex; flex-direction: column; padding: var(--pane-inset); gap: var(--space-2); }
+  .board-section:has(.board-edit:not([hidden])) { flex: 1 0 auto; }
+  .board-section { flex: none; display: flex; flex-direction: column; padding: var(--pane-inset); gap: var(--space-2); }
   .board-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
   .board-read {
-    flex: 1 0 0; height: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable;
+    max-height: calc(var(--view-height) * .52); overflow: auto; scrollbar-gutter: stable;
     padding: 18px var(--space-4); background: var(--surface); border-radius: var(--r-card);
     border: var(--rule) solid var(--line); box-shadow: var(--shadow-card);
   }
@@ -913,7 +914,7 @@
   .board-read .md h2 { font-size: var(--fs-meta); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: var(--space-4) 0 var(--pair-gap); }
   .board-read .md h3 { font-size: var(--fs-ui); margin: var(--space-3) 0 var(--space-1); }
   .board-read .md li::marker { color: var(--muted); }
-  .board-empty { color: var(--muted); font-size: var(--fs-ui); }
+  .ov-board-time { color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
   .board-edit { flex: 1 0 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .board-edit[hidden] { display: none; }
   .board-edit textarea { flex: 1; min-height: clamp(6rem, 26dvh, 13rem); font-family: var(--mono); font-size: var(--fs-small); line-height: var(--leading-ui); resize: none; }
@@ -926,6 +927,7 @@
   .conflict-actions { display: flex; gap: var(--pair-gap); margin-top: var(--space-2); flex-wrap: wrap; }
 
   /* Room Members List below Board */
+  .board-section[hidden] + .members-details .member-list { max-height: 48dvh; }
   .member-list {
     display: flex; flex-direction: column; gap: 2px;
     padding: 0 var(--space-2) var(--space-2); max-height: min(24dvh, 14rem); overflow-y: auto; scrollbar-gutter: stable;

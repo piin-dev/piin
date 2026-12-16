@@ -120,22 +120,32 @@ export function formatFullTime(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d)) return iso;
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return d.toLocaleString(english ? 'en' : 'zh-CN', { hour12: false });
 }
 
 export function formatLastSeen(iso) {
   if (!iso) return english ? 'Never online' : '从未上线';
+  return elapsed(iso, english ? 'Just now' : '刚刚在线');
+}
+
+export function boardTime(iso) {
+  if (!iso) return '';
+  const age = elapsed(iso, english ? 'just now' : '刚刚');
+  return age ? (english ? 'Board updated ' + age : `白板 · ${age}更新`) : '';
+}
+
+function elapsed(iso, justNow) {
   const d = new Date(iso);
   if (isNaN(d)) return '';
   const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
-  if (diffSec < 60) return english ? 'Just now' : '刚刚在线';
+  if (diffSec < 60) return justNow;
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return english ? `${mins}m ago` : `${mins} 分钟前`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return english ? `${hrs}h ago` : `${hrs} 小时前`;
   const days = Math.floor(hrs / 24);
   if (days < 7) return english ? `${days}d ago` : `${days} 天前`;
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toLocaleDateString(english ? 'en' : 'zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 export function dayKey(iso) {

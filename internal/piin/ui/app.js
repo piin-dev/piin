@@ -18,7 +18,7 @@ import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from '
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges, setUnreadBoundary,
   renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages, hideRefPreview,
-  hasMessageChanges, leaveMessageEdit, applyFilter
+  hasMessageChanges, leaveMessageEdit, applyFilter, loadOlderMessages
 } from './timeline.js';
 import {
   initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeReply,
@@ -249,26 +249,17 @@ async function jumpToMessage(room, msgId) {
   if (state.filterKind !== 'all' && !$('timelineCol').querySelector(`[data-msg-id="${msgId}"]`)) {
     if (!(await applyFilter('all')) || seq !== state.navSeq) return;
   }
-  for (let tries = 0; tries < 10; tries++) {
-    const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.classList.remove('flash');
-      void el.offsetWidth;
-      el.classList.add('flash');
-      return true;
-    }
-    if (!state.hasMoreOlder || state.messages.length === 0) break;
-    const oldestId = state.messages[0].id;
-    const data = await api(`${roomApi(room, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
-    if (seq !== state.navSeq) return false;
-    const existing = new Set(state.messages.map(m => m.id));
-    const older = (data.messages || []).filter(m => !existing.has(m.id));
-    state.messages = [...older, ...state.messages];
-    state.hasMoreOlder = Boolean(data.has_more);
-    renderTimelineFull(false);
+  if (state.hasMoreOlder && msgId < state.messages[0]?.id) {
+    await loadOlderMessages(msgId);
+    if (seq !== state.navSeq) return;
   }
-  return false;
+  const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
+  if (!el) return false;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+  return true;
 }
 
 // --- Auth & Boot ---

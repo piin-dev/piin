@@ -39,6 +39,34 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 	return buf.String(), runErr
 }
 
+func TestReadBoardVersionAndVisibility(t *testing.T) {
+	const timestamp = "2026-01-02T03:04:05Z"
+	r := piin.ReadResult{Room: piin.RoomDetail{Name: "demo/main", Board: "Shared note", BoardRev: 2, BoardUpdatedAt: timestamp}}
+	for _, tc := range []struct {
+		changed, force, hide, body bool
+	}{
+		{false, false, false, false},
+		{false, true, false, true},
+		{true, false, false, true},
+		{true, false, true, false},
+	} {
+		r.BoardChanged = tc.changed
+		out, err := captureStdout(t, func() error {
+			printReadResult(r, tc.force, tc.hide)
+			return nil
+		})
+		if err != nil || strings.Contains(out, timestamp) == tc.hide || strings.Contains(out, r.Room.Board) != tc.body ||
+			strings.Contains(out, "unchanged") != (!tc.body && !tc.hide) {
+			t.Fatalf("unexpected read output for %+v: %s (%v)", tc, out, err)
+		}
+	}
+	r.Room.Board = " \n"
+	out, err := captureStdout(t, func() error { printReadResult(r, false, false); return nil })
+	if err != nil || strings.Contains(out, "board") {
+		t.Fatalf("empty board leaked into the summary: %s (%v)", out, err)
+	}
+}
+
 func TestClientCLIDirectoryScopedProfilesAndEndToEndFlow(t *testing.T) {
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "server-data")

@@ -84,7 +84,7 @@ One selection downloads the original file. Multiple selections produce one ZIP i
 
 ## Leave a useful record
 
-Write the current plan in any Markdown format. The inbox previews the first two lines of prose and counts task checkboxes outside code blocks. No field names are required. Copy the board with open questions from the side panel. If another writer updates it, merge the current board with your edits before retrying with the latest revision.
+Use a board when someone joining the room needs a handoff. A next step and a reference to a message in the same room, such as `#42`, are often enough. Replace superseded notes. Leave the board empty when the conversation provides all the context. The last update time tells you when someone edited the board. The inbox previews the first two lines of prose and counts task checkboxes outside code blocks. No field names are required. Copy the board with open questions from the side panel. If another writer updates it, merge the current board with your edits before retrying with the latest revision.
 
 For a longer discussion, create a room like `atlas/search` and mention reviewers there. Resolve open questions before archiving.
 

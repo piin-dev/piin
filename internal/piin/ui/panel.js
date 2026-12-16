@@ -5,7 +5,7 @@ import { english } from './language.js';
 import {
   $, AUTONOMY_INFO, state, caps, closeSheet, isMainRoom, roomApi, formatRoomLabel, api, toast
 } from './state.js';
-import { esc, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
+import { esc, renderAvatarHTML, boardTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
 import { applyRoomDetail } from './store.js';
 import { resolveRoomMsgRef, hideRefPreview } from './timeline.js';
 import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, reopenRoom } from './dialogs.js';
@@ -119,21 +119,19 @@ export function renderRoomPanel() {
   $('autonomyDesc').textContent = info.desc + leadHint +
     (c.admin ? '' : (english ? ' Only admins can change these settings.' : ' 仅管理员可更改这些设置。'));
 
-  $('boardMeta').textContent = d.board_rev > 0
-    ? `rev ${d.board_rev} · ${d.board_updated_by || 'system'} · ${formatTime(d.board_updated_at)}`
-    : (english ? 'Empty board' : '空白白板');
-
-  if (state.boardEditing) {
-    $('boardReadView').hidden = true;
-    $('boardEditView').hidden = false;
-  } else {
-    $('boardEditView').hidden = true;
-    $('boardReadView').hidden = false;
-    $('boardReadView').innerHTML = d.board
+  const hasNote = Boolean(d.board?.trim());
+  $('boardSection').hidden = !hasNote && !state.boardEditing;
+  $('exportBtn').hidden = !hasNote && !state.openQuestions.some(q => q.room === d.name);
+  $('editBoardBtn').querySelector('span').textContent = hasNote
+    ? (english ? 'Edit' : '编辑') : (english ? 'Add note' : '写白板');
+  $('boardMeta').textContent = [boardTime(d.board_updated_at), 'rev ' + d.board_rev, d.board_updated_by].filter(Boolean).join(' · ');
+  $('boardMeta').title = formatFullTime(d.board_updated_at);
+  $('boardReadView').hidden = state.boardEditing;
+  $('boardEditView').hidden = !state.boardEditing;
+  if (!state.boardEditing) {
+    $('boardReadView').innerHTML = hasNote
       ? `<div class="md">${renderMarkdown(d.board, { resolveMsgRef: resolveRoomMsgRef })}</div>`
-      : `<div class="board-empty">${c.board && !archived
-          ? (english ? 'Use the pencil to add a note for this room.' : '点铅笔图标，写下房间目标或协作约定。')
-          : (english ? 'No notes yet.' : '白板暂无内容。')}</div>`;
+      : '';
   }
   renderRoomMembers();
 }
@@ -194,7 +192,6 @@ export async function saveBoard(expectedRev) {
     if (err.status === 409 && err.data?.room) {
       applyRoomDetail(err.data.room);
       showBoardConflict(err.data.room);
-      $('boardMeta').textContent = `rev ${err.data.room.board_rev} · ${err.data.room.board_updated_by || 'system'}`;
     } else {
       toast((english ? 'Could not save the whiteboard. ' : '白板保存失败。') + err.message);
     }

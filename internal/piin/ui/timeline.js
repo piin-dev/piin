@@ -585,24 +585,43 @@ export function renderMessageHTML(m, prev, animate) {
   `;
 }
 
-async function loadOlderMessages() {
-  if (!state.currentRoom || state.messages.length === 0) return;
+// Normal paging adds one page. A reference follows the room's cursor back
+// to its target, then renders the contiguous history once.
+export async function loadOlderMessages(targetId = 0) {
+  if (!state.currentRoom || !state.messages.length) return;
   const seq = state.navSeq;
-  const oldestId = state.messages[0].id;
-  const tl = $('timeline');
-  const prevHeight = tl.scrollHeight;
-  const prevTop = tl.scrollTop;
+  const path = roomApi(state.currentRoom, '/messages');
+  const first = state.messages[0].id;
+  let before = first;
+  const pages = [];
+  const limit = targetId ? 200 : 50;
   try {
-    const data = await api(`${roomApi(state.currentRoom, '/messages')}?before_id=${oldestId}&limit=50&advance=false`);
-    if (seq !== state.navSeq) return;
-    const existingIds = new Set(state.messages.map(m => m.id));
-    const older = (data.messages || []).filter(m => !existingIds.has(m.id));
-    state.messages = [...older, ...state.messages];
-    state.hasMoreOlder = Boolean(data.has_more);
+    // A missing or cross-room reference must not download a room's full history.
+    if (targetId && first - targetId > limit) {
+      const match = await api(`${path}?since_id=${targetId - 1}&limit=1&advance=false`);
+      if (seq !== state.navSeq || match.messages?.[0]?.id !== targetId) return;
+    }
+    let more;
+    do {
+      const data = await api(`${path}?before_id=${before}&limit=${limit}&advance=false`);
+      if (seq !== state.navSeq || state.messages[0]?.id !== first) return;
+      const older = data.messages || [];
+      if (!older.length || older[0].id >= before) {
+        more = false;
+        break;
+      }
+      pages.push(older);
+      before = older[0].id;
+      more = Boolean(data.has_more);
+    } while (targetId && more && before > targetId);
+    const tl = $('timeline');
+    const bottom = tl.scrollHeight - tl.scrollTop;
+    state.messages = pages.reverse().flat().concat(state.messages);
+    state.hasMoreOlder = more;
     renderTimelineFull(false);
-    tl.scrollTop = prevTop + (tl.scrollHeight - prevHeight);
+    tl.scrollTop = tl.scrollHeight - bottom;
   } catch (err) {
-    toast((english ? 'Could not load messages. ' : '消息加载失败。') + err.message);
+    if (seq === state.navSeq) toast((english ? 'Could not load messages. ' : '消息加载失败。') + err.message);
   }
 }
 

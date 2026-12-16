@@ -251,7 +251,6 @@ function handleSSEChunk(chunk) {
       else renderTimelineFull(true);
     }
     if (ev.room_info.name === state.currentRoom && state.boardEditing) {
-      $('boardMeta').textContent = `rev ${ev.room_info.board_rev} · ${ev.room_info.board_updated_by || 'system'}`;
       if (ev.type === 'board' && ev.room_info.board_rev > state.boardEditBaseRev && ev.room_info.board_rev !== prevRev) {
         showBoardConflict(ev.room_info);
       }
