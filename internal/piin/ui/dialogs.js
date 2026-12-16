@@ -236,7 +236,13 @@ function wireDialogs() {
   document.querySelectorAll('dialog.dlg').forEach(dlg => {
     if (dlg.id === 'confirmDlg') return;
     dlg.addEventListener('click', (e) => {
-      if (e.target === dlg) dlg.close();
+      if (e.target === dlg) { dlg.close(); return; }
+      if (dlg.id !== 'lightboxDlg') return;
+      const vp = $('imageViewport');
+      if (e.target.classList.contains('lightbox-wrap') ||
+          (e.target === vp && e.offsetX <= vp.clientWidth && e.offsetY <= vp.clientHeight)) {
+        dlg.close();
+      }
     });
   });
 
