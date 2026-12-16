@@ -133,10 +133,22 @@ async function main() {
     assert.ok(html.includes('<code>&lt;b&gt;code&lt;/b&gt;</code>'));
   }
 
-  // 13. stripMd handles double-backticks, wildcards, and bold with stars cleanly.
+  // 13. stripMd handles double-backticks, wildcards, bold with stars, and multi-line/quoted/tilde/unclosed fences cleanly.
   {
     const plain = stripMd('**全局（*）** 反引号 `` `@handle` `` 与 video_understanding/* 和 piik/*');
     assert.equal(plain, '全局（*） 反引号 `@handle` 与 video_understanding/* 和 piik/*');
+
+    const twoLine = stripMd('前文\n```sh\nline1\nline2\n```\n后文');
+    assert.equal(twoLine, '前文 [code] 后文');
+
+    const nestedFence = stripMd('说明\n````md\n```sh\n@all\n```\n````\n结束');
+    assert.equal(nestedFence, '说明 [code] 结束');
+
+    const quotedFence = stripMd('> 引用\n> ~~~\n> a\n> b\n> ~~~\n尾注');
+    assert.equal(quotedFence, '引用 [code] 尾注');
+
+    const unclosed = stripMd('开头\n```js\nline1\nline2');
+    assert.equal(unclosed, '开头 [code]');
   }
 
   console.log('ALL MARKDOWN PARSER TESTS PASSED (13 suites)');

@@ -24,6 +24,28 @@ export function icon(id, cls = '') {
   return `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 }
 
+function stripFencedBlocksForPreview(src) {
+  const lines = src.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    // Unwrap optional blockquote markers so fences inside `>` strip cleanly too.
+    const unquoted = lines[i].replace(/^(?: {0,3}>\s?)+/, '');
+    const fence = matchFenceOpen(unquoted);
+    if (fence) {
+      out.push(' [code] ');
+      i++;
+      while (i < lines.length) {
+        const body = lines[i].replace(/^(?: {0,3}>\s?)+/, '');
+        if (isFenceClose(body, fence)) break;
+        i++;
+      }
+      continue;
+    }
+    out.push(unquoted);
+  }
+  return out.join('\n');
+}
+
 export function stripMd(s) {
   const codeSpans = [];
   const stash = (inner) => {
@@ -32,8 +54,8 @@ export function stripMd(s) {
     return `\u0000IC${i}\u0000`;
   };
   const clean = String(s || '').replace(/\u0000|\u0001/g, '').replace(/\r\n/g, '\n');
-  // Strip fenced code blocks (3+ backticks or tildes) first.
-  const withoutFences = clean.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|\s*$)/gm, ' [code] ');
+  // Strip fenced code blocks using the exact same fence matcher as renderMarkdown().
+  const withoutFences = stripFencedBlocksForPreview(clean);
   // Replace inline code spans using CommonMark matching backtick-run lengths.
   let out = '';
   for (let i = 0; i < withoutFences.length; ) {
