@@ -23,8 +23,10 @@ const (
 	KindAskHuman = "ask_human"
 )
 
+// ServerVersion is overridden at release build time via -ldflags -X; keep the default synced with the latest release.
+var ServerVersion = "0.11.1"
+
 const (
-	ServerVersion           = "0.10.1"
 	MaxMessageBytes         = 32 * 1024
 	MaxBoardBytes           = 64 * 1024
 	OverviewBoardMax        = 2048

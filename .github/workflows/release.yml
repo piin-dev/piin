@@ -24,6 +24,7 @@ jobs:
           go test -race -count=1 ./...
       - name: Build static binaries
         run: |
+          VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p dist
           for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64" "windows amd64"; do
             set -- $target
@@ -31,9 +32,14 @@ jobs:
             EXT=""
             if [ "$OS" = "windows" ]; then EXT=".exe"; fi
             OUT="dist/piin_${OS}_${ARCH}${EXT}"
-            echo "Building ${OUT}..."
-            CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$OUT" .
+            echo "Building ${OUT} (v${VERSION})..."
+            CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build -trimpath -ldflags="-s -w -X github.com/piin-dev/piin/internal/piin.ServerVersion=${VERSION}" -o "$OUT" .
           done
+          BUILT_VER="$(./dist/piin_linux_amd64 version | awk '{print $2}')"
+          if [ "$BUILT_VER" != "$VERSION" ]; then
+            echo "Version mismatch: built=${BUILT_VER}, tag=${VERSION}" >&2
+            exit 1
+          fi
           (cd dist && sha256sum piin_* > checksums.txt)
           ls -lh dist/
       - name: Publish GitHub Release
@@ -73,6 +79,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            PIIN_VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

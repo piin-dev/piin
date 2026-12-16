@@ -3,11 +3,15 @@
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
+ARG PIIN_VERSION=""
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/piin .
+RUN VER="${PIIN_VERSION#v}" && \
+    LDFLAGS="-s -w" && \
+    if [ -n "$VER" ]; then LDFLAGS="$LDFLAGS -X github.com/piin-dev/piin/internal/piin.ServerVersion=$VER"; fi && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="$LDFLAGS" -o /out/piin .
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates su-exec \
