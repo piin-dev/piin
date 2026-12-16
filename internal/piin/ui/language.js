@@ -8,6 +8,7 @@ document.documentElement.lang = english ? 'en' : 'zh-CN';
 const labels = {
   "跳到输入框": "Skip to message box",
   "有未读消息": "Unread messages",
+  "有未读讨论": "Unread activity",
   "项目与房间列表": "Projects and rooms",
   "查看 Release 更新说明": "View release notes",
   "忽略此版本更新提示": "Dismiss this update",

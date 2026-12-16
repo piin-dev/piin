@@ -121,7 +121,10 @@ async function selectOverview(opts = {}) {
   $('composerWrap').hidden = true;
   $('timeline').hidden = true;
   $('overviewView').hidden = false;
+  state.unseenBelow = 0;
+  state.unseenMentionsBelow = 0;
   $('newMsgPill').hidden = true;
+  $('newMsgPill').classList.remove('has-mention');
   renderNav();
   updateDocumentTitle();
   if (state.overview) renderOverview();
@@ -187,7 +190,10 @@ async function selectRoom(name, opts = {}) {
   state.currentRoom = name;
   state.roomLoading = true;
   state.unseenBelow = 0;
+  state.unseenBelow = 0;
+  state.unseenMentionsBelow = 0;
   $('newMsgPill').hidden = true;
+  $('newMsgPill').classList.remove('has-mention');
   $('stageControls').hidden = false;
   $('composerWrap').hidden = false;
   if (!isSameRoom) restoreRoomDraft(name);

@@ -3,7 +3,8 @@ import { english } from './language.js';
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
-  projectSlug, splitRoom, isMainRoom, formatRoomLabel, saveCollapsedGroups, totalOpenAsks, api, closeSheet
+  projectSlug, splitRoom, isMainRoom, formatRoomLabel, saveCollapsedGroups,
+  splitUnreadCounts, totalOpenAsks, totalUnreadMentions, api, closeSheet
 } from './state.js';
 import { esc, icon, stripMd, formatTime, dayLabel, setHTMLIfChanged } from './markdown.js';
 import { openNewProjectDialog, openNewSubroomDialog } from './dialogs.js';
@@ -81,10 +82,18 @@ export function renderNav() {
     inboxBadge.hidden = askTotal === 0;
     inboxBadge.textContent = String(askTotal);
   }
-  const unreadTotal = (state.rooms || []).reduce((s, r) => s + ((state.view === 'room' && r.name === state.currentRoom) ? 0 : (r.unread_count || 0)), 0);
+  const mentionTotal = totalUnreadMentions();
+  const inboxMentionBadge = $('inboxMentionBadge');
+  if (inboxMentionBadge) {
+    inboxMentionBadge.hidden = mentionTotal === 0;
+    inboxMentionBadge.textContent = `@${mentionTotal}`;
+    inboxMentionBadge.title = english ? `${mentionTotal} mention${mentionTotal === 1 ? '' : 's'}` : `${mentionTotal} 条提及你`;
+    inboxMentionBadge.setAttribute('aria-label', inboxMentionBadge.title);
+  }
+  const otherUnreadTotal = (state.rooms || []).reduce((s, r) => s + splitUnreadCounts(r, true).other, 0);
   const unreadDot = $('inboxUnreadDot');
   if (unreadDot) {
-    unreadDot.hidden = !(askTotal === 0 && unreadTotal > 0);
+    unreadDot.hidden = !(askTotal === 0 && mentionTotal === 0 && otherUnreadTotal > 0);
   }
 
   const activeRooms = (state.rooms || []).filter(r => !r.archived_at);
@@ -127,9 +136,16 @@ export function renderNav() {
       badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
       srBits.push(english ? `${r.open_questions} open` : `${r.open_questions} 个待处理`);
     }
-    if (r.unread_count > 0 && !isCurrent) {
-      badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
-      srBits.push(english ? `${r.unread_count} unread` : `${r.unread_count} 条未读`);
+    const unread = splitUnreadCounts(r, true);
+    if (unread.mentions > 0) {
+      const mTitle = english ? `${unread.mentions} mention${unread.mentions === 1 ? '' : 's'}` : `${unread.mentions} 条提及你`;
+      badges.push(`<span class="pill pill-accent" title="${esc(mTitle)}">@${unread.mentions}</span>`);
+      srBits.push(mTitle);
+    }
+    if (unread.other > 0) {
+      const oTitle = english ? `${unread.other} unread` : `${unread.other} 条未读讨论`;
+      badges.push(`<span class="pill pill-unread" title="${esc(oTitle)}">${unread.other}</span>`);
+      srBits.push(oTitle);
     }
     const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
@@ -173,11 +189,13 @@ export function renderNav() {
         const ordered = orderSectionRooms(rawList, k);
         const list = ordered.map(x => x.room);
         const gAsks = list.reduce((s, x) => s + (x.open_questions || 0), 0);
-        const gUnread = list.reduce((s, x) => s + ((state.view === 'room' && x.name === state.currentRoom) ? 0 : (x.unread_count || 0)), 0);
+        const gMentions = list.reduce((s, x) => s + splitUnreadCounts(x, true).mentions, 0);
+        const gOther = list.reduce((s, x) => s + splitUnreadCounts(x, true).other, 0);
         const foldedBadges = collapsed ? `
           <span class="room-badges">
             ${gAsks > 0 ? `<span class="pill pill-ask">${gAsks}</span>` : ''}
-            ${gUnread > 0 ? `<span class="pill pill-accent">${gUnread}</span>` : ''}
+            ${gMentions > 0 ? `<span class="pill pill-accent">@${gMentions}</span>` : ''}
+            ${gOther > 0 ? `<span class="pill pill-unread">${gOther}</span>` : ''}
           </span>
         ` : '';
         const actions = (k && canCreate) ? `
@@ -242,7 +260,10 @@ function rankedRooms(q) {
     .slice()
     .sort((a, b) => {
       if (Boolean(a.archived_at) !== Boolean(b.archived_at)) return a.archived_at ? 1 : -1;
-      const score = (r) => (r.open_questions > 0 ? 4 : 0) + (r.unread_count > 0 ? 2 : 0) + (r.name === state.currentRoom ? -1 : 0);
+      const score = (r) => {
+        const u = splitUnreadCounts(r, false);
+        return (r.open_questions > 0 ? 8 : 0) + (u.mentions > 0 ? 4 : 0) + (u.other > 0 ? 1 : 0) + (r.name === state.currentRoom ? -1 : 0);
+      };
       if (score(b) !== score(a)) return score(b) - score(a);
       return (b.last_message_id - a.last_message_id) || a.name.localeCompare(b.name);
     });
@@ -348,6 +369,7 @@ export function renderQuickSwitcher() {
     $('qsList').innerHTML = items.map((it, i) => {
       if (it.type === 'room') {
         const r = it.room;
+        const u = splitUnreadCounts(r, false);
         return `
           <button type="button" class="qs-item" role="option" tabindex="-1" id="qs-opt-${i}" aria-selected="false" data-qs-room="${esc(r.name)}">
             <span class="qs-item-main">
@@ -357,7 +379,8 @@ export function renderQuickSwitcher() {
             </span>
             <span class="room-badges">
               ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions}</span>` : ''}
-              ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
+              ${u.mentions > 0 ? `<span class="pill pill-accent">@${u.mentions}</span>` : ''}
+              ${u.other > 0 ? `<span class="pill pill-unread">${u.other}</span>` : ''}
             </span>
           </button>
         `;

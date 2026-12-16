@@ -397,8 +397,8 @@ func (s *Store) ListRoomsWithOptions(p *Principal, includeArchived bool) ([]Room
 	}
 
 	allowedSet := make(map[string]struct{}, len(allowed))
-	args := make([]any, 0, len(allowed)+2)
-	args = append(args, p.Name, p.Name)
+	args := make([]any, 0, len(allowed)+4)
+	args = append(args, p.Name, p.Name, p.Name, p.Name)
 	for _, r := range allowed {
 		allowedSet[r] = struct{}{}
 		args = append(args, r)
@@ -422,6 +422,7 @@ SELECT
 	COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.room = r.name), 0) AS last_msg_id,
 	COALESCE((SELECT m.created_at FROM messages m WHERE m.room = r.name ORDER BY m.id DESC LIMIT 1), '') AS last_msg_at,
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0) AND m.author != ?), 0) AS unread_cnt,
+	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.id > COALESCE(c.last_read_id, 0) AND m.author != ? AND m.mentions_json != '[]' AND EXISTS (SELECT 1 FROM json_each(m.mentions_json) je WHERE LOWER(je.value) = LOWER(?) OR LOWER(je.value) = 'all')), 0) AS unread_mentions,
 	COALESCE((SELECT COUNT(1) FROM messages m WHERE m.room = r.name AND m.kind = 'ask_human' AND m.resolved_at = ''), 0) AS open_q
 FROM rooms r
 LEFT JOIN cursors c ON c.room = r.name AND c.principal = ?
@@ -438,7 +439,7 @@ ORDER BY last_msg_id DESC, r.name ASC
 		var r RoomSummary
 		if err := rows.Scan(
 			&r.Name, &r.Project, &r.Topic, &r.Autonomy, &r.LeadAgent, &r.BoardRev, &r.BoardUpdatedBy, &r.BoardUpdatedAt, &r.ArchivedAt,
-			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.OpenQuestions,
+			&r.LastMessageID, &r.LastMessageAt, &r.UnreadCount, &r.UnreadMentions, &r.OpenQuestions,
 		); err != nil {
 			_ = rows.Close()
 			return nil, err
@@ -448,6 +449,7 @@ ORDER BY last_msg_id DESC, r.name ASC
 			r.CanBoard = false
 			r.ReadOnly = true
 			r.UnreadCount = 0
+			r.UnreadMentions = 0
 		} else {
 			r.CanBoard = p.HasRoomPerm(r.Name, PermBoard)
 			r.ReadOnly = !p.HasRoomPerm(r.Name, PermPost) && !r.CanBoard

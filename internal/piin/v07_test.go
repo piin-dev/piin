@@ -970,3 +970,117 @@ func TestV08SlackWaitGlobalMentionFocusAndCodeSafeMentions(t *testing.T) {
 		t.Fatalf("expected focus room chat to wake mode=all, got err=%v res=%+v", err, wFocusHit)
 	}
 }
+
+func TestUnreadMentionsSplit(t *testing.T) {
+	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	owner := &Principal{Name: "owner", Role: RoleHuman, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}, Rooms: []string{"*"}}
+	codex := &Principal{Name: "codex", Role: RoleAgent, Perms: []string{PermRead, PermPost, PermBoard}, Rooms: []string{"*"}}
+	al := &Principal{Name: "al", Role: RoleAgent, Perms: []string{PermRead, PermPost}, Rooms: []string{"*"}}
+	alex := &Principal{Name: "alex", Role: RoleAgent, Perms: []string{PermRead, PermPost}, Rooms: []string{"*"}}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "atlas/main"}); err != nil {
+		t.Fatalf("CreateOrUpdateRoom main: %v", err)
+	}
+	if _, err := store.CreateOrUpdateRoom(owner, RoomUpsertInput{Name: "atlas/sub"}); err != nil {
+		t.Fatalf("CreateOrUpdateRoom sub: %v", err)
+	}
+
+	roomCounts := func(p *Principal, room string) (unread, mentions int64) {
+		t.Helper()
+		list, err := store.ListRoomsWithOptions(p, true)
+		if err != nil {
+			t.Fatalf("ListRooms(%s): %v", p.Name, err)
+		}
+		for _, r := range list {
+			if r.Name == room {
+				return r.UnreadCount, r.UnreadMentions
+			}
+		}
+		t.Fatalf("room %s not found for %s", room, p.Name)
+		return 0, 0
+	}
+
+	// 1. Agent-to-agent chatter + code-quoted `@owner` must NOT increment owner's unread_mentions.
+	if _, err := store.PostMessage(codex, PostInput{Room: "atlas/main", Body: "Internal sync with @alex and quiet `@owner` example."}); err != nil {
+		t.Fatalf("post chatter: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/main"); u != 1 || m != 0 {
+		t.Fatalf("owner after agent chatter: got unread=%d mentions=%d, want 1/0", u, m)
+	}
+	// Prefix trap: @alex must NOT match handle "al".
+	if u, m := roomCounts(al, "atlas/main"); u != 1 || m != 0 {
+		t.Fatalf("al after @alex: got unread=%d mentions=%d, want 1/0", u, m)
+	}
+	if u, m := roomCounts(alex, "atlas/main"); u != 1 || m != 1 {
+		t.Fatalf("alex after @alex: got unread=%d mentions=%d, want 1/1", u, m)
+	}
+
+	// 2. Direct mixed-case @Owner mention + @all broadcast both increment owner's unread_mentions.
+	mDirect, err := store.PostMessage(codex, PostInput{Room: "atlas/main", Body: "Please review @Owner when ready."})
+	if err != nil {
+		t.Fatalf("post direct mention: %v", err)
+	}
+	mAll, err := store.PostMessage(alex, PostInput{Room: "atlas/main", Body: "@all release checklist posted."})
+	if err != nil {
+		t.Fatalf("post @all: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/main"); u != 3 || m != 2 {
+		t.Fatalf("owner after direct+@all: got unread=%d mentions=%d, want 3/2", u, m)
+	}
+	// Author of @all must NOT count own @all as unread mention.
+	if u, m := roomCounts(alex, "atlas/main"); u != 2 || m != 1 {
+		t.Fatalf("alex after own @all: got unread=%d mentions=%d, want 2/1", u, m)
+	}
+	// Overview must carry the exact same unread_mentions.
+	ov, err := store.GetOverview(owner)
+	if err != nil {
+		t.Fatalf("GetOverview: %v", err)
+	}
+	foundOv := false
+	for _, r := range ov.Rooms {
+		if r.Name == "atlas/main" {
+			foundOv = true
+			if r.UnreadCount != 3 || r.UnreadMentions != 2 {
+				t.Fatalf("overview atlas/main: got unread=%d mentions=%d, want 3/2", r.UnreadCount, r.UnreadMentions)
+			}
+		}
+	}
+	if !foundOv {
+		t.Fatal("atlas/main missing from overview")
+	}
+
+	// 3. Editing an unread message to remove @Owner decreases unread_mentions immediately.
+	noMention := "Updated note without ping."
+	if _, err := store.EditMessage(codex, mDirect.ID, &noMention, nil); err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/main"); u != 3 || m != 1 {
+		t.Fatalf("owner after edit removing mention: got unread=%d mentions=%d, want 3/1", u, m)
+	}
+
+	// 4. MarkRead clears both unread_count and unread_mentions.
+	if _, err := store.MarkRead(owner, "atlas/main", mAll.ID); err != nil {
+		t.Fatalf("MarkRead: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/main"); u != 0 || m != 0 {
+		t.Fatalf("owner after MarkRead: got unread=%d mentions=%d, want 0/0", u, m)
+	}
+
+	// 5. Archiving a room zeroes both unread_count and unread_mentions.
+	if _, err := store.PostMessage(codex, PostInput{Room: "atlas/sub", Body: "@owner check subroom"}); err != nil {
+		t.Fatalf("post sub: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/sub"); u != 1 || m != 1 {
+		t.Fatalf("owner before archive: got unread=%d mentions=%d, want 1/1", u, m)
+	}
+	if _, err := store.CloseRoom(codex, "atlas/sub", "", ""); err != nil {
+		t.Fatalf("CloseRoom: %v", err)
+	}
+	if u, m := roomCounts(owner, "atlas/sub"); u != 0 || m != 0 {
+		t.Fatalf("owner after archive: got unread=%d mentions=%d, want 0/0", u, m)
+	}
+}

@@ -4,7 +4,7 @@ import { english } from './language.js';
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
-  splitRoom, roomApi, formatRoomLabel, prefersReducedMotion, positionOverlay, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
+  splitRoom, roomApi, formatRoomLabel, messageMentionsMe, prefersReducedMotion, positionOverlay, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
 import {
   esc, icon, stripMd, renderAvatarHTML, formatSize, formatTime, formatFullTime,
@@ -19,19 +19,20 @@ let cachedMsgsLen = -1;
 let cachedMsgMap = new Map();
 // Only the current room needs temporary emphasis. The server owns unread counts.
 const freshMentions = new Set();
-const mentionsMe = m => m.author !== state.me?.name &&
-  (m.mentions?.includes(state.me?.name) || m.mentions?.includes('all'));
 
 export function setUnreadBoundary(count) {
   freshMentions.clear();
   state.unreadDividerId = 0;
+  state.unreadMentionCount = 0;
+  const meLow = state.me?.name ? String(state.me.name).toLowerCase() : '';
   for (let i = state.messages.length - 1; i >= 0 && count > 0; i--) {
     const m = state.messages[i];
-    if (m.author === state.me?.name) continue;
+    if (meLow && String(m.author || '').toLowerCase() === meLow) continue;
     count--;
     state.unreadDividerId = m.id;
-    if (mentionsMe(m)) freshMentions.add(m.id);
+    if (messageMentionsMe(m)) freshMentions.add(m.id);
   }
+  state.unreadMentionCount = freshMentions.size;
 }
 
 const seen = new IntersectionObserver(entries => {
@@ -99,7 +100,8 @@ export function getRoomMarkdownOpts(extra = null) {
   const base = {
     resolveMsgRef: resolveRoomMsgRef,
     resolveRoomRef,
-    knownMentions: getKnownMentionSet()
+    knownMentions: getKnownMentionSet(),
+    meName: state.me?.name || ''
   };
   return extra ? { ...base, ...extra } : base;
 }
@@ -161,7 +163,9 @@ export function scrollToBottom(smooth = false) {
   const tl = $('timeline');
   tl.scrollTo({ top: tl.scrollHeight, behavior: (smooth && !prefersReducedMotion()) ? 'smooth' : 'auto' });
   state.unseenBelow = 0;
+  state.unseenMentionsBelow = 0;
   $('newMsgPill').hidden = true;
+  $('newMsgPill').classList.remove('has-mention');
 }
 
 function captureScrollAnchor() {
@@ -338,7 +342,12 @@ export function renderTimelineFull(preserveScroll = false) {
       parts.push(`<div class="day-divider">${esc(dayLabel(m.created_at))}</div>`);
     }
     if (state.filterKind === 'all' && state.unreadDividerId && m.id === state.unreadDividerId) {
-      parts.push(`<div class="unread-divider">${english ? 'New messages' : '新消息'}</div>`);
+      const mCnt = state.unreadMentionCount || 0;
+      const divCls = mCnt > 0 ? 'unread-divider has-mention' : 'unread-divider is-quiet';
+      const divLabel = mCnt > 0
+        ? (english ? `New messages · ${mCnt} mention${mCnt === 1 ? '' : 's'}` : `新消息 · ${mCnt} 条提及你`)
+        : (english ? 'New messages' : '新消息');
+      parts.push(`<div class="${divCls}">${divLabel}</div>`);
     }
     parts.push(renderMessageHTML(m, prev, false));
     prev = m;
@@ -360,6 +369,9 @@ export function patchMessageNode(msg) {
   if (idx < 0) {
     oldEl.remove();
     return;
+  }
+  if (freshMentions.has(msg.id) && !messageMentionsMe(msg)) {
+    freshMentions.delete(msg.id);
   }
   const prev = idx > 0 ? list[idx - 1] : null;
   const tpl = document.createElement('template');
@@ -408,7 +420,8 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   const prevVisibleList = activeMessagesList();
   const prevVisible = prevVisibleList[prevVisibleList.length - 1] || null;
   appendMessageToCurrentTimeline(msg);
-  if (mentionsMe(msg)) freshMentions.add(msg.id);
+  const isMention = messageMentionsMe(msg);
+  if (isMention) freshMentions.add(msg.id);
 
   if (matchesFilter(msg)) {
     const col = $('timelineCol');
@@ -431,8 +444,20 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
     if (!isMine && !document.hidden) hooks.scheduleMarkRead?.();
   } else {
     state.unseenBelow++;
-    $('newMsgPillText').textContent = english ? `${state.unseenBelow} new message${state.unseenBelow === 1 ? '' : 's'}` : `${state.unseenBelow} 条新消息`;
-    $('newMsgPill').hidden = false;
+    if (isMention) state.unseenMentionsBelow++;
+    const pill = $('newMsgPill');
+    const um = state.unseenMentionsBelow;
+    const ut = state.unseenBelow;
+    if (um > 0) {
+      $('newMsgPillText').textContent = um === ut
+        ? (english ? `@${um} mention${um === 1 ? '' : 's'}` : `@${um} 条提及你`)
+        : (english ? `@${um} mention${um === 1 ? '' : 's'} · ${ut} new` : `@${um} 条提及 · 共 ${ut} 条新消息`);
+      pill.classList.add('has-mention');
+    } else {
+      $('newMsgPillText').textContent = english ? `${ut} new message${ut === 1 ? '' : 's'}` : `${ut} 条新消息`;
+      pill.classList.remove('has-mention');
+    }
+    pill.hidden = false;
   }
 }
 
@@ -505,8 +530,8 @@ export function renderMessageHTML(m, prev, animate) {
     `kind-${m.kind}`,
     grouped ? 'grouped' : '',
     resolved ? 'resolved' : '',
-    mentionsMe(m) ? 'mentions-me' : '',
-    freshMentions.has(m.id) && mentionsMe(m) ? 'new-mention' : '',
+    messageMentionsMe(m) ? 'mentions-me' : '',
+    freshMentions.has(m.id) && messageMentionsMe(m) ? 'new-mention' : '',
     animate ? 'live-in' : ''
   ].filter(Boolean).join(' ');
 
@@ -768,7 +793,9 @@ function wireTimeline() {
     if (state.filterKind === 'all' && isNearBottom() &&
         (state.unseenBelow > 0 || state.rooms.some(r => r.name === state.currentRoom && r.unread_count))) {
       state.unseenBelow = 0;
+      state.unseenMentionsBelow = 0;
       $('newMsgPill').hidden = true;
+      $('newMsgPill').classList.remove('has-mention');
       hooks.scheduleMarkRead?.();
     }
   });

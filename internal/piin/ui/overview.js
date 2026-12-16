@@ -4,7 +4,7 @@ import { english } from './language.js';
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, AUTONOMY_INFO, state, caps,
-  projectSlug, splitRoom, isMainRoom, formatRoomLabel, api, toast
+  projectSlug, splitRoom, isMainRoom, formatRoomLabel, splitUnreadCounts, api, toast
 } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatTime, formatFullTime, formatLastSeen, boardTime, formatSize, setHTMLIfChanged } from './markdown.js';
 import { openLightbox, openNewSubroomDialog } from './dialogs.js';
@@ -238,6 +238,7 @@ export function renderOverview() {
         const idleDays = lastTs ? (Date.now() - new Date(lastTs).getTime()) / (24 * 3600 * 1000) : 0;
         const canSuggestArchive = !isMainRoom(r.name) && Boolean(r.parent) && r.open_questions === 0 && r.unread_count === 0 && idleDays >= 7;
         const sp = splitRoom(r.name);
+        const unread = splitUnreadCounts(r, false);
         const titleHTML = sp
           ? `<span class="room-crumb-proj">${esc(r.project || (sp.project === DEFAULT_PROJECT_SLUG ? DEFAULT_PROJECT_NAME : sp.project))}</span><span class="room-crumb-sep">/</span><span>${esc(sp.slug)}</span>`
           : `<span><span class="room-hash">#</span>${esc(r.name)}</span>${r.project ? `<span class="token-tag">${esc(r.project)}</span>` : ''}`;
@@ -246,8 +247,9 @@ export function renderOverview() {
             <div class="ov-card-head">
               <span class="ov-card-title" title="${esc(formatRoomLabel(r.name, r.project))}">${titleHTML}</span>
               <span class="room-badges">
-                ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
                 ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} ${english ? 'open' : '待处理'}</span>` : ''}
+                ${unread.mentions > 0 ? `<span class="pill pill-accent" title="${esc(english ? `${unread.mentions} mention${unread.mentions === 1 ? '' : 's'}` : `${unread.mentions} 条提及你`)}">@${unread.mentions}</span>` : ''}
+                ${unread.other > 0 ? `<span class="pill pill-unread" title="${esc(english ? `${unread.other} unread` : `${unread.other} 条未读讨论`)}">${unread.other}</span>` : ''}
                 ${canSuggestArchive ? `<span class="ov-idle-tag" title="${english ? 'No activity for a week and no open questions. Consider archiving.' : '该子房已连续 7 天以上无活动且无待处理，可考虑结项归档'}">${english ? 'Inactive' : '可归档'}</span>` : ''}
               </span>
             </div>

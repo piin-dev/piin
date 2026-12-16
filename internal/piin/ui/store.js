@@ -1,7 +1,7 @@
 // Single state writer & rAF-batched view invalidation scheduler.
 // Eliminates per-message /api/rooms refetch cascades by applying SSE deltas directly.
 
-import { state, updateDocumentTitle } from './state.js';
+import { state, messageMentionsMe, updateDocumentTitle } from './state.js';
 
 const listeners = new Map(); // area -> Set<fn>
 const dirtyAreas = new Set();
@@ -110,7 +110,7 @@ export function applyRoomDetail(detail) {
       board_updated_by: detail.board_updated_by ?? state.rooms[idx].board_updated_by,
       board_updated_at: detail.board_updated_at ?? state.rooms[idx].board_updated_at,
       archived_at: archivedAt,
-      ...(nowArchived ? { unread_count: 0, read_only: true, can_board: false } : {}),
+      ...(nowArchived ? { unread_count: 0, unread_mentions: 0, read_only: true, can_board: false } : {}),
       ...(prevArchived && !nowArchived ? { read_only: false, can_board: Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin')) } : {})
     };
   } else {
@@ -127,6 +127,7 @@ export function applyRoomDetail(detail) {
       last_message_id: 0,
       last_message_at: detail.created_at || '',
       unread_count: 0,
+      unread_mentions: 0,
       open_questions: 0,
       read_only: Boolean(archivedAt),
       can_board: !archivedAt && Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'))
@@ -156,7 +157,7 @@ export function applyIncomingMessageDelta(m) {
   if (!room) {
     room = {
       name: m.room, project: '', topic: '', autonomy: 'ask-on-major', lead_agent: '',
-      board_rev: 0, last_message_id: 0, last_message_at: '', unread_count: 0, open_questions: 0,
+      board_rev: 0, last_message_id: 0, last_message_at: '', unread_count: 0, unread_mentions: 0, open_questions: 0,
       read_only: false, can_board: Boolean(state.me?.perms?.includes('board'))
     };
     state.rooms.unshift(room);
@@ -166,6 +167,9 @@ export function applyIncomingMessageDelta(m) {
     room.last_message_at = m.created_at;
     if (!isMe) {
       room.unread_count = (room.unread_count || 0) + 1;
+      if (messageMentionsMe(m)) {
+        room.unread_mentions = (room.unread_mentions || 0) + 1;
+      }
     }
   }
   if (m.kind === 'ask_human' && !m.resolved_at) {
@@ -183,6 +187,7 @@ export function applyIncomingMessageDelta(m) {
       ovRoom.last_message_id = room.last_message_id;
       ovRoom.last_message_at = room.last_message_at;
       ovRoom.unread_count = room.unread_count;
+      ovRoom.unread_mentions = room.unread_mentions || 0;
       ovRoom.open_questions = room.open_questions;
     }
   }
@@ -313,10 +318,15 @@ function syncAskState(m, prev) {
 
 export function markRoomLocallyRead(roomName, throughId) {
   const r = state.rooms.find(x => x.name === roomName);
-  if (r && r.unread_count > 0 && r.last_message_id <= throughId) {
+  if (r && (r.unread_count > 0 || r.unread_mentions > 0) && r.last_message_id <= throughId) {
     r.unread_count = 0;
+    r.unread_mentions = 0;
     const ovR = state.overview?.rooms?.find(x => x.name === roomName);
-    if (ovR) ovR.unread_count = 0;
+    if (ovR) {
+      ovR.unread_count = 0;
+      ovR.unread_mentions = 0;
+    }
+    updateDocumentTitle();
     invalidate('nav');
   }
 }

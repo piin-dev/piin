@@ -593,7 +593,9 @@ function isKnownMention(norm, opts) {
 
 function extractMarkdownLinks(text, stash, tokens, opts) {
   let out = '';
-  const linkLabelOpts = opts?.knownMentions ? { knownMentions: opts.knownMentions } : null;
+  const linkLabelOpts = (opts?.knownMentions || opts?.meName)
+    ? { knownMentions: opts.knownMentions, meName: opts.meName }
+    : null;
   for (let i = 0; i < text.length; ) {
     if (text[i] === '[') {
       let closeBracket = -1;
@@ -796,7 +798,9 @@ function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
       if (allowMentionAt(prev) && raw.length > 0 && !isScopedPkg) {
         const parsed = resolveMentionCandidate(raw, opts);
         if (parsed) {
-          out += emit(`<span class="mention">@${parsed.handle}</span>`);
+          const meLow = opts?.meName ? String(opts.meName).toLowerCase() : '';
+          const isMe = Boolean(meLow && (parsed.norm === meLow || parsed.norm === 'all'));
+          out += emit(`<span class="mention${isMe ? ' mention-me' : ''}">@${parsed.handle}</span>`);
           if (parsed.trail) pushPlain(parsed.trail);
           else plainTail = (plainTail + '@' + parsed.handle).slice(-32);
           prev = parsed.trail ? 'sep' : 'mention';

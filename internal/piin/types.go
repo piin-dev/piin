@@ -69,6 +69,7 @@ type RoomSummary struct {
 	LastMessageID  int64           `json:"last_message_id"`
 	LastMessageAt  string          `json:"last_message_at,omitempty"`
 	UnreadCount    int64           `json:"unread_count"`
+	UnreadMentions int64           `json:"unread_mentions"`
 	OpenQuestions  int64           `json:"open_questions"`
 	ReadOnly       bool            `json:"read_only,omitempty"`
 	CanBoard       bool            `json:"can_board"`

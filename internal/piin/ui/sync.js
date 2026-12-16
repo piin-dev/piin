@@ -221,6 +221,8 @@ function handleSSEChunk(chunk) {
     const { inTimeline } = updateMessageInStore(m);
     if (inTimeline && state.view === 'room' && m.room === state.currentRoom) {
       patchMessageNode(m);
+    } else if (m.room !== state.currentRoom) {
+      refreshRooms().catch(() => {});
     }
     return;
   }
@@ -229,6 +231,8 @@ function handleSSEChunk(chunk) {
     removeMessageFromState(ev.message_id, ev.room);
     if (state.view === 'room' && ev.room === state.currentRoom) {
       removeMessageNode(ev.message_id);
+    } else if (ev.room !== state.currentRoom) {
+      refreshRooms().catch(() => {});
     }
     return;
   }

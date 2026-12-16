@@ -97,7 +97,9 @@ export const state = {
   issuedToken: null,
   hasMoreOlder: false,
   unreadDividerId: 0,
+  unreadMentionCount: 0,
   unseenBelow: 0,
+  unseenMentionsBelow: 0,
   filterKind: 'all',
   composerKind: 'chat',
   boardEditing: false,
@@ -344,12 +346,41 @@ export function parseHash() {
   return null;
 }
 
+export function isMentionOfMe(handle, meName = state.me?.name) {
+  if (!handle || !meName) return false;
+  const low = String(handle).toLowerCase();
+  return low === String(meName).toLowerCase() || low === 'all';
+}
+
+export function messageMentionsMe(m, meName = state.me?.name) {
+  if (!m || !meName) return false;
+  const me = String(meName).toLowerCase();
+  if (String(m.author || '').toLowerCase() === me) return false;
+  const list = m.mentions;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.some(h => isMentionOfMe(h, me));
+}
+
+export function splitUnreadCounts(r, ignoreCurrent = false) {
+  if (!r || r.archived_at) return { total: 0, mentions: 0, other: 0 };
+  if (ignoreCurrent && state.view === 'room' && r.name === state.currentRoom) {
+    return { total: 0, mentions: 0, other: 0 };
+  }
+  const total = Math.max(0, Number(r.unread_count) || 0);
+  const mentions = Math.min(total, Math.max(0, Number(r.unread_mentions) || 0));
+  return { total, mentions, other: total - mentions };
+}
+
 export function totalOpenAsks() {
   return (state.rooms || []).reduce((sum, r) => sum + (Number(r.open_questions) || 0), 0);
 }
 
+export function totalUnreadMentions() {
+  return (state.rooms || []).reduce((sum, r) => sum + splitUnreadCounts(r, true).mentions, 0);
+}
+
 export function updateDocumentTitle() {
-  const n = totalOpenAsks();
+  const n = totalOpenAsks() + totalUnreadMentions();
   const prefix = n > 0 ? `(${n}) ` : '';
   const curObj = state.currentRoom ? state.rooms.find(r => r.name === state.currentRoom) : null;
   const part = state.view === 'overview'
