@@ -1,0 +1,148 @@
+// Zero-dependency regression tests for internal/piin/ui/markdown.js.
+// Run: node scripts/check-markdown.cjs
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+async function main() {
+  globalThis.location = { search: '?lang=zh', pathname: '/' };
+  globalThis.localStorage = { getItem: () => 'zh' };
+  globalThis.document = { documentElement: { lang: 'zh-CN' } };
+
+  const modUrl = pathToFileURL(path.join(__dirname, '..', 'internal', 'piin', 'ui', 'markdown.js')).href;
+  const { renderMarkdown, stripMd } = await import(modUrl);
+  const opts = {
+    resolveMsgRef: (id) => (id === 42 || id === 1 ? { id, loaded: true } : null),
+    inlineImage: (idx) => (idx === 0 ? '<button class="att-img-btn">IMG0</button>' : ''),
+  };
+
+  // 1. Double-backtick inline code spans preserve literal backticks and never trigger active mentions.
+  {
+    const html = renderMarkdown('反引号静默引用 `` `@handle` `` 与同房 `` `#42` `` 跨页直达', opts);
+    assert.equal(html, '<p>反引号静默引用 <code>`@handle`</code> 与同房 <code>`#42`</code> 跨页直达</p>');
+    assert.ok(!html.includes('class="mention"'));
+    assert.ok(!html.includes('msg-ref'));
+  }
+
+  // 2. Single-backtick isolated refs stay quiet reference / clickable jump; commands stay literal code.
+  {
+    const html = renderMarkdown('引用 `@codex` 与 `#42` 以及命令 `piin post @codex #42`', opts);
+    assert.ok(html.includes('<span class="mention reference"'));
+    assert.ok(html.includes('>@codex</span>'));
+    assert.ok(html.includes('data-ref-id="42">#42</button>'));
+    assert.ok(html.includes('<code>piin post @codex #42</code>'));
+  }
+
+  // 3. Glob wildcards, math operators, and snake_case never get eaten into italics.
+  {
+    const html = renderMarkdown('房间范围 video_understanding/* 和 piik/* 都生效，算式 2 * 3 * 4，变量 foo_bar_baz', opts);
+    assert.ok(!html.includes('<em>'));
+    assert.ok(html.includes('video_understanding/* 和 piik/*'));
+    assert.ok(html.includes('2 * 3 * 4'));
+    assert.ok(html.includes('foo_bar_baz'));
+  }
+
+  // 4. Bold containing literal star, bold-italic, italic, strikethrough, and Windows paths.
+  {
+    const html = renderMarkdown('**全局（*）** 与 ***重中之重*** 与 *斜体* 与 ~~废弃~~ 与 video_understanding/* 与 C:\\Users\\_test\\file.txt', opts);
+    assert.ok(html.includes('<strong>全局（*）</strong>'));
+    assert.ok(html.includes('<strong><em>重中之重</em></strong>'));
+    assert.ok(html.includes('<em>斜体</em>'));
+    assert.ok(html.includes('<del>废弃</del>'));
+    assert.ok(html.includes('video_understanding/*'));
+    assert.ok(html.includes('C:\\Users\\_test\\file.txt'));
+  }
+
+  // 5. Bare URLs in Chinese prose + balanced parentheses in Wikipedia-style URLs.
+  {
+    const html = renderMarkdown('地址：https://piin.dev/，实测（https://piin.aiwind.xyz）与 https://en.wikipedia.org/wiki/Attention_(machine_learning) 正常。', opts);
+    assert.ok(html.includes('<a href="https://piin.dev/" target="_blank" rel="noopener noreferrer">https://piin.dev/</a>，实测（'));
+    assert.ok(html.includes('<a href="https://piin.aiwind.xyz" target="_blank" rel="noopener noreferrer">https://piin.aiwind.xyz</a>）'));
+    assert.ok(html.includes('<a href="https://en.wikipedia.org/wiki/Attention_(machine_learning)" target="_blank" rel="noopener noreferrer">https://en.wikipedia.org/wiki/Attention_(machine_learning)</a> 正常。'));
+  }
+
+  // 6. Markdown links with balanced parens and inline code inside label; non-http schemes rejected.
+  {
+    const html = renderMarkdown('看 [`piin.dev`](https://piin.dev/docs_(v1)) 与 [bad](javascript:alert(1)) 与 [bad2](data:text/html,1)', opts);
+    assert.ok(html.includes('<a href="https://piin.dev/docs_(v1)" target="_blank" rel="noopener noreferrer"><code>piin.dev</code></a>'));
+    assert.equal((html.match(/<a /g) || []).length, 1);
+    assert.ok(!html.includes('href="javascript:'));
+    assert.ok(!html.includes('href="data:'));
+  }
+
+  // 7. Fenced code blocks: c++ with trailing space, 4-backtick outer fence, tilde fence, unclosed fence.
+  {
+    const h1 = renderMarkdown('```c++ \nint x = 1 < 2;\n```', opts);
+    assert.ok(h1.includes('<pre>') && h1.includes('<code>int x = 1 &lt; 2;</code>'));
+    const h2 = renderMarkdown('````md\n```sh\necho hi\n```\n````', opts);
+    assert.ok(h2.includes('<code>```sh\necho hi\n```</code>'));
+    const h3 = renderMarkdown('~~~py\nprint("ok")\n~~~', opts);
+    assert.ok(h3.includes('<code>print(&quot;ok&quot;)</code>'));
+    const h4 = renderMarkdown('```sh\nunclosed_line', opts);
+    assert.ok(h4.includes('<pre>') && h4.includes('<code>unclosed_line</code>'));
+  }
+
+  // 8. Nested lists keep parent <ol> continuous (no reset to 1.) + indented code block inside list + nested task.
+  {
+    const md = [
+      '1. 第一项',
+      '   - 子项 A',
+      '   - 子项 B',
+      '   ```sh',
+      '   piin rooms',
+      '   ```',
+      '2. 第二项',
+    ].join('\n');
+    const html = renderMarkdown(md, opts);
+    assert.equal((html.match(/<ol>/g) || []).length, 1, 'Parent <ol> must stay continuous');
+    assert.ok(html.includes('<ul><li>子项 A</li><li>子项 B</li></ul>'));
+    assert.ok(html.includes('<code>piin rooms</code>'));
+    assert.ok(html.includes('<li>第二项</li></ol>'));
+
+    const taskHtml = renderMarkdown('- [x] 主任务\n  - 子说明', opts);
+    assert.ok(taskHtml.includes('<li class="md-task done">') && taskHtml.includes('<ul><li>子说明</li></ul></li>'));
+  }
+
+  // 9. Multi-line continuous blockquote with nested formatting, h5/h6, and horizontal rule.
+  {
+    const html = renderMarkdown('> 第一行\n> 第二行\n\n##### 五级标题\n###### 六级标题\n\n---', opts);
+    assert.equal((html.match(/<blockquote>/g) || []).length, 1);
+    assert.ok(html.includes('<blockquote><p>第一行<br>第二行</p></blockquote>'));
+    assert.ok(html.includes('<h5>五级标题</h5><h6>六级标题</h6><hr>'));
+  }
+
+  // 10. Pipe tables with escaped pipes and multi-backtick pipes inside cells.
+  {
+    const md = '| Col A | Col B |\n| --- | --- |\n| `` `a | b` `` | x \\| y |';
+    const html = renderMarkdown(md, opts);
+    assert.ok(html.includes('<td><code>`a | b`</code></td><td>x | y</td>'));
+  }
+
+  // 11. Mixed inline image paragraphs preserve exact element structure.
+  {
+    const html = renderMarkdown('第一段\n![image](attachment:1)\n第二段', opts);
+    assert.equal(html, '<p>第一段</p><button class="att-img-btn">IMG0</button><p>第二段</p>');
+  }
+
+  // 12. XSS & control-character placeholder spoofing neutralization.
+  {
+    const html = renderMarkdown('<img src=x onerror=alert(1)> \u0001TK0\u0001 `<b>code</b>`', opts);
+    assert.ok(!html.includes('<img'));
+    assert.ok(!html.includes('<b>'));
+    assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(html.includes('<code>&lt;b&gt;code&lt;/b&gt;</code>'));
+  }
+
+  // 13. stripMd handles double-backticks, wildcards, and bold with stars cleanly.
+  {
+    const plain = stripMd('**全局（*）** 反引号 `` `@handle` `` 与 video_understanding/* 和 piik/*');
+    assert.equal(plain, '全局（*） 反引号 `@handle` 与 video_understanding/* 和 piik/*');
+  }
+
+  console.log('ALL MARKDOWN PARSER TESTS PASSED (13 suites)');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

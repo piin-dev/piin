@@ -31,19 +31,41 @@ export function stripMd(s) {
     codeSpans.push(inner);
     return `\u0000IC${i}\u0000`;
   };
-  const out = String(s || '')
+  const clean = String(s || '').replace(/\u0000|\u0001/g, '').replace(/\r\n/g, '\n');
+  // Strip fenced code blocks (3+ backticks or tildes) first.
+  const withoutFences = clean.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|\s*$)/gm, ' [code] ');
+  // Replace inline code spans using CommonMark matching backtick-run lengths.
+  let out = '';
+  for (let i = 0; i < withoutFences.length; ) {
+    if (withoutFences[i] === '`') {
+      let n = 0;
+      while (i + n < withoutFences.length && withoutFences[i + n] === '`') n++;
+      const close = findClosingTicks(withoutFences, i + n, n);
+      if (close !== -1) {
+        let inner = withoutFences.slice(i + n, close);
+        if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && /[^ ]/.test(inner)) {
+          inner = inner.slice(1, -1);
+        }
+        out += stash(inner.trim());
+        i = close + n;
+        continue;
+      }
+      out += '`'.repeat(n);
+      i += n;
+      continue;
+    }
+    out += withoutFences[i++];
+  }
+  out = out
     .replace(/!\[image\]\(attachment:\d+\)/g, english ? '[image]' : '[图片]')
-    .replace(/```[\s\S]*?```/g, ' [code] ')
-    .replace(/(``+)([\s\S]*?)\1/g, (_, _ticks, code) => stash(code.trim()))
-    .replace(/`([^`]+)`/g, (_, code) => stash(code))
     .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*\*((?:[^*]|\*(?!\*))+?)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
-    .replace(/(^|[^a-zA-Z0-9])\*([^*\s][^*]*?)\*(?![a-zA-Z0-9])/g, '$1$2')
-    .replace(/(^|[^a-zA-Z0-9_])_([^_\s][^_]*?)_(?![a-zA-Z0-9_])/g, '$1$2')
+    .replace(/(^|[^a-zA-Z0-9/*\\])\*(?!\s|\*|[)\]}>"',.:;），。：；、])([^*]+?)(?<!\s|\*|\/)\*(?![a-zA-Z0-9*])/g, '$1$2')
+    .replace(/(^|[^a-zA-Z0-9_\\])_(?!\s|_)([^_]+?)(?<!\s|_)_(?![a-zA-Z0-9_])/g, '$1$2')
     .replace(/\s+/g, ' ')
     .trim();
   return out.replace(/\u0000IC(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
@@ -191,62 +213,206 @@ export function setHTMLIfChanged(el, html) {
   }
 }
 
+function findClosingTicks(str, start, count) {
+  for (let i = start; i < str.length; ) {
+    if (str[i] === '`') {
+      let n = 0;
+      while (i + n < str.length && str[i + n] === '`') n++;
+      if (n === count) return i;
+      i += n;
+    } else {
+      i++;
+    }
+  }
+  return -1;
+}
+
 function splitTableRow(line) {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
-  if (s.endsWith('|')) s = s.slice(0, -1);
-  // An escaped pipe or a pipe inside a code span belongs to the cell.
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  // Keep escaped pipes and pipes inside single or multi-backtick code spans in the same cell.
   const cells = [''];
-  for (const [part] of s.matchAll(/\x60+[^\x60]+\x60+|\\\||[^|\\\x60]+|./gu)) {
-    if (part === '|') cells.push('');
-    else cells[cells.length - 1] += part === '\\|' ? '|' : part;
+  for (let i = 0; i < s.length; ) {
+    if (s[i] === '`') {
+      let n = 0;
+      while (i + n < s.length && s[i + n] === '`') n++;
+      const close = findClosingTicks(s, i + n, n);
+      if (close !== -1) {
+        cells[cells.length - 1] += s.slice(i, close + n);
+        i = close + n;
+        continue;
+      }
+      cells[cells.length - 1] += '`'.repeat(n);
+      i += n;
+      continue;
+    }
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cells[cells.length - 1] += '|';
+      i += 2;
+      continue;
+    }
+    if (s[i] === '|') {
+      cells.push('');
+      i++;
+      continue;
+    }
+    cells[cells.length - 1] += s[i++];
   }
   return cells.map(cell => cell.trim());
 }
 
 function isTableSep(line) {
   const s = line.trim();
-  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(s);
+  return /^\|?(\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?$/.test(s);
 }
 
-// XSS-proof Markdown renderer: supports fenced code, h1-h4, blockquotes, lists/checklists, tables, links, @mentions & #id refs.
+function matchFenceOpen(line) {
+  const m = line.match(/^([ \t]*)(`{3,}|~{3,})([^\n]*)$/);
+  if (!m) return null;
+  const char = m[2][0];
+  const len = m[2].length;
+  const info = m[3];
+  // CommonMark: backtick fence info strings cannot contain backticks (prevents matching inline ```code```).
+  if (char === '`' && info.includes('`')) return null;
+  return { indent: m[1].replace(/\t/g, '  ').length, char, len };
+}
+
+function isFenceClose(line, fence) {
+  const trimmed = line.trim();
+  if (trimmed.length < fence.len) return false;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] !== fence.char) return false;
+  }
+  return true;
+}
+
+function stripIndent(line, maxSpaces) {
+  let removed = 0;
+  let i = 0;
+  while (i < line.length && removed < maxSpaces) {
+    if (line[i] === ' ') { removed++; i++; }
+    else if (line[i] === '\t') { removed += 2; i++; }
+    else break;
+  }
+  return line.slice(i);
+}
+
+function matchListItem(line) {
+  const ul = line.match(/^([ \t]*)[-*+]\s+(.+)$/);
+  if (ul) {
+    const indent = ul[1].replace(/\t/g, '  ').length;
+    const chk = ul[2].match(/^\[([ xX])\]\s+(.+)$/);
+    if (chk) {
+      return { tag: 'ul', indent, task: true, done: chk[1].toLowerCase() === 'x', body: chk[2], start: 1 };
+    }
+    return { tag: 'ul', indent, task: false, done: false, body: ul[2], start: 1 };
+  }
+  const ol = line.match(/^([ \t]*)(\d+)\.\s+(.+)$/);
+  if (ol) {
+    const indent = ol[1].replace(/\t/g, '  ').length;
+    return { tag: 'ol', indent, task: false, done: false, body: ol[3], start: Number(ol[2]) };
+  }
+  return null;
+}
+
+function isHorizontalRule(line) {
+  return /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/.test(line);
+}
+
+function renderCodeBlock(code) {
+  return `<pre><button type="button" class="code-copy-btn" data-copy-code="1">${icon('copy', 'i-sm')}<span>${english ? 'Copy' : '复制'}</span></button><code>${esc(code)}</code></pre>`;
+}
+
+// XSS-proof Markdown renderer: state-machine block parser + CommonMark-faithful inline tokenizer.
+// Supports fenced code, h1-h6, hr, multi-line blockquotes, nested lists/checklists, tables, links, @mentions & #id refs.
 export function renderMarkdown(raw, opts = null) {
   if (!raw) return '';
-  const blocks = [];
-  let src = String(raw).replace(/\r\n/g, '\n');
-
-  src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
-    const idx = blocks.length;
-    blocks.push(`<pre><button type="button" class="code-copy-btn" data-copy-code="1">${icon('copy', 'i-sm')}<span>${english ? 'Copy' : '复制'}</span></button><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-
+  const src = String(raw).replace(/\u0000|\u0001/g, '').replace(/\r\n/g, '\n');
   const lines = src.split('\n');
   const out = [];
-  let inList = null;
-  const closeList = () => { if (inList) { out.push(`</${inList}>`); inList = null; } };
+  const listStack = []; // { tag, indent, liOpen }
+  let paraLines = [];
+
+  const flushPara = () => {
+    if (!paraLines.length) return;
+    out.push(`<p>${paraLines.map(l => renderInline(l, opts)).join('<br>')}</p>`);
+    paraLines = [];
+  };
+  const closeListsTo = (minDepth = 0) => {
+    while (listStack.length > minDepth) {
+      const top = listStack.pop();
+      if (top.liOpen) out.push('</li>');
+      out.push(`</${top.tag}>`);
+    }
+  };
+  const closeAllBlocks = () => {
+    flushPara();
+    closeListsTo(0);
+  };
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
-    if (/^\u0000CODE(\d+)\u0000$/.test(line.trim())) {
-      closeList();
-      out.push(line.trim());
+
+    // 1. Fenced code block (3+ backticks or tildes; works indented inside list items too)
+    const fence = matchFenceOpen(line);
+    if (fence) {
+      flushPara();
+      while (listStack.length > 0 && fence.indent <= listStack[listStack.length - 1].indent) {
+        const popped = listStack.pop();
+        if (popped.liOpen) out.push('</li>');
+        out.push(`</${popped.tag}>`);
+      }
+      const codeLines = [];
+      idx++;
+      while (idx < lines.length && !isFenceClose(lines[idx], fence)) {
+        codeLines.push(fence.indent > 0 ? stripIndent(lines[idx], fence.indent) : lines[idx]);
+        idx++;
+      }
+      out.push(renderCodeBlock(codeLines.join('\n')));
       continue;
     }
+
+    // 2. Standalone inline attachment image
     if (opts?.inlineImage) {
       const marker = line.trim().match(/^!\[image\]\(attachment:([1-9]\d*)\)$/);
       if (marker) {
-        closeList();
+        closeAllBlocks();
         out.push(opts.inlineImage(Number(marker[1]) - 1) || (english ? '[Image unavailable]' : '【图片不可用】'));
         continue;
       }
     }
-    const h = line.match(/^(#{1,4})\s+(.+)$/);
-    if (h) { closeList(); out.push(`<h${h[1].length}>${renderInline(h[2], opts)}</h${h[1].length}>`); continue; }
 
-    // Markdown pipe table
+    // 3. Blank line (keep loose lists open if next non-blank line continues a list item)
+    if (!line.trim()) {
+      flushPara();
+      if (listStack.length > 0) {
+        let next = idx + 1;
+        while (next < lines.length && !lines[next].trim()) next++;
+        const nextItem = next < lines.length ? matchListItem(lines[next]) : null;
+        if (!nextItem) closeListsTo(0);
+      }
+      continue;
+    }
+
+    // 4. ATX Headings (h1-h6)
+    const h = line.match(/^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
+    if (h) {
+      closeAllBlocks();
+      out.push(`<h${h[1].length}>${renderInline(h[2], opts)}</h${h[1].length}>`);
+      continue;
+    }
+
+    // 5. Horizontal rule (checked before list items so --- / * * * never collide)
+    if (isHorizontalRule(line)) {
+      closeAllBlocks();
+      out.push('<hr>');
+      continue;
+    }
+
+    // 6. GFM Pipe Table
     if (line.includes('|') && idx + 1 < lines.length && isTableSep(lines[idx + 1])) {
-      closeList();
+      closeAllBlocks();
       const headers = splitTableRow(line);
       idx += 2;
       const bodyRows = [];
@@ -263,31 +429,143 @@ export function renderMarkdown(raw, opts = null) {
       continue;
     }
 
-    const bq = line.match(/^>\s?(.*)$/);
-    if (bq) { closeList(); out.push(`<blockquote>${renderInline(bq[1], opts)}</blockquote>`); continue; }
-
-    const ul = line.match(/^\s*[-*]\s+(.+)$/);
-    if (ul) {
-      if (inList !== 'ul') { closeList(); out.push('<ul>'); inList = 'ul'; }
-      const chk = ul[1].match(/^\[([ xX])\]\s+(.+)$/);
-      if (chk) {
-        const done = chk[1].toLowerCase() === 'x';
-        out.push(`<li class="md-task${done ? ' done' : ''}"><span class="md-chk" aria-hidden="true">${done ? '✓' : ''}</span><span>${renderInline(chk[2], opts)}</span></li>`);
-      } else {
-        out.push(`<li>${renderInline(ul[1], opts)}</li>`);
+    // 7. Continuous multi-line blockquotes (supports nested blocks inside)
+    if (/^ {0,3}>\s?/.test(line)) {
+      closeAllBlocks();
+      const qLines = [];
+      while (idx < lines.length && /^ {0,3}>\s?/.test(lines[idx])) {
+        qLines.push(lines[idx].replace(/^ {0,3}>\s?/, ''));
+        idx++;
       }
+      idx--;
+      out.push(`<blockquote>${renderMarkdown(qLines.join('\n'), opts)}</blockquote>`);
       continue;
     }
 
-    const ol = line.match(/^\s*\d+\.\s+(.+)$/);
-    if (ol) { if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; } out.push(`<li>${renderInline(ol[1], opts)}</li>`); continue; }
+    // 8. Nested unordered/ordered lists & checklists
+    const item = matchListItem(line);
+    if (item) {
+      flushPara();
+      while (listStack.length > 0 && item.indent < listStack[listStack.length - 1].indent) {
+        const popped = listStack.pop();
+        if (popped.liOpen) out.push('</li>');
+        out.push(`</${popped.tag}>`);
+      }
+      const top = listStack[listStack.length - 1];
+      if (!top) {
+        const startAttr = item.tag === 'ol' && item.start !== 1 ? ` start="${item.start}"` : '';
+        out.push(`<${item.tag}${startAttr}>`);
+        listStack.push({ tag: item.tag, indent: item.indent, liOpen: false });
+      } else if (item.indent > top.indent) {
+        if (!top.liOpen) { out.push('<li>'); top.liOpen = true; }
+        const startAttr = item.tag === 'ol' && item.start !== 1 ? ` start="${item.start}"` : '';
+        out.push(`<${item.tag}${startAttr}>`);
+        listStack.push({ tag: item.tag, indent: item.indent, liOpen: false });
+      } else if (top.tag !== item.tag) {
+        if (top.liOpen) out.push('</li>');
+        out.push(`</${top.tag}>`);
+        listStack.pop();
+        const startAttr = item.tag === 'ol' && item.start !== 1 ? ` start="${item.start}"` : '';
+        out.push(`<${item.tag}${startAttr}>`);
+        listStack.push({ tag: item.tag, indent: item.indent, liOpen: false });
+      } else if (top.liOpen) {
+        out.push('</li>');
+        top.liOpen = false;
+      }
+      const cur = listStack[listStack.length - 1];
+      if (item.task) {
+        out.push(`<li class="md-task${item.done ? ' done' : ''}"><span class="md-chk" aria-hidden="true">${item.done ? '✓' : ''}</span><span>${renderInline(item.body, opts)}</span>`);
+      } else {
+        out.push(`<li>${renderInline(item.body, opts)}`);
+      }
+      cur.liOpen = true;
+      continue;
+    }
 
-    if (!line.trim()) { closeList(); continue; }
-    closeList();
-    out.push(`<p>${renderInline(line, opts)}</p>`);
+    // 9. Plain paragraph line
+    closeListsTo(0);
+    paraLines.push(line);
   }
-  closeList();
-  return out.join('').replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => blocks[Number(idx)]);
+
+  closeAllBlocks();
+  return out.join('');
+}
+
+function restoreTokens(s, tokens) {
+  return s.replace(/\u0001TK(\d+)\u0001/g, (_, i) => tokens[Number(i)]);
+}
+
+function trimBalancedUrl(rawUrl) {
+  let url = rawUrl;
+  let trail = '';
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (/[.,;:!?]/.test(last)) {
+      trail = last + trail;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ')' || last === ']') {
+      const open = last === ')' ? '(' : '[';
+      let opens = 0;
+      let closes = 0;
+      for (const ch of url) {
+        if (ch === open) opens++;
+        else if (ch === last) closes++;
+      }
+      if (closes > opens) {
+        trail = last + trail;
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return { url, trail };
+}
+
+function extractMarkdownLinks(text, stash, tokens) {
+  let out = '';
+  for (let i = 0; i < text.length; ) {
+    if (text[i] === '[') {
+      // Find matching closing ] followed immediately by (http:// or (https://
+      let closeBracket = -1;
+      let depth = 0;
+      for (let j = i; j < text.length; j++) {
+        if (text[j] === '[') depth++;
+        else if (text[j] === ']') {
+          depth--;
+          if (depth === 0) { closeBracket = j; break; }
+        }
+      }
+      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
+        const urlStart = closeBracket + 2;
+        if (/^https?:\/\//i.test(text.slice(urlStart))) {
+          let pDepth = 1;
+          let endParen = -1;
+          for (let j = urlStart; j < text.length; j++) {
+            const ch = text[j];
+            if (/\s/.test(ch)) break;
+            if (ch === '(') pDepth++;
+            else if (ch === ')') {
+              pDepth--;
+              if (pDepth === 0) { endParen = j; break; }
+            }
+          }
+          if (endParen > urlStart) {
+            const rawLabel = text.slice(i + 1, closeBracket);
+            const rawHref = text.slice(urlStart, endParen);
+            const renderedLabel = restoreTokens(renderInlineNoLinks(esc(rawLabel), null), tokens);
+            out += stash(`<a href="${esc(rawHref)}" target="_blank" rel="noopener noreferrer">${renderedLabel}</a>`);
+            i = endParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += text[i++];
+  }
+  return out;
 }
 
 function renderInline(text, opts = null) {
@@ -297,42 +575,72 @@ function renderInline(text, opts = null) {
     tokens.push(html);
     return `\u0001TK${i}\u0001`;
   };
-  let s = esc(text);
-  // 1. Inline code spans first
-  s = s.replace(/(`+)([^`]+?)\1/g, (_, ticks, c) => {
-    // An isolated reference in inline code is navigable, never a notification.
-    if (opts?.resolveMsgRef && /^#[1-9]\d*$/.test(c.trim())) {
-      const rendered = renderInlineNoLinks(c.trim(), opts);
-      if (rendered !== c.trim()) return stash(rendered);
+  const raw = String(text || '').replace(/\u0000|\u0001/g, '');
+
+  // 1. CommonMark inline code spans (supports multi-backtick runs like `` `@handle` ``).
+  let s = '';
+  for (let i = 0; i < raw.length; ) {
+    if (raw[i] === '`') {
+      let n = 0;
+      while (i + n < raw.length && raw[i + n] === '`') n++;
+      const close = findClosingTicks(raw, i + n, n);
+      if (close !== -1) {
+        let inner = raw.slice(i + n, close);
+        if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && /[^ ]/.test(inner)) {
+          inner = inner.slice(1, -1);
+        }
+        const trimmed = inner.trim();
+        // Single-backtick isolated refs remain navigable / quiet references; double-backtick stays literal code.
+        if (n === 1 && opts?.resolveMsgRef && /^#[1-9]\d*$/.test(trimmed)) {
+          const rendered = renderInlineNoLinks(trimmed, opts);
+          if (rendered !== trimmed) {
+            s += stash(rendered);
+            i = close + n;
+            continue;
+          }
+        }
+        if (n === 1 && /^@[a-z0-9][a-z0-9._-]{0,63}$/.test(trimmed)) {
+          const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
+          s += stash(`<span class="mention reference" title="${hint}">${esc(trimmed)}</span>`);
+          i = close + n;
+          continue;
+        }
+        s += stash(`<code>${esc(inner)}</code>`);
+        i = close + n;
+        continue;
+      }
+      s += '`'.repeat(n);
+      i += n;
+      continue;
     }
-    if (/^@[a-z0-9][a-z0-9._-]{0,63}$/.test(c.trim())) {
-      const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
-      return stash(`<span class="mention reference" title="${hint}">${c.trim()}</span>`);
+    s += raw[i++];
+  }
+
+  // 2. Markdown links [label](https://...) with balanced parentheses support.
+  s = extractMarkdownLinks(s, stash, tokens);
+
+  // 3. Bare http(s):// URLs (Chinese-punctuation and balanced-parentheses aware).
+  s = s.replace(
+    /(^|[\s([{"'：，。；、（「『【《])(https?:\/\/[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+)/g,
+    (_, pre, rawUrl) => {
+      const { url, trail } = trimBalancedUrl(rawUrl);
+      if (!/^https?:\/\/[^/\s]+/i.test(url)) return pre + rawUrl;
+      return pre + stash(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`) + trail;
     }
-    return stash(`<code>${c}</code>`);
-  });
-  // 2. Markdown links [label](https://...) stashed BEFORE em/mention passes so href is never corrupted (D6)
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) =>
-    stash(`<a href="${href}" target="_blank" rel="noopener noreferrer">${renderInlineNoLinks(label, null)}</a>`)
   );
-  // 3. Bare http(s) URLs stashed BEFORE em/mention passes (trim trailing sentence punctuation)
-  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>"')]+)/g, (_, pre, rawUrl) => {
-    let url = rawUrl;
-    let trail = '';
-    while (/[.,;:!?]$/.test(url)) {
-      trail = url.slice(-1) + trail;
-      url = url.slice(0, -1);
-    }
-    return pre + stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`) + trail;
-  });
-  s = renderInlineNoLinks(s, opts);
-  return s.replace(/\u0001TK(\d+)\u0001/g, (_, i) => tokens[Number(i)]);
+
+  // 4. Escape remaining plain text, then apply safe emphasis, @mentions, and #id refs.
+  s = renderInlineNoLinks(esc(s), opts);
+  return restoreTokens(s, tokens);
 }
 
 function renderInlineNoLinks(s, opts = null) {
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = s.replace(/\*\*\*(?!\s)([^*]+?)(?<!\s)\*\*\*/g, '<strong><em>$1</em></strong>');
+  s = s.replace(/\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^a-zA-Z0-9_])__(?!\s)((?:[^_]|_(?!_))+?)(?<!\s)__(?![a-zA-Z0-9_])/g, '$1<strong>$2</strong>');
+  s = s.replace(/~~(?!\s)((?:[^~]|~(?!~))+?)(?<!\s)~~/g, '<del>$1</del>');
+  s = s.replace(/(^|[^a-zA-Z0-9/*\\])\*(?!\s|\*|[)\]}>"',.:;），。：；、])([^*]+?)(?<!\s|\*|\/)\*(?![a-zA-Z0-9*])/g, '$1<em>$2</em>');
+  s = s.replace(/(^|[^a-zA-Z0-9_\\])_(?!\s|_)([^_]+?)(?<!\s|_)_(?![a-zA-Z0-9_])/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,63})(?![a-zA-Z0-9._-])/g, '$1<span class="mention">@$2</span>');
   if (opts?.resolveMsgRef) {
     s = s.replace(/(^|[^a-zA-Z0-9_/&])#([1-9][0-9]*)(?![a-zA-Z0-9_])/g, (full, pre, numStr) => {
