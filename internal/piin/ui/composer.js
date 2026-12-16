@@ -2,9 +2,10 @@ import { english } from './language.js';
 // Composer with per-room draft isolation, room-pinned uploads,
 // question resolution, delivery_hint toast feedback, and @mention/@all autocomplete.
 
-import { $, state, caps, roomApi, isCoarsePointer, api, toast } from './state.js';
+import { $, state, caps, roomApi, isCoarsePointer, api, toast, fetchThumb } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
-import { updateMessageInStore } from './store.js';
+import { invalidate, updateMessageInStore } from './store.js';
+import { discardDraft, scheduleDraftSave } from './drafts.js';
 import { ingestLiveMessage, isNearBottom, patchMessageNode, scrollToBottom } from './timeline.js';
 
 let hooks = {};
@@ -46,8 +47,12 @@ export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyP
   const kind = state.composerKind || 'chat';
   rememberText(currentInput());
   const text = $('msgInput')?.value || '';
-  if (!text && state.pendingFiles.length === 0 && !state.resolving && kind === 'chat') {
-    state.drafts.delete(room);
+  const hadDraft = state.drafts.has(room);
+  if (!text.trim() && !state.pendingFiles.length && !state.resolving) {
+    if (hadDraft) {
+      discardDraft(room);
+      invalidate('nav');
+    }
     return;
   }
   state.drafts.set(room, {
@@ -57,6 +62,8 @@ export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyP
     resolving: state.resolving,
     kind
   });
+  scheduleDraftSave(room);
+  if (!hadDraft) invalidate('nav');
 }
 
 export function restoreRoomDraft(room) {
@@ -65,6 +72,10 @@ export function restoreRoomDraft(room) {
   const d = room ? state.drafts.get(room) : null;
   $('msgInput').value = d?.text || '';
   state.pendingFiles = d?.pendingFiles ? d.pendingFiles.slice() : [];
+  for (const item of state.pendingFiles) {
+    item.tempId ??= ++tempFileSeq;
+    if (item.status === 'restored') checkRestoredFile(item);
+  }
   state.resolving = d?.resolving || null;
   state.composerKind = d?.kind || 'chat';
   closeMentionMenu();
@@ -188,9 +199,30 @@ export function autoGrowInput(ta = currentInput()) {
   ta.style.height = ta.scrollHeight + 'px';
 }
 
+// Only fetch files when their draft is opened. Unsent uploads can be pruned.
+async function checkRestoredFile(item) {
+  item.status = 'checking';
+  try {
+    if (isInline(item)) {
+      await fetchThumb(item.meta.id);
+    } else {
+      const res = await fetch(`/api/files/${encodeURIComponent(item.meta.id)}`, {
+        method: 'HEAD', cache: 'no-store', headers: {Authorization: 'Bearer ' + state.token}
+      });
+      if (!res.ok) throw new Error('Attachment unavailable');
+    }
+    item.status = 'ready';
+  } catch (_) {
+    item.status = 'missing';
+  }
+  if (state.pendingFiles.includes(item)) renderPendingFiles();
+}
+
 function fileControls(item) {
-  const retry = item.status === 'failed'
-    ? `<button type="button" class="btn btn-sm" data-retry-upload="${item.tempId}">${english ? 'Retry' : '重试'}</button>` : '';
+  const retry = item.status === 'missing'
+    ? `<button type="button" class="btn btn-sm" data-reselect-upload="${item.tempId}">${english ? 'Choose file' : '重新选择'}</button>`
+    : item.status === 'failed'
+      ? `<button type="button" class="btn btn-sm" data-retry-upload="${item.tempId}">${english ? 'Retry' : '重试'}</button>` : '';
   return `${retry}<button type="button" class="icon-btn icon-btn-xs" data-remove-upload="${item.tempId}"
     aria-label="${english ? 'Remove' : '移除附件'} ${esc(item.name)}">${icon('x', 'i-sm')}</button>`;
 }
@@ -201,14 +233,20 @@ function insertImage(item, previous) {
   box.dataset.photo = item.tempId;
   const img = new Image();
   img.alt = item.name;
-  const url = URL.createObjectURL(item.file);
-  img.onload = () => URL.revokeObjectURL(url);
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
-    img.replaceWith(document.createTextNode(english ? 'No preview' : '无法预览'));
-  };
-  img.src = url;
   box.append(img, document.createElement('span'));
+  if (item.file) {
+    const url = URL.createObjectURL(item.file);
+    img.onload = () => URL.revokeObjectURL(url);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      img.replaceWith(document.createTextNode(english ? 'No preview' : '无法预览'));
+    };
+    img.src = url;
+  } else if (item.meta && item.status !== 'missing') {
+    fetchThumb(item.meta.id).then(({ url }) => {
+      if (img.isConnected) img.src = url;
+    }).catch(() => { img.hidden = true; });
+  } else img.hidden = true;
   const field = $('msgInput').cloneNode(false);
   field.id = 'after-' + item.tempId;
   field.value = item.after;
@@ -223,19 +261,22 @@ export function renderPendingFiles() {
   const files = [];
   let previous = $('msgInput');
   for (const item of state.pendingFiles) {
-    const status = item.status === 'uploading' ? (english ? 'Uploading…' : '上传中…')
+    const status = item.status === 'missing' ? (english ? 'File needed' : '附件不可用')
+      : item.status === 'checking' ? (english ? 'Checking…' : '检查中…')
+      : item.status === 'uploading' ? (english ? 'Uploading…' : '上传中…')
       : item.status === 'failed' ? (english ? 'Failed' : '上传失败') : '';
     if (isInline(item)) {
       previous = imageField(item) || insertImage(item, previous);
       const box = previous.previousElementSibling;
       if (box.dataset.status !== item.status) {
         box.dataset.status = item.status;
-        box.classList.toggle('failed', item.status === 'failed');
-        box.lastElementChild.innerHTML = status + fileControls(item);
+        box.classList.toggle('failed', item.status === 'failed' || item.status === 'missing');
+        const missing = item.status === 'missing' ? `<span class="missing-name" title="${esc(item.name)}">${esc(item.name)}</span>` : '';
+        box.lastElementChild.innerHTML = missing + status + fileControls(item);
         box.lastElementChild.setAttribute('aria-live','polite');
       }
     } else {
-      files.push(`<span class="pending-chip${item.status === 'failed' ? ' failed' : ''}">
+      files.push(`<span class="pending-chip${item.status === 'failed' || item.status === 'missing' ? ' failed' : ''}">
         ${icon('file','i-sm')}<span title="${esc(item.name)}">${esc(item.name)} · ${status || formatSize(item.meta.size_bytes)}</span>${fileControls(item)}
       </span>`);
     }
@@ -321,6 +362,7 @@ async function performUpload(item) {
     if (!isInline(item) && state.pendingFiles.includes(item))
       toast(english ? `Could not upload ${item.name}. ${err.message}` : `上传 ${item.name} 失败。${err.message}`);
   }
+  if (state.drafts.get(item.room)?.pendingFiles.includes(item)) scheduleDraftSave(item.room);
   if (item.room === state.currentRoom && state.pendingFiles.includes(item)) renderPendingFiles();
 }
 
@@ -345,12 +387,14 @@ export async function sendMessage() {
   const payload = { body, kind };
   if (ready.length > 0) payload.file_ids = ready.map(f => f.meta.id);
   if (resolvedTarget) payload.resolves_id = resolvedTarget;
+  const account = state.me;
   const sentTempIds = new Set(ready.map(f => f.tempId));
   state.sending = true;
   $('sendBtn').disabled = true;
   syncComposerAccess();
   try {
     const msg = await api(roomApi(room, '/messages'), { method: 'POST', json: payload });
+    if (account !== state.me) return;
     if (state.currentRoom === room) {
       activePart = null;
       $('draftBody').replaceChildren($('msgInput'));
@@ -366,7 +410,8 @@ export async function sendMessage() {
       closeMentionMenu();
       ingestLiveMessage(msg, true);
     } else {
-      state.drafts.delete(room);
+      discardDraft(room);
+      invalidate('nav');
     }
     if (msg.delivery_hint) {
       const hint = msg.delivery_hint;
@@ -388,10 +433,12 @@ export async function sendMessage() {
       }
     }
   } catch (err) {
-    toast((english ? 'Could not send. ' : '发送失败。') + err.message);
+    if (account === state.me) toast((english ? 'Could not send. ' : '发送失败。') + err.message);
   } finally {
-    state.sending = false;
-    syncComposerAccess();
+    if (account === state.me) {
+      state.sending = false;
+      syncComposerAccess();
+    }
   }
 }
 
@@ -905,6 +952,28 @@ function wireComposer() {
   $('composerWrap').addEventListener('click', (e) => {
     const rem = e.target.closest('[data-remove-upload]');
     if (rem) return removeUpload(Number(rem.dataset.removeUpload));
+    const choose = e.target.closest('[data-reselect-upload]');
+    if (choose) {
+      const item = state.pendingFiles.find(f => f.tempId === Number(choose.dataset.reselectUpload));
+      if (!item || state.sending || !caps().post) return;
+      const input = document.createElement('input');
+      input.type = 'file';
+      if (isInline(item)) input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+      input.onchange = () => {
+        const file = input.files[0];
+        if (!file || !state.pendingFiles.includes(item) || state.sending || !caps().post) return;
+        if (isInline(item) && !/^image\/(?:png|jpeg|gif|webp)$/i.test(file.type)) {
+          toast(english ? 'Choose an image for this position.' : '请在此处重新选择一张图片。');
+          return;
+        }
+        Object.assign(item, {file, name: file.name, meta: null, status: 'uploading'});
+        saveRoomDraft(item.room);
+        restoreRoomDraft(item.room);
+        performUpload(item);
+      };
+      input.click();
+      return;
+    }
     const ret = e.target.closest('[data-retry-upload]');
     if (ret) {
       const item = state.pendingFiles.find(f => f.tempId === Number(ret.dataset.retryUpload));

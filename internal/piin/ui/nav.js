@@ -114,6 +114,8 @@ export function renderNav() {
     return sorted.map(room => ({ room, isSub: hasMain && rank(room) > 0 }));
   };
 
+  const draftLabel = english ? 'Unsent draft' : '有未发送的草稿';
+  const draftMarker = `<span class="draft-marker" title="${draftLabel}">${icon('edit', 'i-sm')}<span class="sr-only">${draftLabel}</span></span>`;
   const renderRoomItem = (r, projSlugKey = '', isSub = false, isArchived = false) => {
     const isCurrent = state.view === 'room' && r.name === state.currentRoom;
     const sp = splitRoom(r.name);
@@ -150,7 +152,7 @@ export function renderNav() {
     const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
       <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="${esc(labelTitle)}${r.topic ? ' · ' + esc(r.topic) : ''}">
-        <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span></span>
+        <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span>${state.drafts.has(r.name) ? draftMarker : ''}</span>
         ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
         ${srBits.length ? `<span class="sr-only">${esc(srBits.join(english ? ', ' : '，'))}</span>` : ''}
       </button>
@@ -211,6 +213,7 @@ export function renderNav() {
               <button type="button" class="room-group-toggle" data-toggle-group="${esc(gKey)}" aria-expanded="${collapsed ? 'false' : 'true'}">
                 <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg>
                 <span class="room-group-label">${esc(label)}</span>
+                ${collapsed && list.some(r => state.drafts.has(r.name)) ? draftMarker : ''}
                 ${foldedBadges}
               </button>
               ${actions}

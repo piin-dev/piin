@@ -1,4 +1,5 @@
 import { initFilePicker } from './files.js';
+import { clearDrafts, flushDrafts, loadDrafts } from './drafts.js';
 import { initJoinReview, openJoinReview, resetJoinReview, receiveJoinRequests } from './join.js';
 import { english, localizeShell, sessionExpired } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
@@ -60,12 +61,11 @@ for (const btn of document.querySelectorAll('[data-language-toggle]')) {
   }
   btn.title = english ? 'Switch to Chinese' : '切换到英语';
   btn.addEventListener('click', () => {
-    const hasDraft = state.boardDirty || state.editingMsgId || state.pendingFiles.length ||
-      $('msgInput').value.trim() || [...state.drafts.values()].some(d => d.text || d.pendingFiles?.length);
-    if (hasDraft) {
+    const busy = state.sending || [...state.drafts.values()].some(d => d.pendingFiles.some(f => f.status === 'uploading'));
+    if (state.boardDirty || state.editingMsgId || busy || !flushDrafts()) {
       btn.closest('[popover]')?.hidePopover();
       closeSheet();
-      toast(english ? 'Finish your edits or clear unsent drafts before switching languages.' : '请先完成编辑，或清空未发送的草稿，再切换语言。');
+      toast(english ? 'Finish pending edits and uploads, and make sure drafts can be saved first.' : '请先完成编辑和上传，并确认草稿可以保存。');
       return;
     }
     const url = new URL(location.href);
@@ -275,6 +275,8 @@ async function jumpToMessage(room, msgId) {
 function resetWorkspace() {
   ++state.navSeq;
   clearTimeout(state.markReadTimer);
+  clearDrafts();
+  state.sending = false;
   state.me = state.currentRoom = state.roomDetail = state.overview = null;
   state.boardEditing = state.boardDirty = state.roomCanPost = state.roomCanBoard = false;
   state.view = 'room';
@@ -284,7 +286,6 @@ function resetWorkspace() {
   state.roomMembers = [];
   state.presence = [];
   state.presenceSig = state.overviewProject = '';
-  state.drafts.clear();
   restoreRoomDraft(null);
   revokeThumbs();
   for (const id of ['timelineCol', 'overviewView', 'roomsList', 'boardReadView', 'roomMembersList']) $(id).replaceChildren();
@@ -308,10 +309,11 @@ function showLogin(errMsg = '') {
 }
 
 async function enterApp(me) {
-  if (state.me && state.me.name !== me.name) resetWorkspace();
+  if (state.me && (state.me.name !== me.name || state.me.device_id !== me.device_id)) resetWorkspace();
   state.me = me;
   await refreshRooms();
   if (!state.token || state.me !== me) return;
+  loadDrafts();
   $('loginView').hidden = true;
   $('appView').hidden = false;
   $('meAvatar').innerHTML = renderAvatarInner(me.name, me.role || '');
@@ -386,7 +388,10 @@ onInvalidate('reply', () => {
 });
 onInvalidate('presence', () => { patchOverviewPresence(); renderRoomMembers(); });
 
-state.onUnauthorized = (msg) => showLogin(msg);
+state.onUnauthorized = (msg) => {
+  resetWorkspace();
+  showLogin(msg);
+};
 
 // --- Login, Theme, Me-menu, Panel, Popover & Global Keyboard Wiring ---
 
@@ -598,8 +603,16 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+window.addEventListener('pagehide', flushDrafts);
+window.addEventListener('storage', (event) => {
+  if (event.key === TOKEN_KEY && state.token && event.oldValue === state.token && !event.newValue) {
+    state.token = '';
+    resetWorkspace();
+    showLogin(sessionExpired);
+  }
+});
 window.addEventListener('beforeunload', (e) => {
-  if ((state.boardEditing && state.boardDirty) || hasMessageChanges()) {
+  if (!flushDrafts() || (state.boardEditing && state.boardDirty) || hasMessageChanges()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -607,6 +620,7 @@ window.addEventListener('beforeunload', (e) => {
 
 // Focus-resume catch-up & hash routing
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushDrafts();
   if (!document.hidden && state.token && state.me) {
     refreshRooms().catch(() => {});
     if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false);

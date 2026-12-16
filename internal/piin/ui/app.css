@@ -318,6 +318,7 @@
   .room-left { display: flex; align-items: center; gap: var(--pair-gap); min-width: 0; }
   .room-hash { color: var(--muted); font-weight: var(--weight-medium); width: 1ch; text-align: center; flex: none; opacity: .75; }
   .room-slug { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .draft-marker { display: inline-flex; flex: none; align-items: center; color: var(--text-2); }
   .room-badges { display: flex; align-items: center; gap: var(--space-1); flex: none; }
   .room-badges .pill-ask { background: transparent; border-color: transparent; padding: 0 2px; }
   .inbox-btn .pill-ask { background: var(--ask-bg); border-color: var(--ask-line); padding: 1px 7px; }
@@ -932,7 +933,8 @@
     object-fit: contain; border-radius: var(--r-small);
   }
   .draft-image > span { display: inline-flex; align-items: center; gap: var(--space-1); }
-  .draft-image.failed > span { color: var(--danger); }
+  .draft-image.failed > span { color: var(--danger); min-width: 0; flex-wrap: wrap; }
+  .draft-image .missing-name { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .draft-image .icon-btn { flex: none; }
   .draft-image.failed { border-color: var(--danger); }
   .md > .att-img-btn { display: block; width: fit-content; max-width: min(100%, var(--image-width)); margin-block: var(--space-2); }

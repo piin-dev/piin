@@ -293,9 +293,13 @@ async function interactions(browser, origin, fixture) {
   assert.equal(await value('#msgInput'), `@orbit #${original.id} `);
   await click('#meMenuBtn');
   await click('#meMenuPopover [data-language-toggle]');
-  await visible('#toast.show');
+  await page.waitForURL(url => url.searchParams.get('lang') === 'zh');
+  await visible('#msgInput');
+  await page.waitForFunction(() => !document.getElementById('msgInput').readOnly);
   assert.equal(await value('#msgInput'), `@orbit #${original.id} `);
+  await page.waitForSelector('.room-btn[aria-current="page"] .draft-marker', { state: 'attached' });
   await page.fill('#msgInput', '');
+  await page.waitForSelector('.room-btn[aria-current="page"] .draft-marker', { state: 'detached' });
   console.log('interactions: files, long filenames, lightbox, narrow dialogs');
   const png = await page.locator('.stage-head').screenshot();
   await page.locator('#filePicker').setInputFiles([
@@ -498,6 +502,13 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await page.waitForSelector(row(marked.id));
   assert.equal(await editor.count(), 3);
   assert.equal(await editor.last().inputValue(), '最后补一句说明。');
+  await page.reload();
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.draft-image[data-status="ready"] img').length === 2 &&
+    !document.getElementById('sendBtn').disabled
+  );
+  assert.equal(await editor.count(), 3);
+  assert.equal(await editor.last().inputValue(), '最后补一句说明。');
   await shot('mixed-draft');
   const result = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
   await click('#sendBtn');
@@ -512,6 +523,8 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   );
   await page.reload();
   const mixed = page.locator(row(msg.id));
+  assert.equal(await head.inputValue(), '');
+  assert.equal(await page.locator('.room-btn[aria-current="page"] .draft-marker').count(), 0);
   await mixed.locator('[data-img-state="loaded"]').last().waitFor();
   assert.equal(await mixed.locator('img[data-auth-img]').count(), 2);
   assert.deepEqual(await mixed.locator('.md > *').evaluateAll((els) => els.map((e) => e.tagName)), [

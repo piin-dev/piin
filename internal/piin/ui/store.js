@@ -2,6 +2,7 @@
 // Eliminates per-message /api/rooms refetch cascades by applying SSE deltas directly.
 
 import { state, messageMentionsMe, updateDocumentTitle } from './state.js';
+import { discardDraft, scheduleDraftSave } from './drafts.js';
 
 const listeners = new Map(); // area -> Set<fn>
 const dirtyAreas = new Set();
@@ -29,6 +30,9 @@ export function invalidate(...areas) {
 
 export function setRoomsData(rooms, openQuestions = null) {
   state.rooms = rooms || [];
+  for (const room of state.drafts.keys()) {
+    if (!state.rooms.some(r => r.name === room)) discardDraft(room);
+  }
   if (Array.isArray(openQuestions)) {
     state.openQuestions = openQuestions;
   }
@@ -223,7 +227,11 @@ export function appendMessageToCurrentTimeline(m) {
 // Keep the typed draft and attachments when a question is closed or withdrawn elsewhere.
 function clearReplyTarget(room, id) {
   const draft = state.drafts.get(room);
-  if (draft?.resolving?.id === id) draft.resolving = null;
+  if (draft?.resolving?.id === id) {
+    draft.resolving = null;
+    if (draft.text.trim() || draft.pendingFiles.length) scheduleDraftSave(room);
+    else discardDraft(room);
+  }
   if (state.currentRoom === room && state.resolving?.id === id) {
     state.resolving = null;
     invalidate('reply');
@@ -338,7 +346,7 @@ export function removeRoomFromState(roomName) {
     state.overview.rooms = state.overview.rooms.filter(r => r.name !== roomName);
     state.overview.open_questions = state.overview.open_questions.filter(q => q.room !== roomName);
   }
-  state.drafts.delete(roomName);
+  discardDraft(roomName);
   updateDocumentTitle();
   invalidate('nav', 'header');
   if (state.view === 'overview') invalidate('overview');

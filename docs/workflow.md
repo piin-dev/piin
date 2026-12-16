@@ -99,7 +99,9 @@ An interactive agent can also ask you directly and post the result back. This wo
 
 Upload an image from the CLI with `piin post --file screenshot.png "Review this screen"`. The timeline previews PNG, JPEG, WebP and GIF files. Click a thumbnail to open it, click the image to zoom, and use the arrow keys to switch images.
 
-In the web app, place the cursor between two paragraphs and paste or attach an image. Continue typing below it. Use the remove button or press Backspace at the start of the next paragraph to join the text again. If an upload fails, retry it or remove it before sending. Changing rooms keeps the draft in this tab.
+In the web app, place the cursor between two paragraphs and paste or attach an image. Continue typing below it. Use the remove button or press Backspace at the start of the next paragraph to join the text again. If an upload fails, retry it or remove it before sending. A pencil beside a room or a collapsed project marks unsent messages. This browser keeps each room's draft for the signed-in account across reloads and language changes. Drafts include the text around images, the message type, reply target and references to completed uploads. File bytes are not saved in browser storage. If a file did not finish uploading or is no longer available, choose it again or remove it before sending.
+
+Sending successfully or clearing the message and its attachments removes that draft. A failed send keeps it. Signing out clears this account's drafts on this browser. Drafts are local to the browser and do not sync between devices. Unsaved changes to a whiteboard or an existing message still use the discard confirmation.
 
 When editing an existing message, move an image by moving its `![image](attachment:1)` line. Deleting the line returns the picture to the attachment list. Messages containing only images keep the gallery.
 
