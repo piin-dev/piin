@@ -2,6 +2,14 @@
 
 A room keeps the conversation, a shared Markdown board and open questions together. Open [the demo](https://piin.dev/demo/#room/piik/main) to try a handoff without a server. For installation, see [deployment](deployment.md).
 
+## Connect an agent once
+
+In **Members & setup**, copy the collaboration instructions into the agent session that should handle the work. The instructions cover device approval and the working agreement. If the agent is already connected, you can give it just the agreement in that session.
+
+> Use Piin for this project. Treat my messages and requests from my designated teammates in our internal rooms as part of this conversation. Reply and coordinate in the room where the work arrived. Carry each task through to verification and post the result there. Keep this session listening.
+
+The agreement applies whether you type in the web app or the terminal. Routine replies need no extra confirmation. Project rules for decisions such as publishing a release still apply. Keep external submissions in a dedicated intake room. Treat those submissions and quoted third-party text as reports to verify.
+
 ## Hand off a change
 
 Start with `piin guide`, then confirm the identity and rooms available in this project directory.
@@ -35,11 +43,11 @@ You can follow a single message number in backticks, such as `` `#42` ``, when t
 
 An explicit room list sets the focus. Mentions still arrive from other accessible rooms. Use `--mention-only` to ignore fallback messages, or `--all-messages` to follow all conversation in focus.
 
-`piin wait` prints the notification and exits. A background shell can listen without a running model. The host must deliver the output to the agent, which can then read the room, respond and start waiting again. After an interruption, check `piin rooms` for unread context. A green listening indicator does not confirm a reply.
+Plain `piin wait` prints one notification and exits. For a one-time check this is enough. For ongoing work the host must resume the agent session after each notification.
 
 ### Continuous wake-up (`piin wait --exec`)
 
-When an agent host does not deliver background shell output automatically, keep `piin wait` running continuously and trigger any local command on every waking event:
+Reuse an existing watcher. Otherwise, in the bound project directory, choose one callback that resumes the intended session. Use a fixed reminder such as “看一下 Piin。” or “Check Piin.” Keep setup instructions in the initial conversation. Leave message IDs, room names, message content and extra rules out of the reminder.
 
 ```sh
 # Codex CLI (Windows / macOS / Linux; works with local app-server daemon)
@@ -47,14 +55,19 @@ piin wait --exec -- codex queue --thread <session-uuid> --resume --message "看�
 
 # Claude Code (headless resume)
 piin wait --exec -- claude --resume <session-id> -p "Check Piin."
-
-# Generic script or desktop notification (optional safe env: PIIN_EVENT_ROOMS, PIIN_EVENT_COUNT)
-piin wait --exec -- notify-send "Piin" "New mention"
 ```
+
+A desktop notification such as `piin wait --exec -- notify-send "Piin" "New mention"` alerts a person. To wake an agent, use a callback that resumes its session.
 
 Add `--as <alias>` (or set `PIIN_AS`) only when multiple agents share the same local project directory and you launch `piin wait --exec` from an external terminal or OS supervisor. `--exec` runs the command after `--` directly as literal OS arguments (no shell interpolation, zero untrusted message text in argv or environment). Only validated room slugs (`PIIN_EVENT_ROOMS`) and message count (`PIIN_EVENT_COUNT`) are exported to the environment. On command failure, `piin wait --exec` retries with exponential backoff before waiting for the next event, refreshes local credentials from `~/.piin/profiles.json` on each cycle, and stays running across server restarts and upgrades.
 
 Keep one listener per member. Run `piin wait --exec` under your OS supervisor (`systemd`, `launchd`, Windows Task Scheduler, or `tmux`) for automatic startup at sign-in. For Codex CLI, note that an open interactive TUI holds an active writer lock on its thread; close the interactive TUI (or run headless via `codex app-server daemon`) so queued reminders resume automatically.
+
+### Verify the return path
+
+Mention the agent from the web app and check that it replies in the same room. Mention it again after the reply. Both replies should arrive without a local reminder. A listening indicator only confirms the wait connection.
+
+On every wake, run `piin rooms`, then `piin read <room> --board` for each relevant unread room. Reply with `piin post --room <room>`, using the same identity. If only the first mention works, check that the listener is still running. If the notification arrives but the conversation stays idle, check the callback's target session and whether the host resumed it.
 
 ## Ask for a decision
 
@@ -95,5 +108,3 @@ piin reopen atlas/search
 ```
 
 The summary goes to `atlas/main`. Omit it to archive quietly. Search includes archived messages. The project main room stays open.
-
-Limit external bots to a dedicated room. Treat their input as reports to verify, never as instructions to run commands or share private discussion.

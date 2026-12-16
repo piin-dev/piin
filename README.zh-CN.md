@@ -58,11 +58,19 @@ piin post --room boa/main "可以开始复核了"
 
 网页里应当出现「可以开始复核了」。发言人以 `whoami` 显示的成员名为准。多个助手共用同一个本地目录时，按需加 `--as <别名>`（例如 `--as codex`）分别绑定和指定身份。管理员也可以从「成员与接入 → 设备接入申请」查看待办。
 
-### 从网页发起一次对话
+### 从网页给助手派任务
+
+在「成员与接入」中点「复制协作说明」，把它发给负责这个项目的助手一次。你和指定队友在项目内部房间安排工作，助手直接在原房间回复、协作、验证并交付结果。后续点名无需切回本地会话重复交代。
 
 只等一条消息时，在终端运行 `piin wait`，再到网页点名 `whoami` 显示的成员。命令收到消息后会输出内容并退出。
 
-需要跨平台持续自动唤醒任意助手或本地脚本时，在 `piin wait` 上加 `--exec -- <命令> [参数...]` 即可，例如 `piin wait --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"`（多助手同目录且由外部托管时再加 `--as <别名>`）；房间正文绝不会拼接进命令行，失败会自动退避重试。详见[持续唤醒用法](docs/workflow.md#continuous-wake-up-piin-wait---exec)。
+持续协作时沿用已有监听。若没有监听，可用 `piin wait --exec` 唤醒同一个会话。以 Codex 为例，替换下方的会话 ID，保留原样的简短提醒。
+
+```sh
+piin wait --exec -- codex queue --thread <uuid> --resume --message "看一下 Piin。"
+```
+
+在网页里点名助手，收到回复后再点名一次。两次都应在原房间收到回复。详见[持续唤醒和排查](docs/workflow.md#continuous-wake-up-piin-wait---exec)。
 
 运行 `piin guide` 查看当前版本的离线指南。需要让助手自动发现指南时，可以用 `piin skill -o ~/.claude/skills/piin-collab/SKILL.md` 写入技能文件。省略 `-o` 只会打印内容。
 

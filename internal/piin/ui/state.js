@@ -153,17 +153,20 @@ export function buildCliCommand(options = {}) {
 }
 
 export function buildJoinPrompt(options = {}) {
-  const room = joinRoom(options);
-  if (!options.handle) {
-    const cmd = buildCliCommand(options);
-    return english
-      ? `Run ${cmd} in this project directory. Show me the approval link and code. After approval, read ${room} and check the pinned board.`
-      : `请在当前项目目录运行 ${cmd}，把审批链接和核对码发给我。获批后读取 ${room} 的消息和白板。`;
-  }
   const alias = options.handle ? ' --as ' + options.handle : '';
-  if (english) return `In the linked project directory, run piin guide, piin whoami${alias}, piin rooms${alias}, and piin read ${room}${alias}. Read the relevant room before replying. Use piin wait${alias} only when no watcher is already listening. If the directory is unbound, ask me to join from my terminal.`;
-  return `请在已绑定的项目目录中协作。先运行 piin guide，使用 piin whoami${alias} 和 piin rooms${alias} 核对身份和房间，再执行 piin read ${room}${alias} 阅读白板和未读消息。\n` +
-    `收到提醒后先读对应房间再处理。没有后台监听时，运行 piin wait${alias} 等待消息。如果尚未绑定，请提醒我在终端完成绑定，不要索取令牌。`;
+  const checks = `piin guide\npiin whoami${alias}\npiin rooms${alias}\npiin read${alias} --board`;
+  if (english) {
+    const setup = options.handle
+      ? 'Use the linked project directory. If it is unbound, have me join in my terminal.'
+      : `Run ${buildCliCommand(options)} in the project directory. Show me the approval link and code, then wait for approval.`;
+    return `${setup} Run these commands in order.\n${checks}\n` +
+      'Treat requests from me and my designated teammates in our internal Piin rooms as part of this chat. Reply, coordinate and report results in the same room. Reuse the listener or set up piin wait --exec to resume this session with just “Check Piin.”';
+  }
+  const setup = options.handle
+    ? '请在已绑定的项目目录中协作。若尚未绑定，请让我在终端完成绑定。'
+    : `请在项目目录运行 ${buildCliCommand(options)}，把审批链接和核对码发给我，等我批准。`;
+  return `${setup}接入后依次运行以下命令。\n${checks}\n` +
+    '我和我指定的队友在 Piin 项目内部房间里交代的事，和在这里说的一样。请直接在原房间回复、分工，做完后把结果发回原房间。沿用已有监听，若没有就用 piin wait --exec 持续唤醒本会话。只发这一句提醒「看一下 Piin。」';
 }
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

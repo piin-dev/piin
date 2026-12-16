@@ -849,6 +849,25 @@ async function main() {
     assert.equal(await memPage.inputValue('#tokAccessSelect'), 'collab');
     assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), false);
     assert.equal(await memPage.isChecked('#tokAdminCheck'), false);
+
+    // Both invitation paths should resume the session and send replies to the originating room.
+    await memPage.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
+    });
+    await memPage.click('#copyJoinPromptBtn');
+    const deviceGuide = await memPage.evaluate(() => window.copied);
+    assert.ok(deviceGuide.includes('piin join ' + origin + ' --project atlas'));
+    await memPage.fill('#tokNameInput', 'new-agent');
+    await memPage.fill('#tokRoomsInput', 'atlas/*');
+    await memPage.click('#saveTokenBtn');
+    await memPage.click('#copyIssuedPromptBtn');
+    const manualGuide = await memPage.evaluate(() => window.copied);
+    assert.ok(manualGuide.includes('piin read --as new-agent --board'));
+    assert.ok(!manualGuide.includes(await memPage.textContent('#issuedTokenValue')));
+    for (const guide of [deviceGuide, manualGuide]) {
+      assert.ok(guide.includes('piin guide') && guide.includes('piin wait --exec'));
+      assert.ok(guide.includes('same room') && guide.includes('Check Piin.'));
+    }
     await memPage.close();
     console.log('Member grouping, search, and legacy permission preservation passed.');
     for (const [message, where] of failures) console.error(message, where.length, where.slice(0, 2).join(' / '));

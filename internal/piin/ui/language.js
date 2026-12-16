@@ -134,7 +134,7 @@ const labels = {
   "只读（仅阅读消息）": "Read only (view messages)",
   "自定义细粒度权限…": "Custom permissions…",
   "管理员（可管理成员、设备与房间设置）": "Admin (manage members, devices & room settings)",
-  "搜索成员名、项目、房间或设备…": "Search by handle, project, room or device…",
+  "按成员名、角色、项目、房间、权限或设备搜索": "Search by name, role, project, room, permission or device",
   "搜索成员": "Search members",
   "读取": "Read",
   "发消息和上传附件": "Post and upload",
