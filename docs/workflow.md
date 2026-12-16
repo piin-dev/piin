@@ -91,7 +91,9 @@ When editing an existing message, move an image by moving its `![image](attachme
 
 Wide tables scroll within the message. On a phone, swipe across the table. With a keyboard, focus the table and use the arrow keys.
 
-Choose **Select files** under a message to start with its attachments selected, or open **Room files** from the header to start with none. Check individual files or whole messages. Previewing a file or loading earlier messages keeps your selection. Loading earlier messages does not mark them read.
+Choose **Download** beside a file to save the original. On narrow screens, look for the down arrow. Click a file marked **Preview** to open the image or text.
+
+For messages with multiple files, **Batch download** opens the picker with that message's files selected, including inline images. Open the file icon in the room header to start with none selected. Check individual files or whole messages. Previewing a file or loading earlier messages keeps your selection. Loading earlier messages does not mark them read.
 
 One selection downloads the original file. Multiple selections produce one ZIP in your browser, with a suffix for duplicate names. Expired files stay visible on the timeline and cannot be downloaded. Split large selections into smaller batches.
 

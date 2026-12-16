@@ -410,31 +410,64 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   }
 }
 
-function renderAttachment(a) {
-  if (a.expired) {
-    return `<div class="att-chip att-expired">
-      ${icon('file', 'i-sm')}
-      <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
-      <span class="att-chip-size">${english ? 'Expired' : '附件已过期'}</span>
-    </div>`;
-  }
-  if (a.is_image) {
-    return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
-      <span class="att-img-frame" data-img-state="loading">
-        <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
-        <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
-      </span>
-      <div class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</div>
-    </button>`;
-  }
-  const previewable = canPreviewText(a);
-  return `<div class="att-chip">
-    ${icon('file', 'i-sm')}
-    <span class="att-chip-name" title="${esc(a.filename)}">${esc(a.filename)}</span>
-    <span class="att-chip-size">${formatSize(a.size_bytes)}</span>
-    ${previewable ? `<button type="button" class="btn btn-sm btn-ghost" data-action="preview-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Preview' : '预览'}</button>` : ''}
-    <button type="button" class="btn btn-sm btn-ghost" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}">${english ? 'Download' : '下载'}</button>
+function renderImage(a) {
+  return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
+    <span class="att-img-frame" data-img-state="loading">
+      <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+      <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
+    </span>
+    <span class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</span>
+  </button>`;
+}
+
+function downloadButton(a) {
+  const label = english ? 'Download' : '下载';
+  return `<button type="button" class="btn btn-sm att-download" data-action="download-file" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}"
+    aria-label="${label} ${esc(a.filename)}" title="${label} ${esc(a.filename)}">${icon('download')}<span>${label}</span></button>`;
+}
+
+function renderFileRow(a) {
+  const name = esc(a.filename);
+  const dot = a.filename.lastIndexOf('.');
+  const filename = dot > 0
+    ? `<span>${esc(a.filename.slice(0, dot))}</span><span>${esc(a.filename.slice(dot))}</span>` : `<span>${name}</span>`;
+  const preview = !a.expired && (a.is_image || canPreviewText(a));
+  const thumb = !a.expired && a.is_image
+    ? `<span class="file-thumb-box" data-img-state="loading"><img class="file-thumb" data-auth-img="${esc(a.id)}" alt="">${icon('image')}</span>`
+    : `<span class="file-thumb-box">${icon('file', 'i-lg')}</span>`;
+  const size = a.expired ? (english ? 'Expired' : '附件已过期') : formatSize(a.size_bytes);
+  const label = english ? 'Preview' : '预览';
+  const info = `${thumb}<span class="att-info">
+    <span class="att-chip-name">${filename}</span>
+    <span class="att-chip-size">${size}${preview ? `<span class="att-preview">${icon('eye', 'i-sm')}<span>${label}</span></span>` : ''}</span>
+  </span>`;
+  return `<div class="att-chip${a.expired ? ' att-expired' : ''}">
+    ${preview
+      ? `<button type="button" class="att-detail" title="${name}" aria-label="${label} ${name}" aria-haspopup="dialog"
+          data-action="${a.is_image ? 'open-img' : 'preview-file'}" data-file-id="${esc(a.id)}" data-filename="${name}">${info}</button>`
+      : `<div class="att-detail" title="${name}">${info}</div>`}
+    ${a.expired ? '' : downloadButton(a)}
   </div>`;
+}
+
+function renderAttachments(files, placed, messageId, editing) {
+  const remaining = files.filter(file => !placed.has(file.id));
+  const available = editing ? [] : files.filter(file => !file.expired);
+  const list = remaining.some(file => !file.is_image || file.expired);
+  const count = available.length;
+  const pick = count > 1 ? `<button type="button" class="btn btn-sm pick-files" data-action="select-files" data-id="${messageId}" aria-haspopup="dialog">
+    ${icon('download')}${english ? 'Batch download' : '批量下载'}${list ? '' : ' · ' + count}
+  </button>` : '';
+  if (list) {
+    const header = pick ? `<div class="att-toolbar">
+      <span>${icon('clip')}${english ? `${count} files` : `${count} 个附件`}</span>${pick}
+    </div>` : '';
+    return `<div class="att-grid att-list">${header}${remaining.map(renderFileRow).join('')}</div>`;
+  }
+  // Standalone images keep their full previews. Never repeat images placed in the body.
+  const gallery = remaining.length ? `<div class="att-gallery">${remaining.map(renderImage).join('')}</div>` : '';
+  const action = count === 1 ? downloadButton(available[0]) : pick;
+  return gallery || action ? `<div class="att-grid">${gallery}${action}</div>` : '';
 }
 
 export function renderMessageHTML(m, prev, animate) {
@@ -463,10 +496,6 @@ export function renderMessageHTML(m, prev, animate) {
       : `<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${english ? 'Needs your input' : '需要你决定'}</span></span>`;
   }
 
-  const fileCount = m.attachments?.filter(a => !a.expired).length || 0;
-  const pick = fileCount && !isEditing ? `<button type="button" class="pick-files" data-action="select-files" data-id="${m.id}" aria-haspopup="dialog">
-    ${icon('download','i-sm')}${english ? 'Select files' : '选择下载'}${fileCount > 1 ? ' · ' + fileCount : ''}
-  </button>` : '';
   const files = m.attachments || [];
   const placed = new Set();
   const options = files.length ? {
@@ -475,7 +504,7 @@ export function renderMessageHTML(m, prev, animate) {
       const file = files[index];
       if (!file?.is_image || file.expired || placed.has(file.id)) return '';
       placed.add(file.id);
-      return renderAttachment(file);
+      return renderImage(file);
     }
   } : mdRenderOpts;
 
@@ -513,10 +542,7 @@ export function renderMessageHTML(m, prev, animate) {
     bodyHTML = `<div class="md">${renderMarkdown(m.body, options)}</div>`;
   }
 
-  // Old messages and attachments without a matching image marker keep the gallery.
-  const remaining = files.filter(file => !placed.has(file.id));
-  const attHTML = remaining.length || pick
-    ? `<div class="att-grid">${remaining.map(renderAttachment).join('')}${pick}</div>` : '';
+  const attHTML = files.length ? renderAttachments(files, placed, m.id, isEditing) : '';
 
   // Follow-up is a regular reply. Only the primary action resolves the question.
   const actionsHTML = (!isEditing && canPost && m.kind === 'ask_human')
@@ -894,11 +920,18 @@ function wireTimeline() {
     'open-img': (btn) => openLightbox(btn.dataset.fileId, btn.dataset.filename),
     'preview-file': (btn) => openTextPreview(btn.dataset.fileId, btn.dataset.filename),
     'download-file': async (btn) => {
+      if (btn.hasAttribute('aria-busy')) return;
+      btn.setAttribute('aria-busy', 'true');
+      const glyph = btn.querySelector('use');
+      glyph.setAttribute('href', '#i-spinner');
       try {
         const blob = await fetchRawBlob(btn.dataset.fileId);
         triggerDownloadBlob(blob, btn.dataset.filename);
       } catch (err) {
         toast(err.message);
+      } finally {
+        glyph.setAttribute('href', '#i-download');
+        btn.removeAttribute('aria-busy');
       }
     },
     'reply-msg': (btn) => hooks.primeReply(Number(btn.dataset.id)),

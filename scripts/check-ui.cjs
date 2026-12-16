@@ -284,10 +284,25 @@ async function interactions(browser, origin, fixture) {
     { name: 'sample'.repeat(30) + '.txt', mimeType: 'text/plain', buffer: Buffer.from('test') },
   ]);
   await page.waitForFunction(() => !document.getElementById('sendBtn').disabled);
+  const uploaded = page.waitForResponse((res) => res.url().endsWith('/messages') && res.request().method() === 'POST');
   await click('#sendBtn');
-  await visible('.att-img-frame[data-img-state="loaded"]');
+  const filesMessage = await (await uploaded).json();
+  // An upload without body text keeps both images with the ordinary file.
+  const message = page.locator(`[data-msg-id="${filesMessage.id}"]`);
+  await message.locator('.att-list [data-img-state="loaded"]').nth(1).waitFor();
   await resize(320, 640);
-  await noOverflow('#timeline,.att-grid,.att-chip');
+  await noOverflow('#timeline,.att-grid,.att-toolbar,.att-chip,.att-chip-size,.att-detail');
+  const downloads = message.locator('[data-action="download-file"]');
+  const edges = await downloads.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().right));
+  assert.equal(edges.length, 3);
+  assert.equal(new Set(edges).size, 1, 'Mixed attachment downloads must align');
+  const download = page.waitForEvent('download');
+  await downloads.first().click();
+  assert.equal((await download).suggestedFilename(), 'image1.png');
+  await message.locator('.pick-files').click();
+  await visible('#filesDlg');
+  assert.equal(await page.locator('.file-choice input:checked').count(), 3);
+  await escape();
   await click('#filesBtn');
   await visible('.file-choice');
   await noOverflow('#filesDlg .dlg-inner,#fileChoices,.file-choice');

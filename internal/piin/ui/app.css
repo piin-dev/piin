@@ -338,7 +338,6 @@
     font-size: var(--fs-ui);
   }
   .archived-banner[hidden] { display: none; }
-  .att-expired { opacity: .68; border-style: dashed; }
   .ov-meta-bar {
     display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
     padding: var(--space-2) var(--space-3); border-radius: var(--r-ctl); border: var(--rule) solid var(--line);
@@ -629,13 +628,59 @@
   }
 
   /* Attachments */
-  .att-grid { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
-  .pick-files {
-    display: inline-flex; align-items: center; gap: var(--pair-gap); color: var(--accent-ink);
-    font-weight: var(--weight-strong); font-size: var(--fs-meta); min-height: var(--hit);
-    border: 0; background: transparent; padding: 0 3px;
+  .att-grid { margin-top: var(--space-2); }
+  .att-gallery { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--space-2); }
+  .att-gallery + .btn { margin-top: var(--space-2); }
+  .att-toolbar, .att-chip {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+    width: 100%; min-width: 0;
   }
-  .pick-files:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .att-toolbar > span, .att-preview {
+    display: inline-flex; align-items: center; gap: var(--pair-gap);
+    color: var(--text-2); font-size: var(--fs-meta);
+  }
+  .att-toolbar > span { white-space: nowrap; }
+  .pick-files { color: var(--text-2); }
+  .att-list {
+    container-type: inline-size; max-width: var(--sheet-width);
+    background: var(--surface); border: var(--rule) solid var(--line);
+    border-radius: var(--r-card); padding-inline: var(--space-3);
+  }
+  .att-list .att-toolbar { padding-block: var(--pair-gap); }
+  .att-list > * + * { border-top: var(--rule) solid var(--line); }
+  .att-chip { padding-block: var(--space-2); }
+  .att-detail {
+    display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0;
+    min-height: var(--hit); padding: 0; background: none; border: 0; text-align: left;
+    border-radius: var(--r-small);
+  }
+  .att-info { min-width: 0; }
+  .att-chip-name {
+    display: flex; font-size: var(--fs-small); font-weight: var(--weight-strong);
+  }
+  .att-chip-name > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .att-chip-name > span + span { flex: none; max-width: 45%; }
+  .att-expired { color: var(--muted); }
+  .att-chip-size {
+    display: flex; align-items: center; gap: var(--space-2); white-space: nowrap;
+    font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .att-preview { gap: var(--space-1); }
+  button.att-detail:is(:hover, :focus-visible) .att-preview { color: var(--accent-ink); text-decoration: underline; }
+  .att-download {
+    flex: none; font-weight: var(--weight-strong); color: var(--accent-ink);
+    background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 75%, var(--line));
+  }
+  .att-download:hover:not(:disabled) {
+    background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+  }
+  .att-download[aria-busy] { cursor: progress; }
+  .att-download[aria-busy] .i { animation: spin .8s linear infinite; }
+  @container (width < 280px) {
+    .att-download, .att-list .pick-files { min-width: var(--hit); }
+    .att-download > span, .att-preview > span { display: none; }
+    .att-detail { gap: var(--pair-gap); }
+  }
   .att-grid .att-img-btn { max-width: min(var(--image-width), 100%); }
   .att-grid .att-img-btn:has(.att-img-frame[data-img-state="loading"]),
   .att-grid .att-img-btn:has(.att-img-frame[data-img-state="error"]) {
@@ -685,12 +730,6 @@
   .att-grid:has(.att-img-btn ~ .att-img-btn) .att-img-frame { width: 100%; min-width: 0; max-height: none; aspect-ratio: 3 / 2; }
   .att-grid:has(.att-img-btn ~ .att-img-btn) .att-img-frame img { width: 100%; height: 100%; max-width: none; max-height: none; }
   .att-img-cap { display: block; padding: 5px var(--space-2); font-size: var(--fs-meta); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .att-chip {
-    display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--pair-gap); padding: 5px 10px; max-width: 100%;
-    border: var(--rule) solid var(--line); border-radius: var(--r-ctl); background: var(--surface); font-size: var(--fs-meta);
-  }
-  .att-chip-name { font-weight: var(--weight-strong); min-width: 0; max-width: min(100%, 200px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .att-chip-size { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 
   /* Floating New-Messages Pill */
   .new-msg-pill {
@@ -1427,6 +1466,7 @@
     position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0;
     object-fit: contain; background: var(--surface); transition: opacity var(--t-fast) var(--ease);
   }
+  .att-chip .file-thumb { object-fit: cover; }
   .file-thumb-box:not([data-img-state="loaded"]) .file-thumb { opacity: 0; visibility: hidden; }
   .file-thumb-box[data-img-state="loaded"] .i { display: none; }
   .file-choice span { min-width: 0; font-size: var(--fs-ui); overflow-wrap: anywhere; }
@@ -1459,9 +1499,11 @@
     #curRoomName { flex: 1; }
     .panel-head .btn-sm { padding-inline: var(--pair-gap); }
     .msg-row.grouped .msg-grid { column-gap: var(--space-2); }
-    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn) > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
-    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn) .msg-shortcuts { grid-column: 3; }
-    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn) { row-gap: 0; align-items: center; }
+    .att-list { padding-inline: var(--space-2); }
+    .att-detail { gap: var(--space-2); }
+    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn, .att-grid) > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn, .att-grid) .msg-shortcuts { grid-column: 3; }
+    .grouped .msg-grid:has(.md-table-wrap, .att-img-btn, .att-grid) { row-gap: 0; align-items: center; }
   }
   @media (max-width: 360px) {
     #curRoomName .room-crumb-proj, #curRoomName .room-crumb-sep { display: none; }
