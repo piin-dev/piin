@@ -252,6 +252,7 @@ export function setHTMLIfChanged(el, html) {
 
 function findClosingTicks(str, start, count) {
   for (let i = start; i < str.length; ) {
+    if (str[i] === '\n') return -1;
     if (str[i] === '`') {
       let n = 0;
       while (i + n < str.length && str[i + n] === '`') n++;

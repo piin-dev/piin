@@ -160,6 +160,13 @@ async function main() {
     assert.equal(stripMd(qInner), '[code] @alex');
     const qInnerHtml = renderMarkdown(qInner, opts);
     assert.ok(qInnerHtml.includes('&gt; ~~~\n@sample') && qInnerHtml.includes('<span class="mention">@alex</span>'));
+
+    // Inline code spans never cross line breaks (matches renderInline and Go mention extraction).
+    const sepLines = '` @alex\n@bob `';
+    assert.equal(stripMd(sepLines), '` @alex @bob `');
+    const sepLinesHtml = renderMarkdown(sepLines, opts);
+    assert.ok(!sepLinesHtml.includes('<code>'));
+    assert.ok(sepLinesHtml.includes('<span class="mention">@alex</span>') && sepLinesHtml.includes('<span class="mention">@bob</span>'));
   }
 
   console.log('ALL MARKDOWN PARSER TESTS PASSED (13 suites)');
