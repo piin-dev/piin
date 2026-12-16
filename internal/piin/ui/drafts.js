@@ -6,8 +6,13 @@ const dirty = new Set();
 let timer;
 let warned = false;
 
-function prefix() {
-  return `piin_draft_v1:${state.me.name}:${state.me.device_id || 'manual'}:`;
+function prefix(kind = 'draft') {
+  return `piin_${kind}_v1:${state.me.name}:${state.me.device_id || 'manual'}:`;
+}
+
+// A room has one editable draft and can have several pending sends.
+function sendKey(room, id) {
+  return prefix('outbox') + room + ':' + id;
 }
 
 function stored(draft) {
@@ -54,11 +59,13 @@ function warnStorage() {
 export function loadDrafts() {
   if (!state.me) return;
   const scope = prefix();
+  const outbox = prefix('outbox');
   const rooms = new Set(state.rooms.map(r => r.name));
   try {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(scope)) continue;
-      const [room, id] = key.slice(scope.length).split(':');
+      const pending = key.startsWith(outbox);
+      if (!pending && !key.startsWith(scope)) continue;
+      const [room, id] = pending ? key.slice(outbox.length).split(':') : [key.slice(scope.length)];
       let draft, data;
       if (rooms.has(room)) {
         try {
@@ -66,8 +73,9 @@ export function loadDrafts() {
           draft = restore(room, data);
         } catch (_) { /* Ignore a damaged entry. */ }
       }
-      if (draft && !id) state.drafts.set(room, draft);
-      else if (draft && /^[a-f0-9]{32}$/.test(id) && draft.pendingFiles.every(f => f.meta)) {
+      if (draft && !pending) state.drafts.set(room, draft);
+      else if (draft && /^[a-f0-9]{32}$/.test(id) && key === sendKey(room, id) &&
+               draft.pendingFiles.every(f => f.meta)) {
         // A reload cannot tell whether the server committed. Wait for a read or an explicit retry.
         state.outbox.set(id, { id, room, draft, resolvesId: data.resolvingId, status: 'failed' });
       } else localStorage.removeItem(key);
@@ -114,22 +122,22 @@ export function rememberSend(room, draft) {
   // The upload is complete. Keep its metadata and placement, release the File.
   for (const item of draft.pendingFiles) delete item.file;
   state.outbox.set(id, { id, room, draft, resolvesId: draft.resolving?.id, status: 'queued' });
-  try { localStorage.setItem(prefix() + room + ':' + id, stored(draft)); }
+  try { localStorage.setItem(sendKey(room, id), stored(draft)); }
   catch (_) { warnStorage(); }
 }
 
 export function forgetSend({ room, id }) {
   state.outbox.delete(id);
   if (!state.me) return;
-  try { localStorage.removeItem(prefix() + room + ':' + id); }
+  try { localStorage.removeItem(sendKey(room, id)); }
   catch (_) { warnStorage(); }
 }
 
 // A different tab may have retried, edited or discarded this recovered copy.
 export function forgetStoredCopy(key) {
-  if (!key || !state.me || !key.startsWith(prefix())) return;
+  if (!key || !state.me || !key.startsWith(prefix('outbox'))) return;
   const send = state.outbox.get(key.slice(key.lastIndexOf(':') + 1));
-  if (!send || send.status !== 'failed' || key !== prefix() + send.room + ':' + send.id) return;
+  if (!send || send.status !== 'failed' || key !== sendKey(send.room, send.id)) return;
   state.outbox.delete(send.id);
   return send.room;
 }
@@ -143,8 +151,11 @@ export function clearDrafts() {
   dirty.clear();
   if (state.me) {
     const scope = prefix();
+    const outbox = prefix('outbox');
     try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(scope)) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(scope) || key.startsWith(outbox)) localStorage.removeItem(key);
+      }
     } catch (_) { warnStorage(); }
   }
   state.drafts.clear();

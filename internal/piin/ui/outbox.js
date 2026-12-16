@@ -96,7 +96,7 @@ async function transmit(send) {
     msg = await api(roomApi(room, '/messages'), {
       method: 'POST', json: payload, signal: AbortSignal.timeout(30000)
     });
-    if (!msg?.id || msg.room !== room || msg.author !== account.name || (msg.client_msg_id && msg.client_msg_id !== id)) {
+    if (!msg?.id || msg.room !== room || msg.author !== account.name || msg.client_msg_id !== id) {
       throw new Error(english ? 'Invalid receipt' : '回执异常');
     }
   } catch (err) {
@@ -111,7 +111,7 @@ async function transmit(send) {
   if (msg.delivery_hint) deliveryHint(msg.delivery_hint);
   // A late HTTP response must never resurrect an edited or deleted SSE message.
   if (state.outbox.get(id) !== send) return;
-  confirmSend({ ...msg, client_msg_id: id });
+  confirmSend(msg);
   applyIncomingMessageDelta(msg);
   if (state.currentRoom === room) ingestLiveMessage(msg, true);
   if (resolvesId) {

@@ -661,6 +661,19 @@ async function checkOutbox(page, room) {
   await page.reload();
   await page.waitForSelector('#outbox [data-status="failed"]');
   assert.equal(await outbox.getAttribute('data-send-id'), id);
+  // A successful HTTP status alone cannot confirm which send was accepted.
+  await page.evaluate(async () => {
+    const { state } = await import('/assets/state.js');
+    const real = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (opts?.method !== 'POST' || !url.endsWith('/messages')) return real(url, opts);
+      window.fetch = real;
+      return Response.json({ id: 1, room: state.currentRoom, author: state.me.name }, { status: 201 });
+    };
+  });
+  await page.click('[data-send-action="retry"]');
+  await page.waitForSelector('#outbox [data-status="failed"]');
+  assert.equal(await outbox.getAttribute('data-send-id'), id);
   const sent = page.waitForResponse(r => r.url().endsWith('/messages') && r.request().method() === 'POST');
   await page.click('[data-send-action="retry"]');
   assert.equal((await (await sent).json()).client_msg_id, id);
@@ -809,7 +822,7 @@ async function main() {
     console.log(engine, browser.version());
     const widths = [
       320, 360, 375, 390, 412, 430, 479, 480, 481, 519, 520, 521, 599, 600, 601, 679, 680, 681, 768, 820, 899, 900, 901,
-      1024, 1079, 1080, 1081, 1280, 1366, 1440, 1536, 1920, 2560,
+      1024, 1079, 1080, 1081, 1218, 1260, 1261, 1280, 1366, 1440, 1536, 1920, 2560,
     ];
     const sizes = widths.map((w) => [w, w < 380 ? 640 : w <= 900 ? 844 : w <= 1366 ? 768 : 1000]);
     sizes.push([568, 320], [667, 375], [844, 390], [932, 430], [1024, 480], [1280, 540]);

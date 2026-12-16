@@ -1078,10 +1078,12 @@
   .settings-summary-right { justify-content: end; }
   .settings-summary-left, .settings-summary-right { white-space: nowrap; }
   .panel-title { min-width: 0; }
-  @container board (width < 340px) {
+  @container board (width < 352px) {
     .panel-head .btn { min-width: var(--hit); padding-inline: var(--pair-gap); }
     .panel-head .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .panel-head .btn svg { width: var(--icon); height: var(--icon); }
+  }
+  @container board (width < 340px) {
     .board-edit-foot .field-hint { display: none; }
     .board-edit-foot .inline-row { margin-inline-start: auto; }
   }
