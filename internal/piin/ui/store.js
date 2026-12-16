@@ -2,7 +2,7 @@
 // Eliminates per-message /api/rooms refetch cascades by applying SSE deltas directly.
 
 import { state, messageMentionsMe, updateDocumentTitle } from './state.js';
-import { discardDraft, scheduleDraftSave } from './drafts.js';
+import { discardDraft, forgetSend, scheduleDraftSave } from './drafts.js';
 
 const listeners = new Map(); // area -> Set<fn>
 const dirtyAreas = new Set();
@@ -83,6 +83,9 @@ export function invalidate(...areas) {
 
 export function setRoomsData(rooms, openQuestions = null) {
   state.rooms = rooms || [];
+  for (const send of state.outbox.values()) {
+    if (!state.rooms.some(r => r.name === send.room)) forgetSend(send);
+  }
   for (const room of state.drafts.keys()) {
     if (!state.rooms.some(r => r.name === room)) discardDraft(room);
   }
@@ -435,6 +438,7 @@ export function removeRoomFromState(roomName) {
   }
   discardDraft(roomName);
   evictRoomSnapshot(roomName);
+  for (const send of state.outbox.values()) if (send.room === roomName) forgetSend(send);
   updateDocumentTitle();
   invalidate('nav', 'header');
   if (state.view === 'overview') invalidate('overview');

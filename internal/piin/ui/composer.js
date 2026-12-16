@@ -4,9 +4,10 @@ import { english } from './language.js';
 
 import { $, state, caps, roomApi, isCoarsePointer, api, toast, fetchThumb } from './state.js';
 import { esc, icon, stripMd, renderAvatarHTML, formatSize } from './markdown.js';
-import { invalidate, updateMessageInStore } from './store.js';
+import { invalidate } from './store.js';
 import { discardDraft, scheduleDraftSave } from './drafts.js';
-import { ingestLiveMessage, isNearBottom, patchMessageNode, scrollToBottom } from './timeline.js';
+import { isNearBottom, scrollToBottom } from './timeline.js';
+import { initOutbox, queueMessage, renderOutbox } from './outbox.js';
 
 let hooks = {};
 let tempFileSeq = 0;
@@ -24,22 +25,22 @@ function rememberText(ta) {
   if (item) item.after = ta.value;
 }
 
-function messageBody(ready) {
-  const first = $('msgInput').value;
-  if (!first.trim() && !ready.some(f => f.after?.trim())) return '';
-  const parts = [first];
-  ready.forEach((item, i) => {
-    if (!isInline(item)) return;
-    if (item.meta.is_image) parts.push(`![image](attachment:${i+1})`);
-    parts.push(item.after);
-  });
-  return parts.join('\n').trim();
-}
-
-
 export function initComposer(h) {
   hooks = h;
   wireComposer();
+  initOutbox(({ room, draft, resolvesId }) => {
+    saveRoomDraft(room);
+    if (state.drafts.has(room)) {
+      toast(english ? 'Send or clear the current draft first.' : '请先发送或清空正在写的草稿。');
+      return false;
+    }
+    draft.resolving = state.openQuestions.find(q => q.room === room && q.id === resolvesId) || null;
+    state.drafts.set(room, draft);
+    scheduleDraftSave(room);
+    restoreRoomDraft(room);
+    $('msgInput').focus();
+    return true;
+  });
 }
 
 export function saveRoomDraft(room, replyPrefix = state.drafts.get(room)?.replyPrefix) {
@@ -88,7 +89,7 @@ export function restoreRoomDraft(room) {
 
 function insertComposerToken(token) {
   const ta = currentInput();
-  if (!ta || !token || state.sending || !caps().post || state.roomDetail?.archived_at) return;
+  if (!ta || !token || !caps().post || state.roomDetail?.archived_at) return;
   const start = ta.selectionStart ?? ta.value.length;
   const end = ta.selectionEnd ?? ta.value.length;
   const before = ta.value.slice(0, start);
@@ -114,7 +115,7 @@ export function insertMsgRef(id) {
 
 export function primeReply(id, resolve = false) {
   const room = state.currentRoom;
-  if (!room || state.sending || !caps().post || state.roomDetail?.archived_at) return;
+  if (!room || !caps().post || state.roomDetail?.archived_at) return;
   const orig = state.messages.find(m => m.id === id) || state.askMessages?.find(m => m.id === id) || state.openQuestions.find(q => q.id === id);
   if (!orig || orig.room !== room) return;
   if (resolve && (orig.kind !== 'ask_human' || orig.resolved_at)) return;
@@ -144,6 +145,7 @@ export function primeReply(id, resolve = false) {
 }
 
 export function syncComposerAccess() {
+  renderOutbox();
   const archived = Boolean(state.roomDetail?.archived_at);
   const canPost = !archived && caps().post;
   const canReopen = Boolean(state.me?.perms?.includes('board') || state.me?.perms?.includes('admin'));
@@ -158,7 +160,7 @@ export function syncComposerAccess() {
   if (!box || !ta) return;
   box.hidden = archived;
   box.classList.toggle('is-readonly', !canPost);
-  for (const field of $('draftBody').querySelectorAll('textarea')) field.readOnly = !canPost || state.sending;
+  for (const field of $('draftBody').querySelectorAll('textarea')) field.readOnly = !canPost;
   const lead = state.roomDetail?.lead_agent;
   const hint = lead && state.me?.role === 'human'
     ? (english ? `No mention? @${lead} gets notified.` : `不点名时会通知 @${lead}`)
@@ -166,13 +168,13 @@ export function syncComposerAccess() {
   ta.placeholder = canPost
     ? (english ? 'Write a message. ' : '输入消息。') + hint
     : (english ? 'Read-only room' : '此房间只读，仍可接收 @all 提醒');
-  if ($('attachBtn')) $('attachBtn').disabled = !canPost || state.sending;
+  if ($('attachBtn')) $('attachBtn').disabled = !canPost;
   if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
 }
 
 export function syncSendState() {
-  if (!caps().post || state.sending || state.roomDetail?.archived_at) {
+  if (!caps().post || state.roomDetail?.archived_at) {
     $('sendBtn').disabled = true;
     return;
   }
@@ -286,7 +288,7 @@ export function renderPendingFiles() {
 }
 
 function removeUpload(id) {
-  if (state.sending) return;
+
   const item = state.pendingFiles.find(f => f.tempId === id);
   if (!item) return;
   if (isInline(item)) {
@@ -323,7 +325,7 @@ export function uploadFiles(fileList) {
     toast(english ? 'This room is read-only. Uploads are disabled.' : '此房间只读，无法上传附件。');
     return;
   }
-  if (state.sending) return;
+
   const room = state.currentRoom;
   closeMentionMenu();
   for (const file of fileList) {
@@ -366,80 +368,17 @@ async function performUpload(item) {
   if (item.room === state.currentRoom && state.pendingFiles.includes(item)) renderPendingFiles();
 }
 
-export async function sendMessage() {
-  if (!state.currentRoom || state.sending) return;
-  if (!caps().post) {
-    toast(english ? 'This room is read-only.' : '此房间只读，无法发送消息。');
-    return;
-  }
+export function sendMessage() {
   const room = state.currentRoom;
-  if (state.pendingFiles.some(f => f.status !== 'ready')) {
-    toast(english ? 'Wait for uploads to finish. Retry or remove failed files.' : '请等附件上传完成。上传失败的附件可重试或移除。');
-    return;
-  }
-  rememberText(currentInput());
-  const ready = state.pendingFiles.filter(f => f.status === 'ready' && f.room === room);
-  const body = messageBody(ready);
-  if (!body && ready.length === 0) return;
-
-  const kind = state.composerKind || 'chat';
-  const resolvedTarget = state.resolving?.id;
-  const payload = { body, kind };
-  if (ready.length > 0) payload.file_ids = ready.map(f => f.meta.id);
-  if (resolvedTarget) payload.resolves_id = resolvedTarget;
-  const account = state.me;
-  const sentTempIds = new Set(ready.map(f => f.tempId));
-  state.sending = true;
-  $('sendBtn').disabled = true;
-  syncComposerAccess();
-  try {
-    const msg = await api(roomApi(room, '/messages'), { method: 'POST', json: payload });
-    if (account !== state.me) return;
-    if (state.currentRoom === room) {
-      activePart = null;
-      $('draftBody').replaceChildren($('msgInput'));
-      $('msgInput').value = '';
-      autoGrowInput();
-      state.pendingFiles = state.pendingFiles.filter(f => !sentTempIds.has(f.tempId));
-      state.resolving = null;
-      state.composerKind = 'chat';
-      saveRoomDraft(room);
-      renderPendingFiles();
-      renderResolvingBar();
-      syncComposerMode();
-      closeMentionMenu();
-      ingestLiveMessage(msg, true);
-    } else {
-      discardDraft(room);
-      invalidate('nav');
-    }
-    if (msg.delivery_hint) {
-      const hint = msg.delivery_hint;
-      let label = hint;
-      if (!english) {
-        const handles = hint.match(/@[a-z0-9._-]+/gi)?.join('、') || '';
-        if (hint.startsWith('no @mention')) label = '已发送。未指定接收人，也没有默认接话助手。';
-        if (hint.startsWith('unknown or non-member')) label = '以下成员不在这个房间，未收到通知：' + handles;
-        if (hint.startsWith('lead_agent')) label = '默认接话助手当前无法接收，请直接 @ 在线成员。';
-      }
-      toast(label, 4800);
-    }
-    if (resolvedTarget) {
-      const orig = state.messages.find(m => m.id === resolvedTarget && m.room === room) || state.openQuestions.find(q => q.id === resolvedTarget);
-      if (orig && !orig.resolved_at) {
-        const updated = { ...orig, resolved_by: state.me?.name || 'owner', resolved_at: new Date().toISOString() };
-        updateMessageInStore(updated);
-        if (state.currentRoom === room) patchMessageNode(updated);
-      }
-    }
-  } catch (err) {
-    if (account === state.me) toast((english ? 'Could not send. ' : '发送失败。') + err.message);
-  } finally {
-    if (account === state.me) {
-      state.sending = false;
-      syncComposerAccess();
-    }
-  }
+  if (!room || !caps().post || state.roomDetail?.archived_at || $('sendBtn').disabled) return;
+  saveRoomDraft(room);
+  const draft = state.drafts.get(room);
+  if (!draft || draft.pendingFiles.some(f => f.status !== 'ready' || f.room !== room)) return;
+  const focused = $('draftBody').contains(document.activeElement);
+  queueMessage(room, draft);
+  discardDraft(room);
+  restoreRoomDraft(room);
+  if (focused) $('msgInput').focus({ preventScroll: true });
 }
 
 // --- @Mention / @all & #Message / #Room Autocomplete ---
@@ -923,7 +862,7 @@ function wireComposer() {
     }
     if (e.key === 'Enter' && !e.shiftKey && !isCoarsePointer()) {
       e.preventDefault();
-      if (!state.sending && !$('sendBtn').disabled) sendMessage();
+      if (!$('sendBtn').disabled) sendMessage();
     }
   });
   editor.addEventListener('paste', (e) => {
@@ -955,13 +894,13 @@ function wireComposer() {
     const choose = e.target.closest('[data-reselect-upload]');
     if (choose) {
       const item = state.pendingFiles.find(f => f.tempId === Number(choose.dataset.reselectUpload));
-      if (!item || state.sending || !caps().post) return;
+      if (!item || !caps().post) return;
       const input = document.createElement('input');
       input.type = 'file';
       if (isInline(item)) input.accept = 'image/png,image/jpeg,image/gif,image/webp';
       input.onchange = () => {
         const file = input.files[0];
-        if (!file || !state.pendingFiles.includes(item) || state.sending || !caps().post) return;
+        if (!file || !state.pendingFiles.includes(item) || !caps().post) return;
         if (isInline(item) && !/^image\/(?:png|jpeg|gif|webp)$/i.test(file.type)) {
           toast(english ? 'Choose an image for this position.' : '请在此处重新选择一张图片。');
           return;
@@ -982,7 +921,7 @@ function wireComposer() {
   });
 
   $('clearResolveBtn').addEventListener('click', () => {
-    if (state.sending) return;
+
     state.resolving = null;
     saveRoomDraft(state.currentRoom);
     renderResolvingBar();
@@ -990,7 +929,7 @@ function wireComposer() {
   });
 
   $('askToggleBtn')?.addEventListener('click', () => {
-    if (state.sending) return;
+
     state.resolving = null;
     renderResolvingBar();
     state.composerKind = state.composerKind === 'ask_human' ? 'chat' : 'ask_human';

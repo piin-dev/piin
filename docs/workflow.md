@@ -103,7 +103,11 @@ Upload an image from the CLI with `piin post --file screenshot.png "Review this 
 
 In the web app, place the cursor between two paragraphs and paste or attach an image. Continue typing below it. Use the remove button or press Backspace at the start of the next paragraph to join the text again. If an upload fails, retry it or remove it before sending. A pencil beside a room or a collapsed project marks unsent messages. This browser keeps each room's draft for the signed-in account across reloads and language changes. Drafts include the text around images, the message type, reply target and references to completed uploads. File bytes are not saved in browser storage. If a file did not finish uploading or is no longer available, choose it again or remove it before sending.
 
-Sending successfully or clearing the message and its attachments removes that draft. A failed send keeps it. Signing out clears this account's drafts on this browser. Drafts are local to the browser and do not sync between devices. Unsaved changes to a whiteboard or an existing message still use the discard confirmation.
+When you send, the composer clears immediately. You can write the next message or switch rooms. Each room sends in order. Pending messages appear above the composer until the server confirms delivery.
+
+If a post is unconfirmed, **Retry** reuses its original send ID. **Edit** moves it into an empty composer for a new send. **Discard** removes only the local copy. Reloading keeps unconfirmed posts separate from newer drafts and never resends them automatically. The browser clears a pending copy when it sees the matching message. Check the room before editing an unconfirmed post, especially if someone may have deleted it.
+
+Drafts and pending copies stay on this browser. Signing out clears both for this account. Unsaved changes to a whiteboard or an existing message still use the discard confirmation.
 
 When editing an existing message, move an image by moving its `![image](attachment:1)` line. Deleting the line returns the picture to the attachment list. Messages containing only images keep the gallery.
 

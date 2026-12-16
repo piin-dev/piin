@@ -1,5 +1,6 @@
 import { initFilePicker } from './files.js';
 import { clearDrafts, flushDrafts, loadDrafts } from './drafts.js';
+import { confirmSend } from './outbox.js';
 import { initJoinReview, openJoinReview, resetJoinReview, receiveJoinRequests } from './join.js';
 import { english, localizeShell, sessionExpired } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
@@ -266,6 +267,7 @@ async function selectRoom(name, opts = {}) {
     state.roomCanPost = data.can_post !== false;
     state.roomCanBoard = data.can_board !== false;
     state.messages = data.messages || [];
+    state.messages.forEach(confirmSend);
     state.hasMoreOlder = Boolean(data.has_more);
     setUnreadBoundary(hadUnread);
 
@@ -337,7 +339,6 @@ function resetWorkspace() {
   clearTimeout(state.markReadTimer);
   clearDrafts();
   clearRoomSnapshots();
-  state.sending = false;
   state.me = state.currentRoom = state.roomDetail = state.overview = null;
   state.boardEditing = state.boardDirty = state.roomCanPost = state.roomCanBoard = false;
   state.view = 'room';

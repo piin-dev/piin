@@ -890,6 +890,18 @@
   .mention-meta { font-size: var(--fs-meta); color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; gap: var(--pair-gap); }
   .mention-meta.is-live { color: var(--live); font-weight: var(--weight-strong); }
 
+  #outbox { max-height: calc(var(--view-height) / 5); overflow-y: auto; }
+  .outgoing {
+    display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-2);
+    border-inline-start: 2px solid var(--accent); padding-inline-start: var(--space-2);
+    font-size: var(--fs-meta); color: var(--text-2);
+  }
+  .outgoing-body { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outgoing-status { color: var(--accent-ink); font-weight: var(--weight-strong); margin-inline-end: var(--pair-gap); }
+  .outgoing[data-status="failed"] { border-color: var(--danger); }
+  .outgoing[data-status="failed"] .outgoing-status, .outgoing-error { color: var(--danger); }
+  .outgoing-error { overflow: hidden; text-overflow: ellipsis; }
+
   .resolving-bar {
     display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
     background: var(--ask-bg); border: var(--rule) solid var(--ask-line); color: var(--ask-ink);

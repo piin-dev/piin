@@ -25,8 +25,7 @@ function stored(draft) {
   });
 }
 
-function restore(room, raw) {
-  const d = JSON.parse(raw);
+function restore(room, d) {
   if (typeof d.text !== 'string' || !Array.isArray(d.files)) return null;
   const pendingFiles = d.files.map(f => {
     if (typeof f.name !== 'string') throw new Error('Invalid draft attachment');
@@ -59,13 +58,19 @@ export function loadDrafts() {
   try {
     for (const key of Object.keys(localStorage)) {
       if (!key.startsWith(scope)) continue;
-      const room = key.slice(scope.length);
-      let draft;
+      const [room, id] = key.slice(scope.length).split(':');
+      let draft, data;
       if (rooms.has(room)) {
-        try { draft = restore(room, localStorage.getItem(key)); } catch (_) { /* Ignore a damaged entry. */ }
+        try {
+          data = JSON.parse(localStorage.getItem(key));
+          draft = restore(room, data);
+        } catch (_) { /* Ignore a damaged entry. */ }
       }
-      if (draft) state.drafts.set(room, draft);
-      else localStorage.removeItem(key);
+      if (draft && !id) state.drafts.set(room, draft);
+      else if (draft && /^[a-f0-9]{32}$/.test(id) && draft.pendingFiles.every(f => f.meta)) {
+        // A reload cannot tell whether the server committed. Wait for a read or an explicit retry.
+        state.outbox.set(id, { id, room, draft, resolvesId: data.resolvingId, status: 'failed' });
+      } else localStorage.removeItem(key);
     }
   } catch (_) { warnStorage(); }
 }
@@ -103,6 +108,25 @@ export function discardDraft(room) {
   catch (_) { warnStorage(); }
 }
 
+// One key per send keeps the next draft and concurrent tabs independent.
+export function rememberSend(room, draft) {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  state.outbox.set(id, { id, room, draft, resolvesId: draft.resolving?.id, status: 'queued' });
+  try { localStorage.setItem(prefix() + room + ':' + id, stored(draft)); }
+  catch (_) { warnStorage(); }
+}
+
+export function forgetSend({ room, id }) {
+  state.outbox.delete(id);
+  if (!state.me) return;
+  try { localStorage.removeItem(prefix() + room + ':' + id); }
+  catch (_) { warnStorage(); }
+}
+
+export function hasDraft(room) {
+  return state.drafts.has(room) || [...state.outbox.values()].some(s => s.room === room && s.status === 'failed');
+}
+
 export function clearDrafts() {
   clearTimeout(timer);
   dirty.clear();
@@ -113,5 +137,6 @@ export function clearDrafts() {
     } catch (_) { warnStorage(); }
   }
   state.drafts.clear();
+  state.outbox.clear();
   warned = false;
 }

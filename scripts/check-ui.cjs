@@ -593,8 +593,78 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await click('#newMsgPill');
   await page.waitForSelector(row(outside.id));
   assert.equal((await (await read).json()).last_read_id, outside.id);
+  await checkOutbox(page, room);
   assert.deepEqual(errors, []);
   await ctx.close();
+}
+
+async function checkOutbox(page, room) {
+  console.log('conversation: slow sends, next draft, independent rooms, lost receipts and retry');
+  const send = async (body) => {
+    await page.fill('#msgInput', body);
+    await page.click('#sendBtn');
+  };
+  const open = async (name) => {
+    await page.evaluate(r => { location.hash = 'room/' + r; }, name);
+    await page.waitForFunction(r =>
+      document.querySelector('.room-btn[aria-current="page"]')?.dataset.room === r &&
+      !document.getElementById('msgInput').readOnly, name);
+  };
+  const visible = (text) => page.locator('#timelineCol').getByText(text, { exact: true }).waitFor();
+  const outbox = page.locator('#outbox .outgoing');
+  const later = 'Keep this next draft';
+  // Hold only the first POST. Server writes, SSE and all other traffic remain real.
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (opts?.method !== 'POST' || !url.endsWith('/messages')) return real(url, opts);
+      window.fetch = real;
+      await new Promise(resolve => { window.releasePost = resolve; });
+      await (await real(url, opts)).text();
+      throw new TypeError('Lost receipt after commit');
+    };
+  });
+  await send('Delayed post');
+  await page.waitForSelector('#outbox [data-status="sending"]');
+  assert.equal(await page.inputValue('#msgInput'), '');
+  await send('Queued follow-up');
+  await page.waitForSelector('#outbox [data-status="queued"]');
+  await page.fill('#msgInput', later);
+  await open('boa/main');
+  assert.equal(await outbox.count(), 0);
+  await send('Independent post');
+  await visible('Independent post');
+  await open(room);
+  assert.equal(await outbox.count(), 2);
+  await page.evaluate(() => window.releasePost());
+  await visible('Delayed post');
+  await visible('Queued follow-up');
+  await page.waitForSelector('#outbox:empty', { state: 'attached' });
+  assert.equal(await page.inputValue('#msgInput'), later);
+
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (opts?.method !== 'POST' || !url.endsWith('/messages')) return real(url, opts);
+      window.fetch = real;
+      throw new TypeError('Offline before commit');
+    };
+  });
+  await send('Offline copy');
+  await page.waitForSelector('#outbox [data-status="failed"]');
+  const id = await outbox.getAttribute('data-send-id');
+  await page.fill('#msgInput', later);
+  await page.click('[data-send-action="edit"]');
+  assert.equal(await page.inputValue('#msgInput'), later);
+  await page.reload();
+  await page.waitForSelector('#outbox [data-status="failed"]');
+  assert.equal(await outbox.getAttribute('data-send-id'), id);
+  const sent = page.waitForResponse(r => r.url().endsWith('/messages') && r.request().method() === 'POST');
+  await page.click('[data-send-action="retry"]');
+  assert.equal((await (await sent).json()).client_msg_id, id);
+  await visible('Offline copy');
+  assert.equal(await outbox.count(), 0);
+  assert.equal(await page.inputValue('#msgInput'), later);
 }
 
 async function main() {

@@ -13,6 +13,7 @@ import { renderOverview } from './overview.js';
 import { renderRoomPanel, showBoardConflict } from './panel.js';
 import { renderNav } from './nav.js';
 import { syncComposerAccess } from './composer.js';
+import { confirmSend } from './outbox.js';
 
 let hooks = {};
 let roomsInFlight = null;
@@ -95,6 +96,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     const data = await api(`${roomApi(room, '/messages')}?${q}`);
     if (state.currentRoom !== room || state.navSeq !== seq) return;
 
+    data.messages?.forEach(confirmSend);
     const couldPost = state.roomCanPost;
     state.roomMembers = data.members || [];
     state.roomCanPost = data.can_post !== false;
@@ -221,6 +223,7 @@ function handleSSEChunk(chunk) {
 
   if (ev.type === 'message' && ev.message) {
     const m = ev.message;
+    confirmSend(m);
     applyIncomingMessageDelta(m);
     if (state.view === 'room' && m.room === state.currentRoom) {
       ingestLiveMessage(m, true);
@@ -230,6 +233,7 @@ function handleSSEChunk(chunk) {
 
   if ((ev.type === 'message_updated' || ev.type === 'resolved') && ev.message) {
     const m = ev.message;
+    confirmSend(m);
     const { inTimeline } = updateMessageInStore(m);
     if (inTimeline && state.view === 'room' && m.room === state.currentRoom) {
       patchMessageNode(m);

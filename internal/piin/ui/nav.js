@@ -1,4 +1,5 @@
 import { english } from './language.js';
+import { hasDraft } from './drafts.js';
 // Left navigation rail (BoA-first project hierarchy, # main pinned first) and unified single-box Ctrl/Cmd+K switcher & search.
 
 import {
@@ -171,7 +172,7 @@ export function renderNav() {
     const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
       <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="${esc(labelTitle)}${r.topic ? ' · ' + esc(r.topic) : ''}">
-        <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span>${state.drafts.has(r.name) ? draftMarker : ''}</span>
+        <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span>${hasDraft(r.name) ? draftMarker : ''}</span>
         ${badgeCount ? `<span class="room-badges" aria-hidden="true">${badgeHTML}</span>` : ''}
         ${srText ? `<span class="sr-only">${esc(srText)}</span>` : ''}
       </button>
@@ -228,7 +229,7 @@ export function renderNav() {
                 <span class="room-left">
                   ${icon('chevron', 'i-sm chev')}
                   <span class="room-group-label">${esc(label)}</span>
-                  ${collapsed && list.some(r => state.drafts.has(r.name)) ? draftMarker : ''}
+                  ${collapsed && list.some(r => hasDraft(r.name)) ? draftMarker : ''}
                 </span>
                 ${foldedBadges}
               </button>
