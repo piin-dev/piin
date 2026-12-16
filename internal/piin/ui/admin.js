@@ -46,13 +46,8 @@ function formatPermSummary(perms) {
 }
 
 function syncAccessUI(mode) {
-  const wrap = $('tokCustomPermsWrap');
-  if (wrap) wrap.hidden = mode !== 'custom';
-  if (mode === 'collab') {
-    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => { cb.checked = true; });
-  } else if (mode === 'read') {
-    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => { cb.checked = cb.value === 'read'; });
-  }
+  // Presets are applied on save. Keep the current custom selection across mode changes.
+  $('tokCustomPermsWrap').hidden = mode !== 'custom';
 }
 
 function buildProjectLabelMap() {
@@ -432,7 +427,7 @@ export function openTokenForm(existing = null) {
   document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
     cb.checked = permInfo.set.has(cb.value);
   });
-  $('tokCustomPermsWrap').hidden = permInfo.mode !== 'custom';
+  syncAccessUI(permInfo.mode);
   (existing ? $('tokRoomsInput') : $('tokNameInput')).focus();
 }
 

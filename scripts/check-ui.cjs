@@ -808,6 +808,14 @@ async function main() {
     await memPage.click('[data-tok-edit="bot-post-only"]');
     assert.equal(await memPage.inputValue('#tokAccessSelect'), 'custom');
     assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), true);
+    const roundTripAccess = async (preset) => {
+      const checked = () => memPage.locator('input[name="tokPerm"]:checked').evaluateAll(els => els.map(el => el.value));
+      const before = await checked();
+      await memPage.selectOption('#tokAccessSelect', preset);
+      await memPage.selectOption('#tokAccessSelect', 'custom');
+      assert.deepEqual(await checked(), before);
+    };
+    await roundTripAccess('collab');
     assert.equal(await memPage.isChecked('input[name="tokPerm"][value="board"]'), false);
     await memPage.fill('#tokRoomsInput', 'atlas/*, boa/main:read');
     await memPage.click('#saveTokenBtn');
@@ -815,8 +823,12 @@ async function main() {
     // Editing board-only member without changing perms must preserve ['read', 'board'] verbatim (no silent post escalation).
     await memPage.click('[data-tok-edit="bot-board-only"]');
     assert.equal(await memPage.inputValue('#tokAccessSelect'), 'custom');
+    await roundTripAccess('read');
     assert.equal(await memPage.isChecked('input[name="tokPerm"][value="post"]'), false);
     assert.equal(await memPage.isChecked('input[name="tokPerm"][value="board"]'), true);
+    await memPage.uncheck('input[name="tokPerm"][value="board"]');
+    await roundTripAccess('collab');
+    await memPage.check('input[name="tokPerm"][value="board"]');
     await memPage.click('#saveTokenBtn');
     await memPage.waitForSelector('#tokenForm', { state: 'hidden' });
     // Verify backend ACL still enforces preserved perms (post-only cannot write board; board-only cannot post chat).
