@@ -397,15 +397,188 @@ export async function sendMessage() {
 
 // --- @Mention / @all & #Message / #Room Autocomplete ---
 
-function isInsideInlineCode(before) {
-  const line = before.slice(before.lastIndexOf('\n') + 1);
-  let open = 0;
-  for (const m of line.matchAll(/`+/g)) {
-    const len = m[0].length;
-    if (open === 0) open = len;
-    else if (open === len) open = 0;
+function isInsideOpenFence(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceDepth = 0;
+  for (let i = 0; i < lines.length - 1; i++) {
+    let line = lines[i];
+    let depth = 0;
+    while (true) {
+      const m = line.match(/^ {0,3}>\s?/);
+      if (!m) break;
+      depth++;
+      line = line.slice(m[0].length);
+    }
+    if (fenceChar && depth >= fenceDepth) {
+      const end = line.trim();
+      if (depth === fenceDepth && end.length >= fenceLen && [...end].every(c => c === fenceChar)) {
+        fenceChar = '';
+      }
+      continue;
+    }
+    fenceChar = '';
+    const fm = line.match(/^([ \t]*)(`{3,}|~{3,})([^\n]*)$/);
+    if (fm && !(fm[2][0] === '`' && fm[3].includes('`'))) {
+      fenceChar = fm[2][0];
+      fenceLen = fm[2].length;
+      fenceDepth = depth;
+    }
   }
-  return open > 0;
+  if (!fenceChar) return false;
+  let cur = lines[lines.length - 1];
+  let curDepth = 0;
+  while (true) {
+    const m = cur.match(/^ {0,3}>\s?/);
+    if (!m) break;
+    curDepth++;
+    cur = cur.slice(m[0].length);
+  }
+  return curDepth >= fenceDepth;
+}
+
+function findActiveComposerTrigger(before) {
+  if (isInsideOpenFence(before)) return null;
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const line = before.slice(lineStart);
+  const allow = (k) => k === 'start' || k === 'sep' || k === 'mention' || k === 'msg-ref' || k === 'room-ref' || k === 'slash-after-ref';
+  let prev = 'start';
+
+  for (let i = 0; i < line.length; ) {
+    const ch = line[i];
+
+    // 1. Inline backtick code span (unclosed suppresses autocomplete at cursor).
+    if (ch === '`') {
+      let n = 0;
+      while (i + n < line.length && line[i + n] === '`') n++;
+      let close = -1;
+      for (let j = i + n; j < line.length; ) {
+        if (line[j] === '`') {
+          let m = 0;
+          while (j + m < line.length && line[j + m] === '`') m++;
+          if (m === n) { close = j; break; }
+          j += m;
+        } else {
+          j++;
+        }
+      }
+      if (close === -1) return null;
+      prev = 'sep';
+      i = close + n;
+      continue;
+    }
+
+    // 2. Markdown link URL destination [label](https://... — never trigger inside URL.
+    if (ch === ']' && line[i + 1] === '(' && /^https?:\/\//i.test(line.slice(i + 2))) {
+      let pDepth = 1;
+      let j = i + 2;
+      while (j < line.length) {
+        if (/\s/.test(line[j])) break;
+        if (line[j] === '(') pDepth++;
+        else if (line[j] === ')') {
+          pDepth--;
+          if (pDepth === 0) break;
+        }
+        j++;
+      }
+      if (j >= line.length) return null;
+      prev = 'sep';
+      i = j + 1;
+      continue;
+    }
+
+    // 3. Bare http(s):// URL — never trigger inside URL query/fragment/path.
+    if ((ch === 'h' || ch === 'H') && (prev === 'start' || prev === 'sep') && /^https?:\/\//i.test(line.slice(i))) {
+      let j = i;
+      while (j < line.length && !/[\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]/.test(line[j])) j++;
+      if (j >= line.length) return null;
+      prev = 'sep';
+      i = j;
+      continue;
+    }
+
+    // 4. Backslash escape parity immediately before @ / ＠ / # / ＃.
+    if (ch === '\\') {
+      let k = 0;
+      while (i + k < line.length && line[i + k] === '\\') k++;
+      const next = line[i + k];
+      if (next === '@' || next === '＠' || next === '#' || next === '＃') {
+        if (k % 2 === 1) {
+          prev = next === '#' || next === '＃' ? 'hash' : 'word';
+          i += k + 1;
+          continue;
+        }
+        prev = 'sep';
+        i += k;
+        continue;
+      }
+      prev = 'sep';
+      i += k;
+      continue;
+    }
+
+    // 5. @ / ＠ mention token or active cursor trigger.
+    if (ch === '@' || ch === '＠') {
+      let j = i + 1;
+      while (j < line.length && /[a-zA-Z0-9._-]/.test(line[j])) j++;
+      const tok = line.slice(i + 1, j);
+      if (j === line.length) {
+        if (allow(prev) && tok.length <= 64) return { mode: '@', start: lineStart + i, query: tok };
+        return null;
+      }
+      const isScopedPkg = tok.length > 0 && line[j] === '/' && j + 1 < line.length && /[a-zA-Z0-9._-]/.test(line[j + 1]);
+      if (allow(prev) && tok.length > 0 && tok.length <= 64 && !isScopedPkg) {
+        prev = tok.endsWith('.') ? 'sep' : 'mention';
+      } else {
+        prev = tok.length > 0 ? 'word' : 'sep';
+      }
+      i = j;
+      continue;
+    }
+
+    // 6. # / ＃ message/room reference token or active cursor trigger.
+    if (ch === '#' || ch === '＃') {
+      if (line[i + 1] === '#' || line[i + 1] === '＃') {
+        while (i < line.length && (line[i] === '#' || line[i] === '＃')) i++;
+        prev = 'hash';
+        continue;
+      }
+      let j = i + 1;
+      while (j < line.length && !/[\s#＃@＠]/.test(line[j])) j++;
+      const tok = line.slice(i + 1, j);
+      const beforeHash = line.slice(Math.max(0, i - 24), i);
+      const isCssColor = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i.test(beforeHash);
+      const isExternalRef = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i.test(beforeHash);
+      if (j === line.length) {
+        if (allow(prev) && !isCssColor && !isExternalRef && tok.length <= 48) {
+          return { mode: '#', start: lineStart + i, query: tok };
+        }
+        return null;
+      }
+      if (allow(prev) && !isCssColor && !isExternalRef && /^[1-9][0-9]*$/.test(tok)) {
+        prev = 'msg-ref';
+      } else if (allow(prev) && /^[a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63}$/i.test(tok)) {
+        prev = 'room-ref';
+      } else {
+        prev = tok.length > 0 ? 'word' : 'hash';
+      }
+      i = j;
+      continue;
+    }
+
+    if (ch === '/') {
+      prev = (prev === 'mention' || prev === 'msg-ref' || prev === 'room-ref') ? 'slash-after-ref' : 'slash-after-word';
+      i++;
+      continue;
+    }
+    if (ch === '&') { prev = 'amp'; i++; continue; }
+    if (/[a-zA-Z0-9]/.test(ch)) prev = 'word';
+    else if (ch === '.' || ch === '_' || ch === '-') prev = (prev === 'word' || prev === 'ident-punct') ? 'ident-punct' : 'sep';
+    else prev = 'sep';
+    i++;
+  }
+  return null;
 }
 
 function buildMentionCandidates(query) {
@@ -426,56 +599,105 @@ function buildMentionCandidates(query) {
       map.set(msg.author, { name: msg.author, role: 'agent', status: '' });
     }
   }
-  const rank = (it) => (it.status === 'listening' ? 0 : it.status === 'active' ? 1 : (it.role === 'agent' ? 2 : 3));
-  const items = Array.from(map.values())
-    .filter(it => !q || it.name.toLowerCase().includes(q))
-    .sort((a, b) => (rank(a) - rank(b)) || a.name.localeCompare(b.name))
-    .slice(0, 8)
-    .map(it => ({ ...it, kind: 'mention', insert: `@${it.name} ` }));
+  const matchTier = (name) => {
+    if (!q) return 1;
+    const low = name.toLowerCase();
+    if (low === q) return 0;
+    if (low.startsWith(q)) return 1;
+    if (low.includes(q)) return 2;
+    return 9;
+  };
+  const presenceRank = (it) => (it.status === 'listening' ? 0 : it.status === 'active' ? 1 : (it.role === 'agent' ? 2 : 3));
+  const members = Array.from(map.values())
+    .map(it => ({ ...it, kind: 'mention', insert: `@${it.name} `, tier: matchTier(it.name), isBroadcast: 0 }))
+    .filter(it => it.tier < 9);
+
   if (!q || 'all'.includes(q)) {
-    items.unshift({ kind: 'mention', name: 'all', role: 'broadcast', status: 'all', insert: '@all ' });
+    // Only prioritize @all broadcast when typed exactly ("all") or when no matching member ranks ahead of it.
+    const allTier = q === 'all' ? 0 : (q ? matchTier('all') + 0.5 : 3);
+    members.push({
+      kind: 'mention',
+      name: 'all',
+      role: 'broadcast',
+      status: 'all',
+      insert: '@all ',
+      tier: allTier,
+      isBroadcast: q === 'all' ? 0 : 1
+    });
   }
-  return items;
+
+  return members
+    .sort((a, b) =>
+      (a.tier - b.tier) ||
+      (a.isBroadcast - b.isBroadcast) ||
+      (presenceRank(a) - presenceRank(b)) ||
+      a.name.localeCompare(b.name)
+    )
+    .slice(0, 8);
 }
 
 function buildRefCandidates(query) {
   const q = query.toLowerCase();
   const digitsOnly = /^\d+$/.test(q);
-  const msgItems = [];
-  for (let i = state.messages.length - 1; i >= 0 && msgItems.length < 6; i--) {
+  const scored = [];
+
+  for (let i = state.messages.length - 1; i >= 0; i--) {
     const m = state.messages[i];
     if (!m?.id) continue;
+    const idStr = String(m.id);
+    const author = (m.author || '').toLowerCase();
     const excerpt = stripMd(m.body) || (m.attachments?.length
       ? (english ? `${m.attachments.length} file(s)` : `${m.attachments.length} 个附件`)
       : '');
-    const idStr = String(m.id);
-    if (!q || idStr.includes(q) || (m.author || '').toLowerCase().includes(q) || excerpt.toLowerCase().includes(q)) {
-      msgItems.push({
+    const lowExcerpt = excerpt.toLowerCase();
+    let tier = 9;
+    if (!q) tier = 1;
+    else if (idStr === q) tier = 0;
+    else if (idStr.startsWith(q)) tier = 1;
+    else if (digitsOnly && idStr.includes(q)) tier = 2;
+    else if (!digitsOnly && (author.includes(q) || lowExcerpt.includes(q))) tier = 3;
+    if (tier < 9) {
+      scored.push({
         kind: 'msg-ref',
         name: `#${idStr}`,
         author: m.author || '',
         excerpt: excerpt.slice(0, 52),
-        insert: `#${idStr} `
+        insert: `#${idStr} `,
+        tier,
+        order: -m.id
       });
     }
   }
-  const roomItems = [];
+
   if (!digitsOnly) {
+    let rIdx = 0;
     for (const r of (state.rooms || [])) {
       if (r.archived_at) continue;
-      if (!q || r.name.toLowerCase().includes(q) || (r.project || '').toLowerCase().includes(q) || (r.topic || '').toLowerCase().includes(q)) {
-        roomItems.push({
+      const rName = r.name.toLowerCase();
+      const rProj = (r.project || '').toLowerCase();
+      const rTopic = (r.topic || '').toLowerCase();
+      let tier = 9;
+      if (!q) tier = 2;
+      else if (rName === q) tier = 0;
+      else if (rName.startsWith(q) || rProj.startsWith(q)) tier = 1;
+      else if (rName.includes(q) || rProj.includes(q) || rTopic.includes(q)) tier = 2;
+      if (tier < 9) {
+        scored.push({
           kind: 'room-ref',
           name: `#${r.name}`,
           meta: r.project || '',
           excerpt: (r.topic || '').slice(0, 44),
-          insert: `#${r.name} `
+          insert: `#${r.name} `,
+          tier,
+          order: rIdx++
         });
-        if (roomItems.length >= 4) break;
       }
     }
   }
-  return digitsOnly ? msgItems : (q && !msgItems.length ? roomItems : [...msgItems.slice(0, 5), ...roomItems.slice(0, 3)]);
+
+  return scored
+    .sort((a, b) => (a.tier - b.tier) || (a.order - b.order))
+    .slice(0, 8);
 }
 
 export function renderMentionMenu() {
@@ -548,44 +770,20 @@ function updateMentionAutocomplete() {
   }
   const pos = ta.selectionStart ?? 0;
   const before = ta.value.slice(0, pos);
-  if (isInsideInlineCode(before)) {
+  const trigger = findActiveComposerTrigger(before);
+  if (!trigger) {
     closeMentionMenu();
     return;
   }
-  let items = [];
-  let triggerPos = -1;
-  const isOddBackslash = (posIdx) => {
-    let k = 0;
-    while (posIdx - 1 - k >= 0 && before[posIdx - 1 - k] === '\\') k++;
-    return k % 2 === 1;
-  };
-  const atMatch = before.match(/(?:^|[^a-zA-Z0-9._-])[@＠]([a-zA-Z0-9._-]{0,64})$/);
-  if (atMatch) {
-    const query = atMatch[1];
-    const candPos = pos - query.length - 1;
-    const slashAfterWord = candPos > 0 && before[candPos - 1] === '/' && !/(?:^|[^a-zA-Z0-9._-])(?:[@＠][a-zA-Z0-9._-]+|[#＃][1-9]\d*)\/$/.test(before.slice(0, candPos));
-    if (!isOddBackslash(candPos) && !slashAfterWord) {
-      triggerPos = candPos;
-      items = buildMentionCandidates(query);
-    }
-  } else {
-    const refMatch = before.match(/(?:^|[^a-zA-Z0-9_&#＃])[#＃]([^\s#＃]{0,48})$/);
-    if (refMatch) {
-      const query = refMatch[1];
-      const candPos = pos - query.length - 1;
-      const slashAfterWord = candPos > 0 && before[candPos - 1] === '/' && !/(?:^|[^a-zA-Z0-9._-])(?:[@＠][a-zA-Z0-9._-]+|[#＃][1-9]\d*)\/$/.test(before.slice(0, candPos));
-      if (!isOddBackslash(candPos) && !slashAfterWord) {
-        triggerPos = candPos;
-        items = buildRefCandidates(query);
-      }
-    }
-  }
-  if (triggerPos < 0 || items.length === 0) {
+  const items = trigger.mode === '@'
+    ? buildMentionCandidates(trigger.query)
+    : buildRefCandidates(trigger.query);
+  if (items.length === 0) {
     closeMentionMenu();
     return;
   }
   state.mentionOpen = true;
-  state.mentionRange = { start: triggerPos, end: pos };
+  state.mentionRange = { start: trigger.start, end: pos };
   state.mentionItems = items;
   if (state.mentionIdx >= items.length) state.mentionIdx = 0;
   renderMentionMenu();
