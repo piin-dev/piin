@@ -544,25 +544,37 @@ function findActiveComposerTrigger(before) {
         prev = 'hash';
         continue;
       }
-      let j = i + 1;
-      while (j < line.length && !/[\s#＃@＠]/.test(line[j])) j++;
-      const tok = line.slice(i + 1, j);
       const beforeHash = line.slice(Math.max(0, i - 24), i);
       const isCssColor = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i.test(beforeHash);
       const isExternalRef = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i.test(beforeHash);
+      const rest = line.slice(i + 1);
+      // 6a. Completed #project/room slug followed by a non-slug separator, slash, or next trigger.
+      const roomM = rest.match(/^([a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63})(?=[^a-zA-Z0-9._-])/i);
+      if (roomM) {
+        const clean = roomM[1].replace(/\.+$/, '');
+        const hasTrailDot = clean.length < roomM[1].length;
+        prev = (allow(prev) && !isCssColor && !isExternalRef) ? (hasTrailDot ? 'sep' : 'room-ref') : 'word';
+        i += 1 + roomM[1].length;
+        continue;
+      }
+      // 6b. Completed numeric #id followed by a separator, slash, or next trigger (not #42abc).
+      const numM = rest.match(/^([1-9][0-9]*)(?=[^a-zA-Z0-9_])/);
+      if (numM) {
+        prev = (allow(prev) && !isCssColor && !isExternalRef) ? 'msg-ref' : 'word';
+        i += 1 + numM[1].length;
+        continue;
+      }
+      // 6c. General # query up to whitespace, another trigger, or punctuation separator.
+      let j = i + 1;
+      while (j < line.length && !/[\s#＃@＠,，。、；;：:！!？?（）()[\]{}<>《》「」『』"'`\\]/.test(line[j])) j++;
+      const tok = line.slice(i + 1, j);
       if (j === line.length) {
         if (allow(prev) && !isCssColor && !isExternalRef && tok.length <= 48) {
           return { mode: '#', start: lineStart + i, query: tok };
         }
         return null;
       }
-      if (allow(prev) && !isCssColor && !isExternalRef && /^[1-9][0-9]*$/.test(tok)) {
-        prev = 'msg-ref';
-      } else if (allow(prev) && /^[a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63}$/i.test(tok)) {
-        prev = 'room-ref';
-      } else {
-        prev = tok.length > 0 ? 'word' : 'hash';
-      }
+      prev = tok.length > 0 ? 'word' : 'hash';
       i = j;
       continue;
     }
