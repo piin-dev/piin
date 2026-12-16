@@ -395,7 +395,18 @@ export async function sendMessage() {
   }
 }
 
-// --- @Mention & @all Autocomplete ---
+// --- @Mention / @all & #Message / #Room Autocomplete ---
+
+function isInsideInlineCode(before) {
+  const line = before.slice(before.lastIndexOf('\n') + 1);
+  let open = 0;
+  for (const m of line.matchAll(/`+/g)) {
+    const len = m[0].length;
+    if (open === 0) open = len;
+    else if (open === len) open = 0;
+  }
+  return open > 0;
+}
 
 function buildMentionCandidates(query) {
   const q = query.toLowerCase();
@@ -419,11 +430,52 @@ function buildMentionCandidates(query) {
   const items = Array.from(map.values())
     .filter(it => !q || it.name.toLowerCase().includes(q))
     .sort((a, b) => (rank(a) - rank(b)) || a.name.localeCompare(b.name))
-    .slice(0, 8);
+    .slice(0, 8)
+    .map(it => ({ ...it, kind: 'mention', insert: `@${it.name} ` }));
   if (!q || 'all'.includes(q)) {
-    items.unshift({ name: 'all', role: 'broadcast', status: 'all' });
+    items.unshift({ kind: 'mention', name: 'all', role: 'broadcast', status: 'all', insert: '@all ' });
   }
   return items;
+}
+
+function buildRefCandidates(query) {
+  const q = query.toLowerCase();
+  const digitsOnly = /^\d+$/.test(q);
+  const msgItems = [];
+  for (let i = state.messages.length - 1; i >= 0 && msgItems.length < 6; i--) {
+    const m = state.messages[i];
+    if (!m?.id) continue;
+    const excerpt = stripMd(m.body) || (m.attachments?.length
+      ? (english ? `${m.attachments.length} file(s)` : `${m.attachments.length} 个附件`)
+      : '');
+    const idStr = String(m.id);
+    if (!q || idStr.includes(q) || (m.author || '').toLowerCase().includes(q) || excerpt.toLowerCase().includes(q)) {
+      msgItems.push({
+        kind: 'msg-ref',
+        name: `#${idStr}`,
+        author: m.author || '',
+        excerpt: excerpt.slice(0, 52),
+        insert: `#${idStr} `
+      });
+    }
+  }
+  const roomItems = [];
+  if (!digitsOnly) {
+    for (const r of (state.rooms || [])) {
+      if (r.archived_at) continue;
+      if (!q || r.name.toLowerCase().includes(q) || (r.project || '').toLowerCase().includes(q) || (r.topic || '').toLowerCase().includes(q)) {
+        roomItems.push({
+          kind: 'room-ref',
+          name: `#${r.name}`,
+          meta: r.project || '',
+          excerpt: (r.topic || '').slice(0, 44),
+          insert: `#${r.name} `
+        });
+        if (roomItems.length >= 4) break;
+      }
+    }
+  }
+  return digitsOnly ? msgItems : (q && !msgItems.length ? roomItems : [...msgItems.slice(0, 5), ...roomItems.slice(0, 3)]);
 }
 
 export function renderMentionMenu() {
@@ -435,6 +487,24 @@ export function renderMentionMenu() {
   }
   el.hidden = false;
   el.innerHTML = state.mentionItems.map((item, idx) => {
+    if (item.kind === 'msg-ref' || item.kind === 'room-ref') {
+      const sub = item.kind === 'msg-ref'
+        ? [item.author, item.excerpt].filter(Boolean).join(' · ')
+        : (item.excerpt || item.meta || (english ? 'Room' : '房间'));
+      const badge = item.kind === 'room-ref' ? (english ? 'Room' : '房间') : '';
+      return `
+        <button type="button" class="mention-item" role="option"
+                data-mention-idx="${idx}"
+                data-mention-name="${esc(item.name)}"
+                aria-selected="${idx === state.mentionIdx ? 'true' : 'false'}">
+          <span class="mention-left">
+            <span class="mention-ref-tag">${esc(item.name)}</span>
+            <span class="mention-excerpt">${esc(sub)}</span>
+          </span>
+          ${badge ? `<span class="mention-meta">${esc(badge)}</span>` : ''}
+        </button>
+      `;
+    }
     const isAll = item.name === 'all';
     const live = item.status === 'listening' || item.status === 'active';
     const statusText = isAll
@@ -445,6 +515,7 @@ export function renderMentionMenu() {
       : renderAvatarHTML(item.name, item.role || '', 'avatar-sm');
     return `
       <button type="button" class="mention-item" role="option"
+              data-mention-idx="${idx}"
               data-mention-name="${esc(item.name)}"
               aria-selected="${idx === state.mentionIdx ? 'true' : 'false'}">
         <span class="mention-left">
@@ -477,30 +548,54 @@ function updateMentionAutocomplete() {
   }
   const pos = ta.selectionStart ?? 0;
   const before = ta.value.slice(0, pos);
-  const m = before.match(/(?:^|[\s([{\u3000-\u303F\uFF00-\uFFEF])@([a-zA-Z0-9._-]{0,64})$/);
-  if (!m) {
+  if (isInsideInlineCode(before)) {
     closeMentionMenu();
     return;
   }
-  const query = m[1];
-  const atPos = pos - query.length - 1;
-  const items = buildMentionCandidates(query);
-  if (items.length === 0) {
+  let items = [];
+  let triggerPos = -1;
+  const isOddBackslash = (posIdx) => {
+    let k = 0;
+    while (posIdx - 1 - k >= 0 && before[posIdx - 1 - k] === '\\') k++;
+    return k % 2 === 1;
+  };
+  const atMatch = before.match(/(?:^|[^a-zA-Z0-9._-])[@＠]([a-zA-Z0-9._-]{0,64})$/);
+  if (atMatch) {
+    const query = atMatch[1];
+    const candPos = pos - query.length - 1;
+    const slashAfterWord = candPos > 0 && before[candPos - 1] === '/' && !/(?:^|[^a-zA-Z0-9._-])(?:[@＠][a-zA-Z0-9._-]+|[#＃][1-9]\d*)\/$/.test(before.slice(0, candPos));
+    if (!isOddBackslash(candPos) && !slashAfterWord) {
+      triggerPos = candPos;
+      items = buildMentionCandidates(query);
+    }
+  } else {
+    const refMatch = before.match(/(?:^|[^a-zA-Z0-9_&#＃])[#＃]([^\s#＃]{0,48})$/);
+    if (refMatch) {
+      const query = refMatch[1];
+      const candPos = pos - query.length - 1;
+      const slashAfterWord = candPos > 0 && before[candPos - 1] === '/' && !/(?:^|[^a-zA-Z0-9._-])(?:[@＠][a-zA-Z0-9._-]+|[#＃][1-9]\d*)\/$/.test(before.slice(0, candPos));
+      if (!isOddBackslash(candPos) && !slashAfterWord) {
+        triggerPos = candPos;
+        items = buildRefCandidates(query);
+      }
+    }
+  }
+  if (triggerPos < 0 || items.length === 0) {
     closeMentionMenu();
     return;
   }
   state.mentionOpen = true;
-  state.mentionRange = { start: atPos, end: pos };
+  state.mentionRange = { start: triggerPos, end: pos };
   state.mentionItems = items;
   if (state.mentionIdx >= items.length) state.mentionIdx = 0;
   renderMentionMenu();
 }
 
-function applyMentionChoice(name) {
+function applyMentionChoice(choice) {
   const ta = currentInput();
   if (!ta || !state.mentionRange) return;
   const { start, end } = state.mentionRange;
-  const insert = `@${name} `;
+  const insert = typeof choice === 'string' ? `@${choice} ` : choice.insert;
   ta.value = ta.value.slice(0, start) + insert + ta.value.slice(end);
   const nextPos = start + insert.length;
   ta.focus();
@@ -559,7 +654,7 @@ function wireComposer() {
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
-        applyMentionChoice(state.mentionItems[state.mentionIdx].name);
+        applyMentionChoice(state.mentionItems[state.mentionIdx]);
         return;
       }
       if (e.key === 'Escape') {
@@ -583,10 +678,11 @@ function wireComposer() {
   });
 
   $('mentionMenu').addEventListener('mousedown', (e) => {
-    const btn = e.target.closest('[data-mention-name]');
+    const btn = e.target.closest('[data-mention-idx]');
     if (!btn) return;
     e.preventDefault();
-    applyMentionChoice(btn.dataset.mentionName);
+    const item = state.mentionItems[Number(btn.dataset.mentionIdx)];
+    if (item) applyMentionChoice(item);
   });
 
   $('sendBtn').addEventListener('click', sendMessage);

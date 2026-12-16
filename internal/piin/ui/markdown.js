@@ -562,11 +562,27 @@ function trimBalancedUrl(rawUrl) {
   return { url, trail };
 }
 
-function extractMarkdownLinks(text, stash, tokens) {
+function normalizeMentionCandidate(raw) {
+  // Strip only trailing sentence dots (e.g. @codex. or @owner...); keep trailing hyphens/underscores (e.g. @all-).
+  const handle = String(raw || '').replace(/\.+$/, '');
+  const trail = String(raw || '').slice(handle.length);
+  if (!handle || handle.length > 64 || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(handle)) {
+    return null;
+  }
+  return { handle, norm: handle.toLowerCase(), trail };
+}
+
+function isKnownMention(norm, opts) {
+  const known = opts?.knownMentions;
+  if (!known || known.size === 0) return true;
+  return known.has(norm);
+}
+
+function extractMarkdownLinks(text, stash, tokens, opts) {
   let out = '';
+  const linkLabelOpts = opts?.knownMentions ? { knownMentions: opts.knownMentions } : null;
   for (let i = 0; i < text.length; ) {
     if (text[i] === '[') {
-      // Find matching closing ] followed immediately by (http:// or (https://
       let closeBracket = -1;
       let depth = 0;
       for (let j = i; j < text.length; j++) {
@@ -593,7 +609,8 @@ function extractMarkdownLinks(text, stash, tokens) {
           if (endParen > urlStart) {
             const rawLabel = text.slice(i + 1, closeBracket);
             const rawHref = text.slice(urlStart, endParen);
-            const renderedLabel = restoreTokens(renderInlineNoLinks(esc(rawLabel), null), tokens);
+            // Parse emphasis and @mentions inside link labels, but never nest interactive <button> refs inside <a>.
+            const renderedLabel = restoreTokens(renderInlineNoLinks(esc(rawLabel), linkLabelOpts, null, true), tokens);
             out += stash(`<a href="${esc(rawHref)}" target="_blank" rel="noopener noreferrer">${renderedLabel}</a>`);
             i = endParen + 1;
             continue;
@@ -629,19 +646,32 @@ function renderInline(text, opts = null) {
         }
         const trimmed = inner.trim();
         // Single-backtick isolated refs remain navigable / quiet references; double-backtick stays literal code.
-        if (n === 1 && opts?.resolveMsgRef && /^#[1-9]\d*$/.test(trimmed)) {
-          const rendered = renderInlineNoLinks(trimmed, opts);
-          if (rendered !== trimmed) {
-            s += stash(rendered);
+        if (n === 1 && opts?.resolveRoomRef && /^[#＃][a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63}$/i.test(trimmed)) {
+          const roomRef = opts.resolveRoomRef(trimmed.slice(1).toLowerCase());
+          if (roomRef) {
+            s += stash(`<button type="button" class="msg-ref room-ref" data-action="jump-room" data-room="${esc(roomRef.name)}" title="${esc(roomRef.title || '#' + roomRef.name)}">#${esc(roomRef.name)}</button>`);
             i = close + n;
             continue;
           }
         }
-        if (n === 1 && /^@[a-z0-9][a-z0-9._-]{0,63}$/.test(trimmed)) {
-          const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
-          s += stash(`<span class="mention reference" title="${hint}">${esc(trimmed)}</span>`);
-          i = close + n;
-          continue;
+        if (n === 1 && opts?.resolveMsgRef && /^[#＃][1-9]\d*$/.test(trimmed)) {
+          const id = Number(trimmed.slice(1));
+          const ref = Number.isSafeInteger(id) ? opts.resolveMsgRef(id) : null;
+          if (ref) {
+            const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';
+            s += stash(`<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${id}</button>`);
+            i = close + n;
+            continue;
+          }
+        }
+        if (n === 1 && /^[@＠][a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(trimmed)) {
+          const norm = trimmed.slice(1).toLowerCase();
+          if (isKnownMention(norm, opts)) {
+            const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
+            s += stash(`<span class="mention reference" title="${hint}">@${esc(trimmed.slice(1))}</span>`);
+            i = close + n;
+            continue;
+          }
         }
         s += stash(`<code>${esc(inner)}</code>`);
         i = close + n;
@@ -655,11 +685,11 @@ function renderInline(text, opts = null) {
   }
 
   // 2. Markdown links [label](https://...) with balanced parentheses support.
-  s = extractMarkdownLinks(s, stash, tokens);
+  s = extractMarkdownLinks(s, stash, tokens, opts);
 
-  // 3. Bare http(s):// URLs (Chinese-punctuation and balanced-parentheses aware).
+  // 3. Bare http(s):// URLs (case-insensitive, Chinese-punctuation, angle-bracket & balanced-parentheses aware).
   s = s.replace(
-    /(^|[\s([{"'：，。；、（「『【《])(https?:\/\/[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+)/g,
+    /(^|[\s([{"'<：，。；、（「『【《])(https?:\/\/[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+)/gi,
     (_, pre, rawUrl) => {
       const { url, trail } = trimBalancedUrl(rawUrl);
       if (!/^https?:\/\/[^/\s]+/i.test(url)) return pre + rawUrl;
@@ -667,28 +697,191 @@ function renderInline(text, opts = null) {
     }
   );
 
-  // 4. Escape remaining plain text, then apply safe emphasis, @mentions, and #id refs.
-  s = renderInlineNoLinks(esc(s), opts);
+  // 4. Escape remaining plain text, then apply safe emphasis, @mentions, #room refs, and #id refs.
+  s = renderInlineNoLinks(esc(s), opts, stash, false);
   return restoreTokens(s, tokens);
 }
 
-function renderInlineNoLinks(s, opts = null) {
+function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
+  const allowMentionAt = (k) => k === 'start' || k === 'sep' || k === 'tag' || k === 'mention' || k === 'msg-ref' || k === 'room-ref' || k === 'slash-after-ref';
+  let out = '';
+  let plainTail = '';
+  let prev = 'start';
+  const pushPlain = (str) => {
+    out += str;
+    plainTail = (plainTail + str).slice(-32);
+  };
+
+  for (let i = 0; i < s.length; ) {
+    const ch = s[i];
+
+    // Preserve already-emitted HTML tags (<strong>, <em>, <del>, etc.) without breaking boundaries.
+    if (ch === '<') {
+      const end = s.indexOf('>', i);
+      if (end !== -1) {
+        out += s.slice(i, end + 1);
+        prev = 'tag';
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // Preserve stashed token placeholders (\u0001TK0\u0001).
+    if (ch === '\u0001') {
+      const end = s.indexOf('\u0001', i + 1);
+      if (end !== -1) {
+        out += s.slice(i, end + 1);
+        plainTail = (plainTail + ' ').slice(-32);
+        prev = 'sep';
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // Preserve HTML entities (&amp;, &lt;, &gt;, &quot;, &#39;); track &amp; so literal &#42; never triggers #42.
+    if (ch === '&') {
+      const ent = s.slice(i).match(/^&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/);
+      if (ent) {
+        out += ent[0];
+        plainTail = (plainTail + (ent[0] === '&amp;' ? '&' : ' ')).slice(-32);
+        prev = ent[0] === '&amp;' ? 'amp' : 'sep';
+        i += ent[0].length;
+        continue;
+      }
+    }
+
+    // Backslash escape parity immediately preceding @ / ＠ / # / ＃.
+    if (ch === '\\') {
+      let k = 0;
+      while (i + k < s.length && s[i + k] === '\\') k++;
+      const next = s[i + k];
+      if (next === '@' || next === '＠' || next === '#' || next === '＃') {
+        const keep = '\\'.repeat(Math.floor(k / 2));
+        if (keep) pushPlain(keep);
+        if (k % 2 === 1) {
+          pushPlain(next);
+          prev = next === '#' || next === '＃' ? 'hash' : 'word';
+          i += k + 1;
+          continue;
+        }
+        prev = 'sep';
+        i += k;
+        continue;
+      }
+      pushPlain('\\'.repeat(k));
+      prev = 'sep';
+      i += k;
+      continue;
+    }
+
+    // @ / ＠ mention candidate
+    if (ch === '@' || ch === '＠') {
+      let j = i + 1;
+      while (j < s.length && /[a-zA-Z0-9._-]/.test(s[j])) j++;
+      const raw = s.slice(i + 1, j);
+      const isScopedPkg = raw.length > 0 && s[j] === '/' && j + 1 < s.length && /[a-zA-Z0-9._-]/.test(s[j + 1]);
+      if (allowMentionAt(prev) && raw.length > 0 && !isScopedPkg) {
+        const parsed = normalizeMentionCandidate(raw);
+        if (parsed && isKnownMention(parsed.norm, opts)) {
+          out += emit(`<span class="mention">@${parsed.handle}</span>`);
+          if (parsed.trail) pushPlain(parsed.trail);
+          else plainTail = (plainTail + '@' + parsed.handle).slice(-32);
+          prev = parsed.trail ? 'sep' : 'mention';
+          i = j;
+          continue;
+        }
+      }
+      pushPlain(ch + raw);
+      prev = raw.length > 0 ? 'word' : 'sep';
+      i = j;
+      continue;
+    }
+
+    // # / ＃ room or message reference candidate (never nested inside <a>)
+    if ((ch === '#' || ch === '＃') && !inLinkLabel) {
+      // Multiple consecutive hashes (e.g. ##123) stay literal.
+      if (s[i + 1] === '#' || s[i + 1] === '＃') {
+        let j = i;
+        while (j < s.length && (s[j] === '#' || s[j] === '＃')) j++;
+        pushPlain(s.slice(i, j));
+        prev = 'hash';
+        i = j;
+        continue;
+      }
+      if (allowMentionAt(prev)) {
+        // 1) Accessible #project/room reference
+        if (opts?.resolveRoomRef) {
+          const rm = s.slice(i + 1).match(/^([a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63})(?![a-zA-Z0-9._/-])/i);
+          if (rm) {
+            const clean = rm[1].replace(/\.+$/, '');
+            const trail = rm[1].slice(clean.length);
+            const roomRef = opts.resolveRoomRef(clean.toLowerCase());
+            if (roomRef) {
+              out += emit(`<button type="button" class="msg-ref room-ref" data-action="jump-room" data-room="${esc(roomRef.name)}" title="${esc(roomRef.title || '#' + roomRef.name)}">#${esc(roomRef.name)}</button>`);
+              if (trail) pushPlain(trail);
+              else plainTail = (plainTail + '#' + roomRef.name).slice(-32);
+              prev = trail ? 'sep' : 'room-ref';
+              i += 1 + rm[1].length;
+              continue;
+            }
+          }
+        }
+        // 2) Same-room #id reference
+        if (opts?.resolveMsgRef) {
+          let j = i + 1;
+          while (j < s.length && /[a-zA-Z0-9_]/.test(s[j])) j++;
+          const tok = s.slice(i + 1, j);
+          if (/^[1-9][0-9]*$/.test(tok)) {
+            const id = Number(tok);
+            const isCssColor = /(?:color|background|border|fill|stroke|outline)(?:-[a-z]+)?\s*:\s*$/i.test(plainTail);
+            const isExternalRef = /(?:^|[^a-zA-Z0-9])(?:PR|Issue|Issues|MR|Bug|RFC|pull|commit)\s+$/i.test(plainTail);
+            if (Number.isSafeInteger(id) && !isCssColor && !isExternalRef) {
+              const ref = opts.resolveMsgRef(id);
+              if (ref) {
+                const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';
+                out += emit(`<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${tok}</button>`);
+                plainTail = (plainTail + '#' + tok).slice(-32);
+                prev = 'msg-ref';
+                i = j;
+                continue;
+              }
+            }
+          }
+          pushPlain(ch + tok);
+          prev = tok.length > 0 ? 'word' : 'sep';
+          i = j;
+          continue;
+        }
+      }
+      pushPlain(ch);
+      prev = 'hash';
+      i++;
+      continue;
+    }
+
+    if (ch === '/') {
+      pushPlain(ch);
+      prev = (prev === 'mention' || prev === 'msg-ref' || prev === 'room-ref') ? 'slash-after-ref' : 'slash-after-word';
+      i++;
+      continue;
+    }
+
+    pushPlain(ch);
+    if (/[a-zA-Z0-9]/.test(ch)) prev = 'word';
+    else if (ch === '.' || ch === '_' || ch === '-') prev = (prev === 'word' || prev === 'ident-punct') ? 'ident-punct' : 'sep';
+    else prev = 'sep';
+    i++;
+  }
+  return out;
+}
+
+function renderInlineNoLinks(s, opts = null, stash = null, inLinkLabel = false) {
+  const emit = stash || (html => html);
   s = s.replace(/\*\*\*(?!\s)([^*]+?)(?<!\s)\*\*\*/g, '<strong><em>$1</em></strong>');
   s = s.replace(/\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^a-zA-Z0-9_])__(?!\s)((?:[^_]|_(?!_))+?)(?<!\s)__(?![a-zA-Z0-9_])/g, '$1<strong>$2</strong>');
   s = s.replace(/~~(?!\s)((?:[^~]|~(?!~))+?)(?<!\s)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^a-zA-Z0-9/*\\])\*(?!\s|\*|[)\]}>"',.:;），。：；、])([^*]+?)(?<!\s|\*|\/)\*(?![a-zA-Z0-9*])/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^a-zA-Z0-9_\\])_(?!\s|_)([^_]+?)(?<!\s|_)_(?![a-zA-Z0-9_])/g, '$1<em>$2</em>');
-  s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,63})(?![a-zA-Z0-9._-])/g, '$1<span class="mention">@$2</span>');
-  if (opts?.resolveMsgRef) {
-    s = s.replace(/(^|[^a-zA-Z0-9_/&])#([1-9][0-9]*)(?![a-zA-Z0-9_])/g, (full, pre, numStr) => {
-      const id = Number(numStr);
-      if (!Number.isSafeInteger(id)) return full;
-      const ref = opts.resolveMsgRef(id);
-      if (!ref) return full;
-      const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';
-      return `${pre}<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${numStr}</button>`;
-    });
-  }
-  return s;
+  return scanMentionsAndRefs(s, opts, emit, inLinkLabel);
 }

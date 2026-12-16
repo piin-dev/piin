@@ -169,7 +169,69 @@ async function main() {
     assert.ok(sepLinesHtml.includes('<span class="mention">@alex</span>') && sepLinesHtml.includes('<span class="mention">@bob</span>'));
   }
 
-  console.log('ALL MARKDOWN PARSER TESTS PASSED (13 suites)');
+  // 14. Unified @ and # parsing: casing, trailing punctuation, CJK/slash adjacency, URLs/emails, member filtering, room refs, external PR/CSS guards.
+  {
+    const richOpts = {
+      resolveMsgRef: (id) => (id === 1 || id === 42 ? { id, loaded: true } : id === 10 ? { id, loaded: false } : null),
+      resolveRoomRef: (slug) => (slug === 'piin/main' ? { name: 'piin/main', title: 'Piin / main' } : null),
+      knownMentions: new Set(['all', 'owner', 'codex', 'antigravity']),
+    };
+
+    const mHtml = renderMarkdown(
+      'Thanks @Codex. Ask @owner... 找@antigravity看看，@codex/@ALL，别碰 alice@codex.dev 和 https://github.com/@owner/repo 以及 @media `@media` `@Codex`',
+      richOpts
+    );
+    assert.ok(mHtml.includes('<span class="mention">@Codex</span>.'));
+    assert.ok(mHtml.includes('<span class="mention">@owner</span>...'));
+    assert.ok(mHtml.includes('找<span class="mention">@antigravity</span>看看'));
+    assert.ok(mHtml.includes('<span class="mention">@codex</span>/<span class="mention">@ALL</span>'));
+    assert.ok(mHtml.includes('alice@codex.dev'));
+    assert.ok(mHtml.includes('href="https://github.com/@owner/repo"'));
+    assert.ok(!mHtml.includes('<span class="mention">@media</span>'));
+    assert.ok(mHtml.includes('<code>@media</code>'));
+    assert.ok(mHtml.includes('<span class="mention reference"') && mHtml.includes('>@Codex</span>'));
+
+    const over64 = '@' + 'a'.repeat(65);
+    const overHtml = renderMarkdown('Too long ' + over64, { resolveMsgRef: richOpts.resolveMsgRef });
+    assert.ok(!overHtml.includes('class="mention"'));
+
+    const refHtml = renderMarkdown(
+      '看 #1/#42 和 ##42 和 PR #10 和 color: #42 和 background-color: #123456; 和 #piin/main. 和 `#piin/main` 和 #unknown/room',
+      richOpts
+    );
+    assert.ok(refHtml.includes('data-ref-id="1">#1</button>/<button type="button" class="msg-ref" data-action="jump-ref" data-ref-id="42">#42</button>'));
+    assert.ok(refHtml.includes('##42') && !refHtml.includes('#<button type="button" class="msg-ref" data-action="jump-ref" data-ref-id="42">#42</button>'));
+    assert.ok(refHtml.includes('PR #10') && !refHtml.includes('data-ref-id="10"'));
+    assert.ok(refHtml.includes('color: #42'));
+    assert.ok(refHtml.includes('background-color: #123456;'));
+    assert.equal((refHtml.match(/data-action="jump-room" data-room="piin\/main"/g) || []).length, 2);
+    assert.ok(refHtml.includes('#unknown/room') && !refHtml.includes('data-room="unknown/room"'));
+
+    // Fullwidth, backslash escape parity, trailing hyphen, npm scoped pkg, paths, adjacent refs/mentions, link label, HTML entity & overflow ID.
+    const allOpts = { resolveMsgRef: (id) => ({ id, loaded: true }) };
+    const extractFromHtml = (md) => {
+      const h = renderMarkdown(md, allOpts);
+      const mentions = [];
+      const seen = new Set();
+      for (const m of h.matchAll(/<span class="mention">@([^<]+)<\/span>/g)) {
+        const k = m[1].toLowerCase();
+        if (!seen.has(k)) { seen.add(k); mentions.push(k); }
+      }
+      const refs = [...h.matchAll(/data-action="jump-ref" data-ref-id="(\d+)"/g)].map(m => Number(m[1]));
+      return { mentions, refs };
+    };
+    assert.deepEqual(extractFromHtml('请＠SampleAgent，核对＃42。'), { mentions: ['sampleagent'], refs: [42] });
+    assert.deepEqual(extractFromHtml('\\@all \\＠sampleagent \\＃42'), { mentions: [], refs: [] });
+    assert.deepEqual(extractFromHtml('\\\\@sampleagent \\\\#42'), { mentions: ['sampleagent'], refs: [42] });
+    assert.deepEqual(extractFromHtml('@ivy-dev- @all-'), { mentions: ['ivy-dev-', 'all-'], refs: [] });
+    assert.deepEqual(extractFromHtml('npm install @sampleagent/ui /users/@sampleagent docs/#42 foo#42 C#8 &#42;'), { mentions: [], refs: [] });
+    assert.deepEqual(extractFromHtml('@sampleagent#42#8 #1@ivy.dev @codex@owner'), { mentions: ['sampleagent', 'ivy.dev', 'codex', 'owner'], refs: [42, 8, 1] });
+    assert.deepEqual(extractFromHtml('[@sampleagent #42](https://piin.dev/a/#8)'), { mentions: ['sampleagent'], refs: [] });
+    assert.deepEqual(extractFromHtml('<https://example.org/@all#42>，HTTPS://example.org/@all#8 @sampleagent'), { mentions: ['sampleagent'], refs: [] });
+    assert.deepEqual(extractFromHtml('#42abc #0 #01 #9007199254740992'), { mentions: [], refs: [] });
+  }
+
+  console.log('ALL MARKDOWN PARSER TESTS PASSED (14 suites)');
 }
 
 main().catch((err) => {

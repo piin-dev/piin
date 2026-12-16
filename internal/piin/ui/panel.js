@@ -7,7 +7,7 @@ import {
 } from './state.js';
 import { esc, renderAvatarHTML, boardTime, formatFullTime, formatLastSeen, copyText, renderMarkdown, setHTMLIfChanged } from './markdown.js';
 import { applyRoomDetail } from './store.js';
-import { resolveRoomMsgRef, hideRefPreview } from './timeline.js';
+import { getRoomMarkdownOpts, hideRefPreview } from './timeline.js';
 import { confirmDialog, openClearRoomDialog, openCloseRoomDialog, reopenRoom } from './dialogs.js';
 
 let hooks = {};
@@ -130,7 +130,7 @@ export function renderRoomPanel() {
   $('boardEditView').hidden = !state.boardEditing;
   if (!state.boardEditing) {
     $('boardReadView').innerHTML = hasNote
-      ? `<div class="md">${renderMarkdown(d.board, { resolveMsgRef: resolveRoomMsgRef })}</div>`
+      ? `<div class="md">${renderMarkdown(d.board, getRoomMarkdownOpts())}</div>`
       : '';
   }
   renderRoomMembers();
@@ -251,6 +251,13 @@ function wirePanel() {
   $('forceSaveBoardBtn').addEventListener('click', () => saveBoard(state.roomDetail.board_rev));
 
   $('boardReadView').addEventListener('click', async (e) => {
+    const roomBtn = e.target.closest('button.room-ref[data-room]');
+    if (roomBtn) {
+      hideRefPreview();
+      closeSheet(false);
+      await hooks.selectRoom?.(roomBtn.dataset.room);
+      return;
+    }
     const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
     if (refBtn && state.currentRoom) {
       hideRefPreview();

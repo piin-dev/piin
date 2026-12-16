@@ -76,7 +76,33 @@ export function resolveRoomMsgRef(id) {
   return null;
 }
 
-const mdRenderOpts = { resolveMsgRef: resolveRoomMsgRef };
+export function resolveRoomRef(slug) {
+  if (!slug) return null;
+  const r = (state.rooms || []).find(x => x.name === slug);
+  if (!r) return null;
+  const label = formatRoomLabel(r.name, r.project || '');
+  return { name: r.name, title: r.topic ? `${label} · ${r.topic}` : label };
+}
+
+function getKnownMentionSet() {
+  const members = state.roomMembers || [];
+  if (members.length === 0) return null;
+  const set = new Set(['all']);
+  for (const m of members) if (m.name) set.add(m.name.toLowerCase());
+  for (const m of (state.messages || [])) if (m.author) set.add(m.author.toLowerCase());
+  if (state.roomDetail?.lead_agent) set.add(state.roomDetail.lead_agent.toLowerCase());
+  if (state.me?.name) set.add(state.me.name.toLowerCase());
+  return set;
+}
+
+export function getRoomMarkdownOpts(extra = null) {
+  const base = {
+    resolveMsgRef: resolveRoomMsgRef,
+    resolveRoomRef,
+    knownMentions: getKnownMentionSet()
+  };
+  return extra ? { ...base, ...extra } : base;
+}
 
 export function hideRefPreview() {
   activeRefTarget = null;
@@ -498,15 +524,14 @@ export function renderMessageHTML(m, prev, animate) {
 
   const files = m.attachments || [];
   const placed = new Set();
-  const options = files.length ? {
-    ...mdRenderOpts,
+  const options = files.length ? getRoomMarkdownOpts({
     inlineImage(index) {
       const file = files[index];
       if (!file?.is_image || file.expired || placed.has(file.id)) return '';
       placed.add(file.id);
       return renderImage(file);
     }
-  } : mdRenderOpts;
+  }) : getRoomMarkdownOpts();
 
   const editedHTML = m.edited_at
     ? `<span class="msg-edited" title="${esc(formatFullTime(m.edited_at))}">${english ? '(edited)' : '(已编辑)'}</span>`
@@ -866,6 +891,11 @@ function wireTimeline() {
     'ref-msg': (btn) => {
       const id = Number(btn.dataset.id);
       if (id) hooks.insertMsgRef?.(id);
+    },
+    'jump-room': async (btn) => {
+      hideRefPreview();
+      const target = btn.dataset.room;
+      if (target) await hooks.selectRoom?.(target);
     },
     'jump-ref': async (btn) => {
       hideRefPreview();
