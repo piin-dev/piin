@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -350,28 +351,44 @@ func TestRESTFilesCSPHeadersAndSSE(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || xfo != "DENY" {
 		t.Fatalf("missing strict CSP/XFO headers: csp=%q xfo=%q", csp, xfo)
 	}
-	for _, asset := range []struct{ path, wantCT string }{
-		{"/assets/app.css", "text/css"},
-		{"/assets/tokens.css", "text/css"},
-		{"/assets/app.js", "text/javascript"},
-		{"/assets/join.js", "text/javascript"},
-		{"/assets/state.js", "text/javascript"},
-		{"/assets/store.js", "text/javascript"},
-		{"/assets/markdown.js", "text/javascript"},
-		{"/assets/dialogs.js", "text/javascript"},
-		{"/assets/nav.js", "text/javascript"},
-		{"/assets/overview.js", "text/javascript"},
-		{"/assets/panel.js", "text/javascript"},
-		{"/assets/timeline.js", "text/javascript"},
-		{"/assets/composer.js", "text/javascript"},
-		{"/assets/admin.js", "text/javascript"},
-		{"/assets/sync.js", "text/javascript"},
-	} {
-		aResp, err := http.Get(srv.URL + asset.path)
-		if err != nil || aResp.StatusCode != http.StatusOK || !strings.Contains(aResp.Header.Get("Content-Type"), asset.wantCT) {
-			t.Fatalf("asset %s failed: err=%v resp=%v", asset.path, err, aResp)
+	uiEntries, err := fs.ReadDir(embeddedUIFS, "ui")
+	if err != nil {
+		t.Fatalf("read embedded ui dir: %v", err)
+	}
+	checkedAssets := 0
+	for _, entry := range uiEntries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == "index.html" {
+			aResp, err := http.Get(srv.URL + "/assets/index.html")
+			if err != nil || aResp.StatusCode != http.StatusNotFound {
+				t.Fatalf("expected 404 for /assets/index.html, got err=%v resp=%v", err, aResp)
+			}
+			_ = aResp.Body.Close()
+			continue
+		}
+		var wantCT string
+		switch filepath.Ext(name) {
+		case ".css":
+			wantCT = "text/css"
+		case ".js":
+			wantCT = "text/javascript"
+		default:
+			continue
+		}
+		aResp, err := http.Get(srv.URL + "/assets/" + name)
+		if err != nil || aResp.StatusCode != http.StatusOK ||
+			!strings.Contains(aResp.Header.Get("Content-Type"), wantCT) ||
+			aResp.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatalf("asset /assets/%s failed: err=%v status=%v ct=%q cc=%q", name, err, aResp.StatusCode, aResp.Header.Get("Content-Type"), aResp.Header.Get("Cache-Control"))
 		}
 		_ = aResp.Body.Close()
+		checkedAssets++
+	}
+	if checkedAssets < 18 {
+		t.Fatalf("expected at least 18 embedded JS/CSS assets, checked %d", checkedAssets)
 	}
 
 	// 2. Unauthenticated /api/rooms must return 401.

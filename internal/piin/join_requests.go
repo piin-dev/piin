@@ -1219,20 +1219,22 @@ func (a *api) handleAdminListJoinRequests(w http.ResponseWriter, _ *http.Request
 	writeJSON(w, http.StatusOK, a.adminJoinRequestsSnapshot())
 }
 
+type adminApproveJoinReq struct {
+	Mode            string   `json:"mode"`
+	Name            string   `json:"name"`
+	Role            string   `json:"role"`
+	Rooms           []string `json:"rooms"`
+	Perms           []string `json:"perms"`
+	DefaultRoom     string   `json:"default_room"`
+	CreateRoom      bool     `json:"create_room"`
+	ConfirmAdmin    bool     `json:"confirm_admin"`
+	ReplaceExisting bool     `json:"replace_existing"`
+}
+
 // POST /api/admin/join-requests/{id}/approve (admin-only; explicit mode "existing" | "new", never replaces old devices)
 func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Request, admin *Principal) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	var req struct {
-		Mode            string   `json:"mode"`
-		Name            string   `json:"name"`
-		Role            string   `json:"role"`
-		Rooms           []string `json:"rooms"`
-		Perms           []string `json:"perms"`
-		DefaultRoom     string   `json:"default_room"`
-		CreateRoom      bool     `json:"create_room"`
-		ConfirmAdmin    bool     `json:"confirm_admin"`
-		ReplaceExisting bool     `json:"replace_existing"`
-	}
+	var req adminApproveJoinReq
 	if err := decodeJSONBody(r, &req, 16*1024); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1282,135 +1284,192 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 	}
 
 	if mode == "existing" {
-		if strings.TrimSpace(req.Role) != "" || len(req.Rooms) > 0 || len(req.Perms) > 0 || req.CreateRoom {
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": `mode "existing" inherits the selected member's role and access; do not pass role, rooms, perms, or create_room`,
-				"code":  "disallowed_field",
-			})
-			return
-		}
-		name := strings.ToLower(strings.TrimSpace(req.Name))
-		if name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": `name is required for mode "existing"`,
-				"code":  "invalid_input",
-			})
-			return
-		}
-		member, ok := existing[name]
-		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{
-				"error": fmt.Sprintf("member %q not found", name),
-				"code":  "member_not_found",
-			})
-			return
-		}
-		if member.HasPerm(PermAdmin) && !req.ConfirmAdmin {
-			writeJSON(w, http.StatusConflict, map[string]string{
-				"error": fmt.Sprintf("approving a device for admin member %q requires confirm_admin: true", name),
-				"code":  "admin_confirmation_required",
-			})
-			return
-		}
-
-		// Use the exact same active, non-archived, read-permitted room set as GET /api/admin/tokens.
-		activeRooms, err := a.store.ActiveRoomNames()
-		if err != nil {
-			handleStoreError(w, err)
-			return
-		}
-		accessible := AccessibleActiveRooms(member.Principal, activeRooms)
-		if defaultRoom != "" {
-			if !a.store.RoomExists(defaultRoom) {
-				writeJSON(w, http.StatusBadRequest, map[string]any{
-					"error": fmt.Sprintf("room %q does not exist", defaultRoom),
-					"code":  "room_not_found",
-					"room":  defaultRoom,
-				})
-				return
-			}
-			if !slices.Contains(accessible, defaultRoom) {
-				writeJSON(w, http.StatusBadRequest, map[string]any{
-					"error": fmt.Sprintf("member %q cannot access active room %q (missing read permission or room is archived)", name, defaultRoom),
-					"code":  "room_not_accessible",
-					"room":  defaultRoom,
-				})
-				return
-			}
-		} else {
-			if len(accessible) == 0 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{
-					"error": fmt.Sprintf("member %q has no readable active rooms; grant an active room before approving a device", name),
-					"code":  "room_not_accessible",
-				})
-				return
-			}
-			if recSnap.requestedRoom != "" && slices.Contains(accessible, recSnap.requestedRoom) {
-				defaultRoom = recSnap.requestedRoom
-			} else {
-				for _, rn := range accessible {
-					if IsMainRoom(rn) {
-						defaultRoom = rn
-						break
-					}
-				}
-				if defaultRoom == "" {
-					defaultRoom = accessible[0]
-				}
-			}
-		}
-
-		// Re-verify member's permissions and read access to chosenRoom atomically inside the
-		// single-writer tokens.json transaction to eliminate TOCTOU races during approval.
-		chosenRoom := defaultRoom
-		expectedRole := member.Role
-		expectedRooms := slices.Clone(member.Rooms)
-		expectedPerms := slices.Clone(member.Perms)
-		principal, devSummary, rawTok, err := a.auth.AddDeviceToken(name, recSnap.deviceName, func(current Principal) error {
-			if current.HasPerm(PermAdmin) && !req.ConfirmAdmin {
-				return fmt.Errorf("%w: approving a device for admin member %q requires confirm_admin: true", ErrAdminConfirmRequired, name)
-			}
-			if current.Role != expectedRole || !slices.Equal(current.Rooms, expectedRooms) || !slices.Equal(current.Perms, expectedPerms) {
-				return fmt.Errorf("%w: member %q permissions changed during approval; review and retry", ErrMemberChanged, name)
-			}
-			if !current.HasRoomPerm(chosenRoom, PermRead) {
-				return fmt.Errorf("%w: member %q no longer has read access to %q", ErrRoomNotAccessible, name, chosenRoom)
-			}
-			return nil
-		})
-		if err != nil {
-			switch {
-			case errors.Is(err, ErrAdminConfirmRequired):
-				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "admin_confirmation_required"})
-			case errors.Is(err, ErrMemberChanged):
-				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "member_changed"})
-			case errors.Is(err, ErrRoomNotAccessible):
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "room_not_accessible", "room": chosenRoom})
-			case errors.Is(err, ErrDeviceLimit):
-				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "device_limit_reached"})
-			case errors.Is(err, ErrNotFound):
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "member_not_found"})
-			default:
-				handleStoreError(w, err)
-			}
-			return
-		}
-
-		snap, err := a.joinBroker.completeApprove(id, "existing", admin.Name, principal, devSummary.ID, rawTok, defaultRoom)
-		if err != nil {
-			handleStoreError(w, err)
-			return
-		}
-		approved = true
-		view := a.buildAdminJoinView(snap, nil, nil)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"request": view,
-		})
+		approved = a.approveJoinExisting(w, id, recSnap, admin, req, existing, defaultRoom)
 		return
 	}
+	approved = a.approveJoinNew(w, id, recSnap, admin, req, existing, defaultRoom)
+}
 
-	// mode == "new": create a brand-new member whose first credential is this approved device (no manual primary token).
+func (a *api) approveJoinExisting(
+	w http.ResponseWriter,
+	id string,
+	recSnap joinRecordSnapshot,
+	admin *Principal,
+	req adminApproveJoinReq,
+	existing map[string]AdminTokenView,
+	defaultRoom string,
+) bool {
+	if strings.TrimSpace(req.Role) != "" || len(req.Rooms) > 0 || len(req.Perms) > 0 || req.CreateRoom {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": `mode "existing" inherits the selected member's role and access; do not pass role, rooms, perms, or create_room`,
+			"code":  "disallowed_field",
+		})
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(req.Name))
+	if name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": `name is required for mode "existing"`,
+			"code":  "invalid_input",
+		})
+		return false
+	}
+	member, ok := existing[name]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": fmt.Sprintf("member %q not found", name),
+			"code":  "member_not_found",
+		})
+		return false
+	}
+	if member.HasPerm(PermAdmin) && !req.ConfirmAdmin {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": fmt.Sprintf("approving a device for admin member %q requires confirm_admin: true", name),
+			"code":  "admin_confirmation_required",
+		})
+		return false
+	}
+
+	// Use the exact same active, non-archived, read-permitted room set as GET /api/admin/tokens.
+	activeRooms, err := a.store.ActiveRoomNames()
+	if err != nil {
+		handleStoreError(w, err)
+		return false
+	}
+	accessible := AccessibleActiveRooms(member.Principal, activeRooms)
+	if defaultRoom != "" {
+		if !a.store.RoomExists(defaultRoom) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": fmt.Sprintf("room %q does not exist", defaultRoom),
+				"code":  "room_not_found",
+				"room":  defaultRoom,
+			})
+			return false
+		}
+		if !slices.Contains(accessible, defaultRoom) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": fmt.Sprintf("member %q cannot access active room %q (missing read permission or room is archived)", name, defaultRoom),
+				"code":  "room_not_accessible",
+				"room":  defaultRoom,
+			})
+			return false
+		}
+	} else {
+		if len(accessible) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("member %q has no readable active rooms; grant an active room before approving a device", name),
+				"code":  "room_not_accessible",
+			})
+			return false
+		}
+		if recSnap.requestedRoom != "" && slices.Contains(accessible, recSnap.requestedRoom) {
+			defaultRoom = recSnap.requestedRoom
+		} else {
+			for _, rn := range accessible {
+				if IsMainRoom(rn) {
+					defaultRoom = rn
+					break
+				}
+			}
+			if defaultRoom == "" {
+				defaultRoom = accessible[0]
+			}
+		}
+	}
+
+	// Re-verify member's permissions and read access to chosenRoom atomically inside the
+	// single-writer tokens.json transaction to eliminate TOCTOU races during approval.
+	chosenRoom := defaultRoom
+	expectedRole := member.Role
+	expectedRooms := slices.Clone(member.Rooms)
+	expectedPerms := slices.Clone(member.Perms)
+	principal, devSummary, rawTok, err := a.auth.AddDeviceToken(name, recSnap.deviceName, func(current Principal) error {
+		if current.HasPerm(PermAdmin) && !req.ConfirmAdmin {
+			return fmt.Errorf("%w: approving a device for admin member %q requires confirm_admin: true", ErrAdminConfirmRequired, name)
+		}
+		if current.Role != expectedRole || !slices.Equal(current.Rooms, expectedRooms) || !slices.Equal(current.Perms, expectedPerms) {
+			return fmt.Errorf("%w: member %q permissions changed during approval; review and retry", ErrMemberChanged, name)
+		}
+		if !current.HasRoomPerm(chosenRoom, PermRead) {
+			return fmt.Errorf("%w: member %q no longer has read access to %q", ErrRoomNotAccessible, name, chosenRoom)
+		}
+		return nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrAdminConfirmRequired):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "admin_confirmation_required"})
+		case errors.Is(err, ErrMemberChanged):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "member_changed"})
+		case errors.Is(err, ErrRoomNotAccessible):
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "room_not_accessible", "room": chosenRoom})
+		case errors.Is(err, ErrDeviceLimit):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "device_limit_reached"})
+		case errors.Is(err, ErrNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "member_not_found"})
+		default:
+			handleStoreError(w, err)
+		}
+		return false
+	}
+
+	snap, err := a.joinBroker.completeApprove(id, "existing", admin.Name, principal, devSummary.ID, rawTok, defaultRoom)
+	if err != nil {
+		handleStoreError(w, err)
+		return false
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"request": a.buildAdminJoinView(snap, nil, nil),
+	})
+	return true
+}
+
+func normalizeNewJoinGrants(rooms, perms []string) ([]string, []string, string) {
+	if len(rooms) == 0 {
+		return nil, nil, "rooms cannot be empty"
+	}
+	cleanRooms := make([]string, 0, len(rooms))
+	for _, entry := range rooms {
+		pat, readOnly, ok := ParseRoomGrant(entry)
+		if !ok {
+			return nil, nil, fmt.Sprintf("invalid room grant %q", entry)
+		}
+		norm := pat
+		if readOnly {
+			norm = pat + ":" + PermRead
+		}
+		if !slices.Contains(cleanRooms, norm) {
+			cleanRooms = append(cleanRooms, norm)
+		}
+	}
+
+	if len(perms) == 0 {
+		return cleanRooms, []string{PermRead, PermPost, PermBoard}, ""
+	}
+	cleanPerms := make([]string, 0, len(perms))
+	for _, perm := range perms {
+		perm = strings.ToLower(strings.TrimSpace(perm))
+		if !ValidPerm(perm) {
+			return nil, nil, fmt.Sprintf("unknown perm %q (expected read|post|board|admin)", perm)
+		}
+		if !slices.Contains(cleanPerms, perm) {
+			cleanPerms = append(cleanPerms, perm)
+		}
+	}
+	return cleanRooms, cleanPerms, ""
+}
+
+// approveJoinNew creates a brand-new member whose first credential is this approved device (no manual primary token).
+func (a *api) approveJoinNew(
+	w http.ResponseWriter,
+	id string,
+	recSnap joinRecordSnapshot,
+	admin *Principal,
+	req adminApproveJoinReq,
+	existing map[string]AdminTokenView,
+	defaultRoom string,
+) bool {
 	name := strings.ToLower(strings.TrimSpace(req.Name))
 	if name == "" {
 		name = recSnap.requestedName
@@ -1420,7 +1479,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 			"error": fmt.Sprintf("invalid principal name %q (use lowercase letters, digits, -, _, .)", name),
 			"code":  "invalid_input",
 		})
-		return
+		return false
 	}
 
 	role := strings.ToLower(strings.TrimSpace(req.Role))
@@ -1432,54 +1491,16 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 			"error": fmt.Sprintf("invalid role %q (expected agent | human)", role),
 			"code":  "invalid_input",
 		})
-		return
+		return false
 	}
 
-	if len(req.Rooms) == 0 {
+	cleanRooms, cleanPerms, grantErr := normalizeNewJoinGrants(req.Rooms, req.Perms)
+	if grantErr != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "rooms cannot be empty",
+			"error": grantErr,
 			"code":  "invalid_input",
 		})
-		return
-	}
-	cleanRooms := make([]string, 0, len(req.Rooms))
-	for _, entry := range req.Rooms {
-		pat, readOnly, ok := ParseRoomGrant(entry)
-		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": fmt.Sprintf("invalid room grant %q", entry),
-				"code":  "invalid_input",
-			})
-			return
-		}
-		norm := pat
-		if readOnly {
-			norm = pat + ":" + PermRead
-		}
-		if !slices.Contains(cleanRooms, norm) {
-			cleanRooms = append(cleanRooms, norm)
-		}
-	}
-
-	cleanPerms := req.Perms
-	if len(cleanPerms) == 0 {
-		cleanPerms = []string{PermRead, PermPost, PermBoard}
-	} else {
-		normPerms := make([]string, 0, len(cleanPerms))
-		for _, perm := range cleanPerms {
-			perm = strings.ToLower(strings.TrimSpace(perm))
-			if !ValidPerm(perm) {
-				writeJSON(w, http.StatusBadRequest, map[string]string{
-					"error": fmt.Sprintf("unknown perm %q (expected read|post|board|admin)", perm),
-					"code":  "invalid_input",
-				})
-				return
-			}
-			if !slices.Contains(normPerms, perm) {
-				normPerms = append(normPerms, perm)
-			}
-		}
-		cleanPerms = normPerms
+		return false
 	}
 
 	if slices.Contains(cleanPerms, PermAdmin) && !req.ConfirmAdmin {
@@ -1487,7 +1508,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 			"error": fmt.Sprintf("creating admin member %q via device approval requires confirm_admin: true", name),
 			"code":  "admin_confirmation_required",
 		})
-		return
+		return false
 	}
 
 	if _, conflict := existing[name]; conflict {
@@ -1496,7 +1517,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 			"code":           "name_conflict",
 			"suggested_name": suggestAvailablePrincipalName(name, existing),
 		})
-		return
+		return false
 	}
 
 	if defaultRoom != "" && !RoomMatchesPatterns(cleanRooms, defaultRoom) {
@@ -1505,7 +1526,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 			"code":  "room_not_accessible",
 			"room":  defaultRoom,
 		})
-		return
+		return false
 	}
 
 	var roomsToCreate []string
@@ -1522,7 +1543,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 				"code":  "room_not_found",
 				"room":  defaultRoom,
 			})
-			return
+			return false
 		}
 		addCreate(defaultRoom)
 	}
@@ -1554,7 +1575,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 						"code":  "room_not_found",
 						"room":  pat,
 					})
-					return
+					return false
 				}
 				addCreate(pat)
 			}
@@ -1576,7 +1597,7 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 						"error": "no existing room matches the granted rooms; choose an existing room or pass default_room with create_room: true",
 						"code":  "room_not_found",
 					})
-					return
+					return false
 				}
 				if firstProjectWildcard != "" {
 					cand := firstProjectWildcard + "/" + MainRoomSlug
@@ -1592,35 +1613,33 @@ func (a *api) handleAdminApproveJoinRequest(w http.ResponseWriter, r *http.Reque
 	for _, roomName := range roomsToCreate {
 		if !admin.HasRoomPerm(roomName, PermAdmin) && !admin.HasRoomPerm(roomName, PermBoard) && !admin.HasRoomPerm(roomName, PermPost) {
 			writeJSONError(w, http.StatusForbidden, fmt.Sprintf("admin cannot create room %q", roomName))
-			return
+			return false
 		}
 	}
 
 	principal, devSummary, rawTok, err := a.auth.CreateDeviceOnlyMember(name, role, cleanRooms, cleanPerms, recSnap.deviceName)
 	if err != nil {
 		handleStoreError(w, err)
-		return
+		return false
 	}
 
 	for _, roomName := range roomsToCreate {
 		if _, _, err := a.store.CreateRoom(admin, RoomUpsertInput{Name: roomName}); err != nil {
 			handleStoreError(w, err)
-			return
+			return false
 		}
 	}
 
 	snap, err := a.joinBroker.completeApprove(id, "new", admin.Name, principal, devSummary.ID, rawTok, defaultRoom)
 	if err != nil {
 		handleStoreError(w, err)
-		return
+		return false
 	}
-	approved = true
-
-	view := a.buildAdminJoinView(snap, nil, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"request": view,
+		"request": a.buildAdminJoinView(snap, nil, nil),
 	})
+	return true
 }
 
 // POST /api/admin/join-requests/{id}/deny (admin-only; wakes waiting device immediately)
