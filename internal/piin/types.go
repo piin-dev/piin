@@ -23,7 +23,7 @@ const (
 )
 
 // ServerVersion is overridden at release build time via -ldflags -X; keep the default synced with the latest release.
-var ServerVersion = "0.11.1"
+var ServerVersion = "0.12.0"
 
 const (
 	MaxMessageBytes         = 32 * 1024
