@@ -1,4 +1,4 @@
-import { english } from './language.js';
+import { english, sessionExpired } from './language.js';
 // Shared client state, canonical <project>/<room> helpers, capability checks, join-prompt builder, and API client.
 
 export const $ = (id) => document.getElementById(id);
@@ -13,9 +13,9 @@ export const DEFAULT_PROJECT_NAME = 'BoA';
 export const DEFAULT_LOBBY_ROOM = 'boa/main';
 
 export const AUTONOMY_INFO = {
-  'autonomous':   { label: english ? 'Autonomous' : '自主处理', desc: english ? 'Agents decide routine matters.' : '助手自行推进，遇到分歧或不可逆操作时再询问。' },
-  'ask-on-major': { label: english ? 'Ask on major changes' : '大事问我', desc: english ? 'Ask before changing scope or architecture.' : '日常工作自行处理，变更范围或架构时先确认。' },
-  'hands-on':     { label: english ? 'Hands-on' : '逐步确认', desc: english ? 'Check in after each step.' : '每完成一步都同步进度，重要改动先确认。' }
+  'autonomous':   { label: english ? 'Autonomous' : '自主处理', desc: english ? 'Agents work independently and ask before irreversible actions.' : '助手自行推进，遇到分歧或不可逆操作时再询问。' },
+  'ask-on-major': { label: english ? 'Ask first' : '大事问我', desc: english ? 'Ask before changing scope or architecture.' : '日常工作自行处理，变更范围或架构时先确认。' },
+  'hands-on':     { label: english ? 'Hands-on' : '逐步确认', desc: english ? 'Check in at each step and confirm important changes.' : '每完成一步都同步进度，重要改动先确认。' }
 };
 
 export function projectSlug(name) {
@@ -122,6 +122,7 @@ export const state = {
   qsIdx: 0,
   qsSearchHits: [],
   qsSearchBusy: false,
+  qsSearchFailed: false,
   updateInfo: null,
   onUnauthorized: null
 };
@@ -160,14 +161,30 @@ export function buildJoinPrompt(options = {}) {
       : `请在当前项目目录运行 ${cmd}，把审批链接和核对码发给我。获批后读取 ${room} 的消息和白板。`;
   }
   const alias = options.handle ? ' --as ' + options.handle : '';
-  if (english) return `In the linked project directory, run piin guide, piin whoami${alias}, piin rooms${alias}, and piin read ${room}${alias}. Use piin wait${alias} for new messages. Read the relevant room before replying and resume waiting while collaboration is active. If the directory is unbound, ask me to join from my terminal.`;
+  if (english) return `In the linked project directory, run piin guide, piin whoami${alias}, piin rooms${alias}, and piin read ${room}${alias}. Read the relevant room before replying. Use piin wait${alias} only when no watcher is already listening. If the directory is unbound, ask me to join from my terminal.`;
   return `请在已绑定的项目目录中协作。先运行 piin guide，使用 piin whoami${alias} 和 piin rooms${alias} 核对身份和房间，再执行 piin read ${room}${alias} 阅读白板和未读消息。\n` +
-    `需要等消息时运行 piin wait${alias}，收到后先读对应房间再处理，协作期间回复后继续等待。如果尚未绑定，请提醒我在终端完成绑定，不要索取令牌。`;
+    `收到提醒后先读对应房间再处理。没有后台监听时，运行 piin wait${alias} 等待消息。如果尚未绑定，请提醒我在终端完成绑定，不要索取令牌。`;
 }
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const isCoarsePointer = () => matchMedia('(pointer: coarse)').matches;
-export const isDesktop3Pane = () => window.innerWidth >= 1080;
+// CSS owns both drawer breakpoints, including fractional viewport widths.
+export const isDrawer = el => getComputedStyle(el).position === 'fixed';
+export const isDesktop3Pane = () => !isDrawer($('roomPanel'));
+
+// Measure the actual localized menu. Flip only when the other side fits better.
+export function positionOverlay(pop, anchor, { above = false, end = false } = {}) {
+  const gap = parseFloat(getComputedStyle(pop).getPropertyValue('--overlay-gap'));
+  const r = anchor.getBoundingClientRect();
+  const x = end ? r.right - pop.offsetWidth : r.left;
+  const up = r.top - gap;
+  const height = document.body.clientHeight;
+  const down = height - r.bottom - gap;
+  const h = pop.offsetHeight;
+  const preferUp = above ? up >= h + gap || up > down : down < h + gap && up > down;
+  pop.style.left = Math.max(gap, Math.min(innerWidth - pop.offsetWidth - gap, x)) + 'px';
+  pop.style.top = Math.max(gap, Math.min(height - h - gap, preferUp ? up - h : r.bottom + gap)) + 'px';
+}
 
 let toastTimer = null;
 export function toast(msg, durationMs = 2800) {
@@ -189,6 +206,7 @@ export function syncThemeUI() {
   const isDark = stored === 'dark' || (!stored && matchMedia('(prefers-color-scheme: dark)').matches);
   const btn = $('themeBtn');
   if (btn) btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${isDark ? 'sun' : 'moon'}"/></svg>`;
+  $('meMenuPopover').querySelector('[data-me-act="theme"] use').setAttribute('href', isDark ? '#i-sun' : '#i-moon');
   const label = $('meThemeLabel');
   if (label) label.textContent = isDark ? (english ? 'Light mode' : '切换为浅色主题') : (english ? 'Dark mode' : '切换为深色主题');
 }
@@ -206,10 +224,10 @@ export async function api(path, opts = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (_) { data = { error: text }; }
   if (!res.ok) {
-    if (res.status === 401 && !opts.skipAuthRedirect) {
+    if (res.status === 401 && !opts.skipAuthRedirect && tok === state.token) {
       localStorage.removeItem(TOKEN_KEY);
       state.token = '';
-      if (state.onUnauthorized) state.onUnauthorized('会话已失效，请重新输入 Token。');
+      if (state.onUnauthorized) state.onUnauthorized(sessionExpired);
     }
     const err = new Error(data?.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -225,7 +243,7 @@ export function fetchThumb(fileId) {
     const res = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
       headers: { Authorization: 'Bearer ' + state.token }
     });
-    if (!res.ok) throw new Error('图片加载失败');
+    if (!res.ok) throw new Error(english ? 'Could not load image' : '图片加载失败');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     return { url, blob };
@@ -242,7 +260,7 @@ export async function fetchRawBlob(fileId, signal) {
     signal,
     headers: { Authorization: 'Bearer ' + state.token }
   });
-  if (!res.ok) throw new Error('文件下载失败');
+  if (!res.ok) throw new Error(english ? 'Could not download file' : '文件下载失败');
   return await res.blob();
 }
 
@@ -272,9 +290,10 @@ export function openSheet(el, opener) {
   el.classList.add('sheet-open');
   $('sheetScrim').classList.add('open');
   $('stage').inert = true;
+  $('navRail').inert = el !== $('navRail');
   if (opener) opener.setAttribute('aria-expanded', 'true');
-  const first = el.querySelector('button, input, textarea, [href], summary');
-  if (first) first.focus();
+  const first = el === $('roomPanel') ? $('closePanelBtn') : $('overviewBtn');
+  first.focus({preventScroll:true});
 }
 
 export function closeSheet(restoreFocus = true) {
@@ -282,6 +301,7 @@ export function closeSheet(restoreFocus = true) {
   state.activeSheet.classList.remove('sheet-open');
   $('sheetScrim').classList.remove('open');
   $('stage').inert = false;
+  $('navRail').inert = false;
   if (state.sheetOpener) {
     state.sheetOpener.setAttribute('aria-expanded', 'false');
     if (restoreFocus && typeof state.sheetOpener.focus === 'function') state.sheetOpener.focus();

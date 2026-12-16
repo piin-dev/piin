@@ -114,6 +114,9 @@ When modifying `internal/piin/ui/` or `site/`, also inspect the rendered result
 in a real browser across desktop (light & dark) and mobile (`390px`) with zero
 console or CSP errors.
 
+The [browser regression guide](./docs/ui-testing.md) explains how to run
+`scripts/check-ui.cjs` against a local build.
+
 ## Skills
 
 Read an applicable skill completely before using it, and reuse that

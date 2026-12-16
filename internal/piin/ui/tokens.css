@@ -9,6 +9,8 @@
   --space-8: 32px;
   --pair-gap: 6px;
 
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --fs-micro: 11px;
   --fs-meta: 12px;
   --fs-small: 13px;
@@ -16,6 +18,7 @@
   --fs-body: 15px;
   --fs-title: 16px;
   --fs-heading: 20px;
+  --fs-display: 24px;
   --weight-normal: 400;
   --weight-medium: 500;
   --weight-strong: 600;
@@ -27,6 +30,7 @@
   --stroke: 1.5;
   --focus-ring: 2px;
   --indicator: 3px;
+  --r-small: 6px;
   --r-ctl: 8px;
   --r-card: 12px;
   --r-dlg: 16px;
@@ -45,10 +49,11 @@
   --room-inset: clamp(16px, 2.4vw, 36px);
   --dialog-inset: var(--space-5);
   --avatar: 28px;
+  --avatar-sm: 20px;
   --rail-width: 232px;
 }
 
-@media (max-width: 899px) {
+@media (width < 900px) {
   :root { --room-inset: var(--space-3); }
 }
 @media (pointer: coarse), (max-width: 680px) {

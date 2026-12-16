@@ -200,7 +200,7 @@ export function renderMarkdown(raw, opts = null) {
 
   src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
     const idx = blocks.length;
-    blocks.push(`<pre><button type="button" class="code-copy-btn" data-copy-code="1">${icon('copy', 'i-sm')}<span>复制</span></button><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+    blocks.push(`<pre><button type="button" class="code-copy-btn" data-copy-code="1">${icon('copy', 'i-sm')}<span>${english ? 'Copy' : '复制'}</span></button><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
     return `\u0000CODE${idx}\u0000`;
   });
 
@@ -297,10 +297,11 @@ function renderInlineNoLinks(s, opts = null) {
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})/g, '$1<span class="mention">@$2</span>');
+  s = s.replace(/(^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,63})(?![a-zA-Z0-9._-])/g, '$1<span class="mention">@$2</span>');
   if (opts?.resolveMsgRef) {
-    s = s.replace(/(^|[^a-zA-Z0-9_/&])#([1-9][0-9]{0,6})(?![a-zA-Z0-9_])/g, (full, pre, numStr) => {
+    s = s.replace(/(^|[^a-zA-Z0-9_/&])#([1-9][0-9]*)(?![a-zA-Z0-9_])/g, (full, pre, numStr) => {
       const id = Number(numStr);
+      if (!Number.isSafeInteger(id)) return full;
       const ref = opts.resolveMsgRef(id);
       if (!ref) return full;
       const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';

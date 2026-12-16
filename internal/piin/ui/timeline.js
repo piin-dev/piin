@@ -4,7 +4,7 @@ import { english } from './language.js';
 
 import {
   $, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps,
-  splitRoom, roomApi, formatRoomLabel, prefersReducedMotion, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
+  splitRoom, roomApi, formatRoomLabel, prefersReducedMotion, positionOverlay, api, toast, fetchThumb, fetchRawBlob, triggerDownloadBlob
 } from './state.js';
 import {
   esc, icon, stripMd, renderAvatarHTML, formatSize, formatTime, formatFullTime,
@@ -65,7 +65,9 @@ function showRefPreview(btn) {
   activeRefTarget = btn;
   if (ref.loaded && ref.msg) {
     const m = ref.msg;
-    const excerpt = stripMd(m.body) || (m.attachments?.length ? `[${m.attachments.length} 个附件]` : '（无正文）');
+    const excerpt = stripMd(m.body) || (m.attachments?.length
+      ? (english ? `Files attached · ${m.attachments.length}` : `${m.attachments.length} 个附件`)
+      : (english ? 'No text' : '无正文'));
     pop.innerHTML = `
       <div class="ref-preview-head">
         ${renderAvatarHTML(m.author, m.author_role || '', 'avatar-sm')}
@@ -77,19 +79,13 @@ function showRefPreview(btn) {
   } else {
     pop.innerHTML = `
       <div class="ref-preview-head">
-        <strong>历史消息 #${id}</strong>
+        <strong>${english ? 'Earlier message' : '历史消息'} #${id}</strong>
       </div>
-      <div class="ref-preview-body">点击向前翻页并定位到 #${id}</div>
+      <div class="ref-preview-body">${english ? `Load older messages to find #${id}` : `加载更早消息并定位到 #${id}`}</div>
     `;
   }
   pop.hidden = false;
-  const r = btn.getBoundingClientRect();
-  const pw = pop.offsetWidth || 300;
-  const ph = pop.offsetHeight || 78;
-  const left = Math.max(10, Math.min(window.innerWidth - pw - 10, r.left));
-  const top = (r.top - ph - 8 >= 10) ? (r.top - ph - 8) : Math.min(window.innerHeight - ph - 10, r.bottom + 8);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
+  positionOverlay(pop, btn, { above: true });
 }
 
 export function initTimeline(h) {
@@ -208,8 +204,10 @@ export function renderStageEmpty() {
   $('composerWrap').hidden = true;
   $('timelineCol').innerHTML = `
     <div class="empty-state">
-      <h2>欢迎来到 Piin</h2>
-      <p>选择一个房间，或用「+」新建项目。</p>
+      <h2>${english ? 'Welcome to Piin' : '欢迎来到 Piin'}</h2>
+      <p>${caps().create
+        ? (english ? 'Choose a room or create a project with +.' : '选择房间，或点「+」创建项目。')
+        : (english ? 'Ask an admin for room access.' : '请联系管理员开通房间权限。')}</p>
     </div>
   `;
 }
@@ -368,7 +366,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
     if (!isMine && !document.hidden) hooks.scheduleMarkRead?.();
   } else {
     state.unseenBelow++;
-    $('newMsgPillText').textContent = `${state.unseenBelow} 条新消息`;
+    $('newMsgPillText').textContent = english ? `${state.unseenBelow} new message${state.unseenBelow === 1 ? '' : 's'}` : `${state.unseenBelow} 条新消息`;
     $('newMsgPill').hidden = false;
   }
 }
@@ -553,7 +551,7 @@ async function loadOlderMessages() {
     renderTimelineFull(false);
     tl.scrollTop = prevTop + (tl.scrollHeight - prevHeight);
   } catch (err) {
-    toast(`加载失败：${err.message}`);
+    toast((english ? 'Could not load messages. ' : '消息加载失败。') + err.message);
   }
 }
 
@@ -702,16 +700,16 @@ function wireTimeline() {
     $('askMorePopover').hidePopover();
     if (btn.dataset.askAct === 'delegate') {
       const ok = await confirmDialog({
-        title: `将 #${id} 交由 Agent 自决？`,
-        body: `将回复 @${author} 让 Agent 团队自行权衡落地，并把提问 #${id} 标记为已解决。`,
-        confirmText: '交由自决'
+        title: english ? `Let the agents decide #${id}?` : `将 #${id} 交给助手决定？`,
+        body: english ? `Notify @${author} and mark this question resolved.` : `将通知 @${author} 自行决定，并把问题标记为已解决。`,
+        confirmText: english ? 'Delegate and resolve' : '交给助手并解决'
       });
       if (!ok) return;
       try {
         const msg = await api(roomApi(state.currentRoom, '/messages'), {
           method: 'POST',
           json: {
-            body: `@${author} 这件事由你们自行权衡决定即可，达成一致后同步更新白板。`,
+            body: english ? `@${author} #${id} Please decide together and update the whiteboard.` : `@${author} #${id} 请你们商量决定，并把结论写到白板上。`,
             kind: 'chat',
             resolves_id: id
           }
@@ -723,7 +721,7 @@ function wireTimeline() {
           updateMessageInStore(updated);
           patchMessageNode(updated);
         }
-        toast('已交由 Agent 自决并标为已解决');
+        toast(english ? 'Delegated and resolved' : '已交给助手决定，并标记为已解决');
       } catch (err) {
         toast(err.message);
       }
@@ -732,7 +730,7 @@ function wireTimeline() {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
         updateMessageInStore(updated);
         patchMessageNode(updated);
-        toast('已标为已解决');
+        toast(english ? 'Question resolved' : '已解决该问题');
       } catch (err) {
         toast(err.message);
       }
@@ -741,7 +739,7 @@ function wireTimeline() {
         const updated = await api(`/api/messages/${id}`, { method: 'PATCH', json: { kind: 'chat' } });
         updateMessageInStore(updated);
         patchMessageNode(updated);
-        toast('已转为普通消息');
+        toast(english ? 'Converted to a message' : '已转为普通消息');
       } catch (err) {
         toast(err.message);
       }
@@ -754,7 +752,7 @@ function wireTimeline() {
     'load-older': () => loadOlderMessages(),
     'copy-code': async (btn) => {
       const code = btn.parentElement.querySelector('code')?.textContent || '';
-      if (await copyText(code)) toast('代码已复制');
+      toast(await copyText(code) ? (english ? 'Code copied' : '已复制代码') : (english ? 'Copy failed' : '复制失败'));
     },
     'copy-link': async (btn) => {
       const url = `${location.origin}${location.pathname}#room/${state.currentRoom}/${btn.dataset.id}`;
@@ -769,7 +767,7 @@ function wireTimeline() {
       const id = Number(btn.dataset.refId);
       if (!id || !state.currentRoom) return;
       const found = await hooks.jumpToMessage?.(state.currentRoom, id);
-      if (found === false) toast(`#${id} 不在当前房间`);
+      if (found === false) toast(english ? `Message #${id} is unavailable here` : `当前房间找不到消息 #${id}`);
     },
     'mention-author': (btn) => {
       if (suppressNextAvatarClick) {
@@ -817,9 +815,9 @@ function wireTimeline() {
         await api(`/api/messages/${id}`, { method: 'DELETE' });
         removeMessageFromState(id, state.currentRoom);
         removeMessageNode(id);
-        toast(`已删除消息 #${id}`);
+        toast(english ? `Message #${id} deleted` : `已删除消息 #${id}`);
       } catch (err) {
-        toast(`删除失败：${err.message}`);
+        toast((english ? 'Could not delete the message. ' : '删除消息失败。') + err.message);
       }
     },
     'select-files': (btn) => hooks.openFilePicker(Number(btn.dataset.id)),
@@ -846,14 +844,8 @@ function wireTimeline() {
         const canRetract = c.admin || (Boolean(state.me && targetAuthor === state.me.name) && c.post);
         toChatBtn.hidden = !canRetract;
       }
-      const r = btn.getBoundingClientRect();
       if (!pop.matches(':popover-open')) pop.showPopover();
-      const pw = pop.offsetWidth || 190;
-      const ph = pop.offsetHeight || 136;
-      const left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left));
-      const top = (r.bottom + ph + 8 <= window.innerHeight) ? r.bottom + 4 : Math.max(8, r.top - ph - 4);
-      pop.style.left = `${left}px`;
-      pop.style.top = `${top}px`;
+      positionOverlay(pop, btn);
     },
     'reopen': async (btn) => {
       const id = Number(btn.dataset.id);
@@ -880,7 +872,6 @@ function wireTimeline() {
     if (tools.matches(':popover-open')) tools.hidePopover();
   };
   $('timeline').addEventListener('scroll', dismissTools, { passive: true });
-  window.addEventListener('resize', dismissTools);
   $('timelineCol').addEventListener('click', e => {
     const trigger = e.target.closest('button[data-tools-for]');
     if (trigger) {
@@ -900,13 +891,8 @@ function wireTimeline() {
         button.hidden = key === 'ref-msg' ? !caps().post || Boolean(state.roomDetail?.archived_at)
           : !moderate && (key === 'edit-msg' || key === 'del-msg');
       }
-      const rect = trigger.getBoundingClientRect();
       requestAnimationFrame(() => {
-        if (!tools.matches(':popover-open')) return;
-        const left = Math.max(8, Math.min(innerWidth - tools.offsetWidth - 8, rect.right - tools.offsetWidth));
-        const top = rect.bottom + tools.offsetHeight + 8 <= innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - tools.offsetHeight - 4);
-        tools.style.left = left + 'px';
-        tools.style.top = top + 'px';
+        if (tools.matches(':popover-open')) positionOverlay(tools, trigger, { end: true });
       });
       return;
     }

@@ -75,7 +75,7 @@ export function renderRoomPanel() {
     $('topicBtn').disabled = archived || !c.board;
   }
 
-  $('editBoardBtn').disabled = archived || !c.board;
+  $('editBoardBtn').disabled = archived || !c.board || state.boardEditing;
 
   if ($('roomQuickRow')) {
     const showClose = !archived && canLifecycle && !isMainRoom(d.name);
@@ -104,27 +104,20 @@ export function renderRoomPanel() {
   if (leadWrap && leadSel) {
     leadWrap.hidden = false;
     if (document.activeElement !== leadSel) {
-      const seen = new Map();
-      for (const m of (state.roomMembers || [])) {
-        if (m.role === 'agent' && !m.read_only) seen.set(m.name, m.role);
-      }
-      if (d.lead_agent && !seen.has(d.lead_agent)) seen.set(d.lead_agent, 'agent');
-      const opts = Array.from(seen.entries())
-        .sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : (a[1] === 'agent' ? -1 : 1)));
-      leadSel.innerHTML = `<option value="">${english ? 'Nobody' : '无（未写 @ 时不自动唤醒任何人）'}</option>` + opts.map(([n, role]) =>
-        `<option value="${esc(n)}" ${d.lead_agent === n ? 'selected' : ''}>@${esc(n)}${role === 'human' ? ' (人类)' : ''}</option>`
-      ).join('');
+      const names = new Set(state.roomMembers.filter(m => m.role === 'agent' && !m.read_only).map(m => m.name));
+      if (d.lead_agent) names.add(d.lead_agent);
+      leadSel.replaceChildren(new Option(english ? 'Nobody' : '不通知', ''),
+        ...[...names].sort().map(name => new Option('@' + name, name)));
       leadSel.value = d.lead_agent || '';
       leadSel.disabled = !c.admin;
     }
   }
 
   const leadHint = d.lead_agent
-    ? ` 没有 @ 收件人时，只通知 @${d.lead_agent}。`
-    : ' 没有 @ 收件人时，消息只保留在房间中。';
-  $('autonomyDesc').textContent = info.desc + (english
-    ? (d.lead_agent ? ' Messages without a mention notify @' + d.lead_agent + '.' : ' Messages without a mention stay unread.')
-    : leadHint + (c.admin ? '' : '（仅管理员可修改）'));
+    ? (english ? ` Without a mention, your message notifies @${d.lead_agent}.` : ` 没有点名时，通知 @${d.lead_agent}。`)
+    : (english ? ' Use @ to notify a member.' : ' 用 @ 通知指定成员。');
+  $('autonomyDesc').textContent = info.desc + leadHint +
+    (c.admin ? '' : (english ? ' Only admins can change these settings.' : ' 仅管理员可更改这些设置。'));
 
   $('boardMeta').textContent = d.board_rev > 0
     ? `rev ${d.board_rev} · ${d.board_updated_by || 'system'} · ${formatTime(d.board_updated_at)}`
@@ -138,7 +131,9 @@ export function renderRoomPanel() {
     $('boardReadView').hidden = false;
     $('boardReadView').innerHTML = d.board
       ? `<div class="md">${renderMarkdown(d.board, { resolveMsgRef: resolveRoomMsgRef })}</div>`
-      : `<div class="board-empty">还没有内容。点「编辑」写下房间目标、分工或协作约定。</div>`;
+      : `<div class="board-empty">${c.board && !archived
+          ? (english ? 'Use the pencil to add a note for this room.' : '点铅笔图标，写下房间目标或协作约定。')
+          : (english ? 'No notes yet.' : '白板暂无内容。')}</div>`;
   }
   renderRoomMembers();
 }
@@ -161,28 +156,47 @@ export async function cancelBoardEdit() {
   return true;
 }
 
+export function showBoardConflict(room) {
+  const by = room.board_updated_by || (english ? 'Another member' : '其他成员');
+  $('boardConflictText').textContent = english
+    ? `${by} saved revision ${room.board_rev}. Load their version or keep your edits.`
+    : `${by} 已保存第 ${room.board_rev} 版。请选择载入对方的版本，或保留你的修改。`;
+  $('boardConflictBox').hidden = false;
+}
+
 export async function saveBoard(expectedRev) {
   const btn = $('saveBoardBtn');
+  if (btn.disabled || !state.boardEditing || !caps().board) return;
+  const room = state.currentRoom;
+  const content = $('boardTextarea').value;
   btn.disabled = true;
   try {
-    const res = await api(roomApi(state.currentRoom, '/board'), {
+    const res = await api(roomApi(room, '/board'), {
       method: 'PUT',
-      json: { content: $('boardTextarea').value, expected_rev: expectedRev }
+      json: { content, expected_rev: expectedRev }
     });
     applyRoomDetail(res.room);
+    if (state.currentRoom !== room || !state.boardEditing) return;
+    if (content !== $('boardTextarea').value) {
+      state.boardEditBaseRev = res.room.board_rev;
+      state.boardDirty = true;
+      $('boardConflictBox').hidden = true;
+      toast(english ? 'Saved. Newer edits are still in your draft.' : '已保存，后续修改仍在草稿中。');
+      return;
+    }
     state.boardEditing = false;
     state.boardDirty = false;
     $('boardConflictBox').hidden = true;
     renderRoomPanel();
     toast((english ? 'Whiteboard saved' : '白板已保存') + ` (rev ${res.room.board_rev})`);
   } catch (err) {
+    if (state.currentRoom !== room || !state.boardEditing) return;
     if (err.status === 409 && err.data?.room) {
       applyRoomDetail(err.data.room);
-      $('boardConflictText').textContent = `冲突：${err.data.room.board_updated_by || '另一成员'} 已将白板更新到 rev ${err.data.room.board_rev}。`;
-      $('boardConflictBox').hidden = false;
+      showBoardConflict(err.data.room);
       $('boardMeta').textContent = `rev ${err.data.room.board_rev} · ${err.data.room.board_updated_by || 'system'}`;
     } else {
-      toast(`保存失败：${err.message}`);
+      toast((english ? 'Could not save the whiteboard. ' : '白板保存失败。') + err.message);
     }
   } finally {
     btn.disabled = false;
@@ -208,7 +222,7 @@ async function patchRoom(fields, successMsg) {
 
 function wirePanel() {
   $('editBoardBtn').addEventListener('click', () => {
-    if (!state.roomDetail) return;
+    if (!state.roomDetail || state.boardEditing || !caps().board) return;
     state.boardEditing = true;
     state.boardDirty = false;
     state.boardEditBaseRev = state.roomDetail.board_rev;
@@ -246,13 +260,13 @@ function wirePanel() {
       closeSheet(false);
       const id = Number(refBtn.dataset.refId);
       const found = await hooks.jumpToMessage?.(state.currentRoom, id);
-      if (found === false) toast(`#${id} 不在当前房间`);
+      if (found === false) toast(english ? `Message #${id} is unavailable here` : `当前房间找不到消息 #${id}`);
       return;
     }
     const cp = e.target.closest('[data-copy-code]');
     if (!cp) return;
     const code = cp.parentElement.querySelector('code')?.textContent || '';
-    if (await copyText(code)) toast('代码已复制');
+    toast(await copyText(code) ? (english ? 'Code copied' : '已复制代码') : (english ? 'Copy failed' : '复制失败'));
   });
 
   $('exportBtn').addEventListener('click', async () => {
@@ -260,27 +274,28 @@ function wirePanel() {
     const btn = $('exportBtn');
     btn.disabled = true;
     try {
-      const room = state.roomDetail.name;
-      const askRes = await api(`${roomApi(room, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`);
       const d = state.roomDetail;
+      const room = d.name;
+      const askRes = await api(`${roomApi(room, '/messages')}?latest=1&kind=ask_human&limit=200&advance=false`);
+      if (state.currentRoom !== room) return;
       const openAsks = (askRes.messages || []).filter(m => !m.resolved_at);
       const label = formatRoomLabel(d.name, d.project || '');
       const md = [
-        `# ${label} · 共享白板与待处理提问`,
-        `- **主题**：${d.topic || '（未设置）'}`,
-        `- **自主度**：${d.autonomy}`,
-        `- **白板版本**：rev ${d.board_rev}`,
+        `# ${label} · ${english ? 'Whiteboard and open questions' : '共享白板和待处理问题'}`,
+        `- **${english ? 'Topic' : '主题'}** · ${d.topic || (english ? 'Not set' : '未设置')}`,
+        `- **${english ? 'Collaboration' : '协作偏好'}** · ${AUTONOMY_INFO[d.autonomy]?.label || d.autonomy}`,
+        `- **${english ? 'Revision' : '白板版本'}** · ${d.board_rev}`,
         '',
-        '## 共享白板',
-        d.board || '（空）',
+        english ? '## Whiteboard' : '## 共享白板',
+        d.board || (english ? 'No notes yet.' : '暂无内容。'),
         '',
-        `## 待处理提问 (${openAsks.length})`,
-        ...(openAsks.length ? openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}): ${m.body.replace(/\n/g, ' ')}`) : ['- （无）'])
+        `## ${english ? 'Open questions' : '待处理问题'} (${openAsks.length})`,
+        ...openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}) ${m.body.replace(/\n/g, ' ')}`)
       ].join('\n');
       const ok = await copyText(md);
-      toast(ok ? `已复制 ${label} 白板与待处理提问` : (english ? 'Copy failed' : '复制失败'));
+      toast(ok ? (english ? 'Whiteboard and questions copied' : '已复制白板和待处理问题') : (english ? 'Copy failed' : '复制失败'));
     } catch (err) {
-      toast(`复制白板失败：${err.message}`);
+      toast((english ? 'Could not copy the whiteboard. ' : '无法复制白板。') + err.message);
     } finally {
       btn.disabled = false;
     }
@@ -303,7 +318,7 @@ function wirePanel() {
     $('topicBtn').hidden = false;
     try {
       if (topic !== (state.roomDetail?.topic || '')) {
-        await patchRoom({ topic }, '主题已更新');
+        await patchRoom({ topic }, english ? 'Topic updated' : '主题已更新');
       }
     } finally {
       savingTopic = false;
@@ -323,12 +338,14 @@ function wirePanel() {
     const inp = e.target;
     if (!inp || inp.name !== 'roomAutonomy' || !state.currentRoom) return;
     const label = AUTONOMY_INFO[inp.value]?.label || inp.value;
-    await patchRoom({ autonomy: inp.value }, `自主度已切换为「${label}」`);
+    await patchRoom({ autonomy: inp.value }, english ? `Collaboration set to ${label}` : `协作偏好已改为「${label}」`);
   });
   $('leadAgentSelect').addEventListener('change', async (e) => {
     if (!state.currentRoom) return;
     const lead = e.target.value;
-    await patchRoom({ lead_agent: lead }, lead ? `已将默认接话 Agent 设为 @${lead}` : '已清除默认接话 Agent');
+    await patchRoom({ lead_agent: lead }, lead
+      ? (english ? `@${lead} will receive unaddressed messages` : `未点名时将通知 @${lead}`)
+      : (english ? 'Default recipient cleared' : '已取消默认收件人'));
   });
 
   $('roomMembersList')?.addEventListener('click', (e) => {

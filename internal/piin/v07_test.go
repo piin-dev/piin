@@ -790,6 +790,20 @@ func TestV072PostAndCloseNeverSkipConcurrentUnread(t *testing.T) {
 	}
 }
 
+func TestMentionUsesWholeMemberName(t *testing.T) {
+	short := strings.Repeat("a", 32)
+	long := short + strings.Repeat("b", 32)
+	for _, name := range []string{short, short + "x", long} {
+		got := extractMentions("@" + name + " #42 hello @" + name)
+		if !slices.Equal(got, []string{name}) {
+			t.Errorf("handle length %d: got %v", len(name), got)
+		}
+	}
+	if got := extractMentions("@" + long + "x @next"); !slices.Equal(got, []string{"next"}) {
+		t.Errorf("invalid handle notified a prefix: %v", got)
+	}
+}
+
 func TestV08SlackWaitGlobalMentionFocusAndCodeSafeMentions(t *testing.T) {
 	store, err := OpenStore(StoreOptions{DBPath: filepath.Join(t.TempDir(), "piin.db")})
 	if err != nil {

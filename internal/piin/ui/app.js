@@ -1,13 +1,13 @@
 import { initFilePicker } from './files.js';
 import { initJoinReview, openJoinReview, resetJoinReview, receiveJoinRequests } from './join.js';
-import { english, localizeShell } from './language.js';
+import { english, localizeShell, sessionExpired } from './language.js';
 // Piin Web UI entry point: login gate, router, single dirty-board guard,
 // global shortcuts (Ctrl/Cmd+K, Esc, Ctrl/Cmd+S), drag-drop, and module orchestration.
 
 import {
   $, TOKEN_KEY, THEME_KEY, PANEL_KEY, DEFAULT_LOBBY_ROOM, state, caps, totalOpenAsks,
-  roomApi, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
-  openSheet, closeSheet, syncDesktopPanelPref, parseHash, updateDocumentTitle
+  roomApi, formatRoomLabel, isDesktop3Pane, api, toast, syncThemeUI, revokeThumbs,
+  openSheet, closeSheet, isDrawer, positionOverlay, syncDesktopPanelPref, parseHash, updateDocumentTitle
 } from './state.js';
 import { colorFor, renderAvatarInner } from './markdown.js';
 import { onInvalidate, setRoomsData, applyRoomDetail, markRoomLocallyRead } from './store.js';
@@ -17,7 +17,7 @@ import { initOverview, renderOverview, patchOverviewPresence } from './overview.
 import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
   initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges,
-  renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages,
+  renderTimelineFull, scrollToBottom, isNearBottom, hydrateImages, hideRefPreview,
   hasMessageChanges, leaveMessageEdit, applyFilter
 } from './timeline.js';
 import {
@@ -29,6 +29,20 @@ import { initSync, refreshRooms, refreshOverview, catchUpOpenRoom, scheduleMarkR
 
 localizeShell();
 const openFilePicker = initFilePicker();
+
+// A software keyboard can shrink the visible area without resizing the layout.
+// Leave pinch zoom alone so zooming does not reflow the workspace.
+const viewport = window.visualViewport;
+if (viewport) {
+  const fitKeyboard = () => {
+    const height = Math.round(viewport.height);
+    const style = document.documentElement.style;
+    if (viewport.scale === 1 && height > 0 && height < innerHeight) style.setProperty('--view-height', height + 'px');
+    else style.removeProperty('--view-height');
+  };
+  viewport.addEventListener('resize', fitKeyboard);
+  fitKeyboard();
+}
 
 // The timeline reserves a native scrollbar. Its sibling must match that edge
 // without clipping the mention menu above the composer.
@@ -51,7 +65,7 @@ for (const btn of document.querySelectorAll('[data-language-toggle]')) {
     if (hasDraft) {
       btn.closest('[popover]')?.hidePopover();
       closeSheet();
-      toast(english ? 'Save or discard your drafts before switching languages.' : '请先保存或清空草稿，再切换语言。');
+      toast(english ? 'Finish your edits or clear unsent drafts before switching languages.' : '请先完成编辑，或清空未发送的草稿，再切换语言。');
       return;
     }
     const url = new URL(location.href);
@@ -118,7 +132,7 @@ async function selectOverview(opts = {}) {
   try {
     await refreshOverview();
   } catch (err) {
-    toast(english ? `Could not load inbox: ${err.message}` : `加载总览失败：${err.message}`);
+    toast(english ? `Could not load inbox: ${err.message}` : `无法加载收件箱。${err.message}`);
   }
 }
 
@@ -144,7 +158,18 @@ async function selectRoom(name, opts = {}) {
     state.roomCanBoard = false;
     state.messages = [];
     state.roomMembers = [];
-    $('timelineCol').replaceChildren();
+    const loading = document.createElement('p');
+    loading.className = 'empty-state';
+    loading.setAttribute('role', 'status');
+    loading.textContent = english ? 'Loading messages…' : '正在加载消息…';
+    $('timelineCol').replaceChildren(loading);
+    $('curRoomName').textContent = formatRoomLabel(name);
+    $('curRoomTopic').hidden = true;
+    $('headerAskBtn').hidden = true;
+    $('togglePanelBtn').disabled = true;
+    $('editBoardBtn').disabled = true;
+    $('filterBtn').disabled = true;
+    $('filesBtn').disabled = true;
     $('roomPanel').inert = true;
     state.boardEditing = false;
     state.boardDirty = false;
@@ -192,6 +217,9 @@ async function selectRoom(name, opts = {}) {
     state.roomLoading = false;
     applyRoomDetail(data.room);
     $('roomPanel').inert = false;
+    $('togglePanelBtn').disabled = false;
+    $('filterBtn').disabled = false;
+    $('filesBtn').disabled = false;
     markRoomLocallyRead(name);
     renderStageHeader();
     renderRoomPanel();
@@ -247,21 +275,46 @@ async function jumpToMessage(room, msgId) {
 
 // --- Auth & Boot ---
 
+function resetWorkspace() {
+  ++state.navSeq;
+  clearTimeout(state.markReadTimer);
+  state.me = state.currentRoom = state.roomDetail = state.overview = null;
+  state.boardEditing = state.boardDirty = state.roomCanPost = state.roomCanBoard = false;
+  state.view = 'room';
+  state.rooms = [];
+  state.messages = [];
+  state.openQuestions = [];
+  state.roomMembers = [];
+  state.presence = [];
+  state.presenceSig = state.overviewProject = '';
+  state.drafts.clear();
+  restoreRoomDraft(null);
+  revokeThumbs();
+  for (const id of ['timelineCol', 'overviewView', 'roomsList', 'boardReadView', 'roomMembersList']) $(id).replaceChildren();
+  $('roomPanel').inert = true;
+  $('stageControls').hidden = $('composerWrap').hidden = true;
+}
+
 function showLogin(errMsg = '') {
   stopSSE();
   resetJoinReview();
-  if ($('membersDlg').open) $('membersDlg').close();
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  document.querySelectorAll(':popover-open').forEach(pop => pop.hidePopover());
   $('joinLoginHint').hidden = parseHash()?.view !== 'join';
   closeSheet(false);
   $('appView').hidden = true;
   $('loginView').hidden = false;
   $('loginError').hidden = !errMsg;
   $('loginError').textContent = errMsg;
+  if ($('tokenInput').type === 'text') $('revealTokenBtn').click();
   $('tokenInput').focus();
 }
 
 async function enterApp(me) {
+  if (state.me && state.me.name !== me.name) resetWorkspace();
   state.me = me;
+  await refreshRooms();
+  if (!state.token || state.me !== me) return;
   $('loginView').hidden = true;
   $('appView').hidden = false;
   $('meAvatar').innerHTML = renderAvatarInner(me.name, me.role || '');
@@ -274,8 +327,6 @@ async function enterApp(me) {
   if ($('meVersionLabel')) $('meVersionLabel').textContent = me.server_version ? `Piin v${me.server_version}` : 'Piin';
   renderUpdateBanner(me.update || null);
   syncDesktopPanelPref();
-
-  await refreshRooms();
   startSSE();
 
   const target = parseHash();
@@ -347,6 +398,8 @@ $('revealTokenBtn').addEventListener('click', () => {
   const shown = inp.type === 'text';
   inp.type = shown ? 'password' : 'text';
   $('revealTokenBtn').setAttribute('aria-pressed', String(!shown));
+  $('revealTokenBtn').setAttribute('aria-label', shown
+    ? (english ? 'Show token' : '显示令牌') : (english ? 'Hide token' : '隐藏令牌'));
   $('revealTokenBtn').innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${shown ? 'eye' : 'eye-off'}"/></svg>`;
 });
 
@@ -429,10 +482,6 @@ $('meMenuPopover').addEventListener('click', async (e) => {
   else if (act === 'theme') { toggleTheme(); }
   else if (act === 'logout') {
     if (!(await mayLeaveRoom())) return;
-    ++state.navSeq;
-    state.boardEditing = state.boardDirty = false;
-    state.currentRoom = null;
-    state.roomDetail = null;
     stopSSE();
     let signOutWarning = '';
     if (state.me?.login_method === 'token_web') {
@@ -444,12 +493,7 @@ $('meMenuPopover').addEventListener('click', async (e) => {
     }
     localStorage.removeItem(TOKEN_KEY);
     state.token = '';
-    state.me = null;
-    state.rooms = [];
-    state.openQuestions = [];
-    state.drafts.clear();
-    restoreRoomDraft(null);
-    revokeThumbs();
+    resetWorkspace();
     showLogin(signOutWarning);
   }
 });
@@ -496,33 +540,20 @@ $('closePanelBtn').addEventListener('click', () => {
   }
 });
 window.addEventListener('resize', () => {
-  if (isDesktop3Pane() && state.activeSheet) closeSheet(false);
+  if (state.activeSheet && !isDrawer(state.activeSheet)) closeSheet(false);
+  document.querySelectorAll(':popover-open').forEach(pop => pop.hidePopover());
+  hideRefPreview();
   syncDesktopPanelPref();
 });
 
-// Position native popovers near their trigger button with viewport clamping
-function bindPopoverPosition(triggerId, popoverId, preferAbove = false) {
-  const trigger = $(triggerId);
-  const pop = $(popoverId);
-  if (!trigger || !pop) return;
-  pop.addEventListener('toggle', (e) => {
-    if (e.newState !== 'open') return;
-    const r = trigger.getBoundingClientRect();
-    const pw = pop.offsetWidth || 240;
-    const ph = pop.offsetHeight || 160;
-    const left = Math.max(8, Math.min(window.innerWidth - pw - 8, preferAbove ? r.left : r.right - pw));
-    let top;
-    if (preferAbove) {
-      top = (r.top - ph - 8 >= 8) ? (r.top - ph - 8) : Math.min(window.innerHeight - ph - 8, r.bottom + 8);
-    } else {
-      top = (r.bottom + ph + 8 <= window.innerHeight) ? (r.bottom + 8) : Math.max(8, r.top - ph - 8);
-    }
-    pop.style.left = `${left}px`;
-    pop.style.top = `${top}px`;
+for (const [button, menu, options] of [
+  ['filterBtn', 'filterPopover', { end: true }],
+  ['meMenuBtn', 'meMenuPopover', { above: true }]
+]) {
+  $(menu).addEventListener('toggle', e => {
+    if (e.newState === 'open') positionOverlay(e.currentTarget, $(button), options);
   });
 }
-bindPopoverPosition('filterBtn', 'filterPopover', false);
-bindPopoverPosition('meMenuBtn', 'meMenuPopover', true);
 
 // Drag & Drop File Upload on Stage
 let dragDepth = 0;
@@ -623,7 +654,7 @@ syncThemeUI();
     if (err.status === 401) {
       localStorage.removeItem(TOKEN_KEY);
       state.token = '';
-      showLogin(english ? 'Session expired. Sign in again with your token.' : '会话已失效，请重新输入 Token。');
+      showLogin(sessionExpired);
     } else {
       showLogin(english ? `Cannot reach server (${err.message}). Refresh to retry.` : `无法连接服务器（${err.message}），稍后可刷新重试。`);
     }

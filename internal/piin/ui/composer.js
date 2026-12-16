@@ -121,10 +121,10 @@ export function syncComposerAccess() {
   const lead = state.roomDetail?.lead_agent;
   const hint = lead && state.me?.role === 'human'
     ? (english ? `No mention? @${lead} gets notified.` : `不点名时会通知 @${lead}`)
-    : (english ? 'Use @ to notify someone.' : '用 @ 点名才会通知对方');
+    : (english ? 'Use @ to notify someone.' : '用 @ 通知对方。');
   ta.placeholder = canPost
-    ? (english ? 'Write a message. ' : '输入消息，') + hint
-    : (english ? 'Read-only room' : '你在该房间仅有只读权限（可阅读消息与接收 @all）');
+    ? (english ? 'Write a message. ' : '输入消息。') + hint
+    : (english ? 'Read-only room' : '此房间只读，仍可接收 @all 提醒');
   if ($('attachBtn')) $('attachBtn').disabled = !canPost;
   if ($('askToggleBtn')) $('askToggleBtn').disabled = !canPost;
   syncSendState();
@@ -157,7 +157,7 @@ export function autoGrowInput() {
   const ta = $('msgInput');
   if (!ta) return;
   ta.style.height = 'auto';
-  ta.style.height = Math.min(ta.scrollHeight, 192) + 'px';
+  ta.style.height = ta.scrollHeight + 'px';
 }
 
 export function renderPendingFiles() {
@@ -196,7 +196,7 @@ export function renderResolvingBar() {
 export function uploadFiles(fileList) {
   if (!state.currentRoom || !fileList?.length) return;
   if (!caps().post) {
-    toast('你在该房间仅有只读权限，无法上传附件');
+    toast(english ? 'This room is read-only. Uploads are disabled.' : '此房间只读，无法上传附件。');
     return;
   }
   const targetRoom = state.currentRoom;
@@ -220,7 +220,7 @@ async function performUpload(item) {
     item.meta = meta;
   } catch (err) {
     item.status = 'failed';
-    toast(`上传 ${item.name} 失败：${err.message}`);
+    toast(english ? `Could not upload ${item.name}. ${err.message}` : `上传 ${item.name} 失败。${err.message}`);
   }
   const draft = state.drafts.get(item.room);
   if (draft) {
@@ -235,12 +235,12 @@ async function performUpload(item) {
 export async function sendMessage() {
   if (!state.currentRoom || state.sending) return;
   if (!caps().post) {
-    toast('你在该房间仅有只读权限，无法发言');
+    toast(english ? 'This room is read-only.' : '此房间只读，无法发送消息。');
     return;
   }
   const room = state.currentRoom;
   if (state.pendingFiles.some(f => f.status !== 'ready')) {
-    toast('请等待附件上传完成，或重试、移除失败的附件。');
+    toast(english ? 'Wait for uploads to finish. Retry or remove failed files.' : '请等附件上传完成。上传失败的附件可重试或移除。');
     return;
   }
   const body = $('msgInput').value.trim();
@@ -383,7 +383,7 @@ function updateMentionAutocomplete() {
   }
   const pos = ta.selectionStart ?? 0;
   const before = ta.value.slice(0, pos);
-  const m = before.match(/(?:^|[\s([{\u3000-\u303F\uFF00-\uFFEF])@([a-zA-Z0-9._-]{0,32})$/);
+  const m = before.match(/(?:^|[\s([{\u3000-\u303F\uFF00-\uFFEF])@([a-zA-Z0-9._-]{0,64})$/);
   if (!m) {
     closeMentionMenu();
     return;

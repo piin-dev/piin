@@ -119,7 +119,7 @@ export function renderTokensList() {
   if (!el) return;
   const list = state.adminTokens || [];
   if (list.length === 0) {
-    el.innerHTML = `<div class="nav-empty">${english ? 'No members configured yet.' : '暂无已配置的 Token。'}</div>`;
+    el.innerHTML = `<div class="nav-empty">${english ? 'No members configured yet.' : '暂无成员。'}</div>`;
     return;
   }
   const expanded = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.devices));

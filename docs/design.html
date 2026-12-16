@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Piin · 界面设计手册</title>
 <link rel="icon" href="assets/avatar.svg">
 <link rel="stylesheet" href="../internal/piin/ui/app.css">
@@ -62,7 +62,7 @@
   .rule-row { display:grid; grid-template-columns:1fr 1.15fr 2fr; gap:var(--space-4); align-items:center; padding:var(--space-4) 0; border-bottom:var(--rule) solid var(--line) }
   .role { font-weight:var(--weight-strong) }
   .values { display:flex; gap:var(--space-1) var(--space-3); flex-wrap:wrap; min-width:0 }
-  .value { display:inline-flex; align-items:center; gap:var(--pair-gap); flex-wrap:wrap; font-size:var(--fs-meta); font-variant-numeric:tabular-nums }
+  .value { display:inline-flex; max-width:100%; overflow-wrap:anywhere; align-items:center; gap:var(--pair-gap); flex-wrap:wrap; font-size:var(--fs-meta); font-variant-numeric:tabular-nums }
   code { overflow-wrap:anywhere; color:var(--accent-ink) }
   .why { font-size:var(--fs-ui); color:var(--text-2) }
   .value i { display:inline-block; width:18px; height:18px; border-radius:5px; border:1px solid var(--line-strong) }
@@ -77,7 +77,7 @@
     .mast small { display:none }
     .rule-row { grid-template-columns:1fr; gap:var(--space-2) }
     .label { align-items:start }
-    .panes { grid-template-columns:1fr 1.25fr 1fr }
+    .panes { grid-template-columns:1fr 1.25fr minmax(max-content,1fr) }
     .panes > * { padding-inline:var(--space-2); font-size:var(--fs-small); gap:var(--space-1) }
     .panes .nav-head img { display:none }
     .drawing .composer-box { flex-wrap:wrap }
@@ -214,15 +214,18 @@ const sections = [
      'Native checkboxes distinguish all, mixed and none. Keep selections across previews. In read-only rooms retain copy and download. Preserve input after failure and offer a retry.']
   ]],
   ['字号、行高与字重','Typography, font size, line height and weight',[
+    ['字体','Typefaces','sans mono',
+     '界面和正文使用系统无衬线字体。编号、代码与终端命令使用等宽字体。代码块里的复制按钮沿用界面字体。',
+     'Use the system sans serif for the interface and messages. Use monospace for IDs, code and commands. Copy buttons keep the interface font.'],
     ['辅助信息','Metadata','fs-micro fs-meta fs-small',
      '11px 留给短时刻和编号。12px 用于来源与状态，13px 用于需要辨认符号的代码。说明文字保持可读对比。',
      'Reserve 11px for short timestamps and IDs, 12px for source and status, and 13px for code. Keep secondary text legible.'],
     ['界面与正文','UI and reading text','fs-ui fs-body leading-ui leading-reading',
-     '14px 用于导航、表单和菜单，15px 用于消息正文。连续阅读需要更大的行距。手机行内编辑使用 16px，给输入和校对留空间。',
-     'Use 14px for navigation, forms and menus, 15px for messages. Increase leading for continuous reading. Inline edits use 16px on mobile for legibility.'],
-    ['标题与字重','Titles and weights','fs-title fs-heading weight-normal weight-medium weight-strong weight-bold',
-     '16px 标识房间或弹窗，20px 划分大区。正文常规，普通操作中等，作者与主按钮半粗，品牌和大标题加粗。短标签优先用字重建立层级。',
-     'Use 16px for room and dialog titles, 20px for sections. Use regular for text, medium for controls, semibold for authors and primary actions, and bold for branding and headings.']
+     '14px 用于导航、表单和菜单，15px 用于消息正文。连续阅读使用更大的行距。手机输入与编辑使用 16px。',
+     'Use 14px for navigation, forms and menus, 15px for messages. Increase leading for continuous reading. Use 16px for mobile inputs and editing.'],
+    ['标题与字重','Titles and weights','fs-title fs-heading fs-display weight-normal weight-medium weight-strong weight-bold',
+     '16px 用于房间或弹窗标题，20px 划分大区，24px 用于登录标题和收件箱计数标题。正文常规，普通操作中等，作者与主按钮半粗，品牌和大标题加粗。短标签优先用字重建立层级。',
+     'Use 16px for room and dialog titles, 20px for sections and 24px for login and inbox headings. Use regular for text, medium for controls, semibold for authors and primary actions, and bold for branding and headings.']
   ]],
   ['颜色与主题','Color and themes',[
     ['背景与层次','Surfaces','bg nav surface surface-2 line',
@@ -240,7 +243,15 @@ const sections = [
   ]]
 ];
 const style = getComputedStyle(root);
-const token = name => style.getPropertyValue('--' + name).trim();
+const swatchProbe = document.createElement('span');
+swatchProbe.hidden = true;
+document.body.append(swatchProbe);
+function token(name) {
+  const value = style.getPropertyValue('--' + name).trim();
+  if (!value.startsWith('light-dark(')) return value;
+  swatchProbe.style.color = value;
+  return getComputedStyle(swatchProbe).color;
+}
 const nodes = [...document.querySelectorAll('[data-en]')];
 for (const node of nodes) node.dataset.zh = node.textContent;
 function showRules() {
@@ -268,7 +279,7 @@ function showRules() {
         const code = document.createElement('code');
         code.textContent = '--' + k;
         const value = token(k);
-        if (value.startsWith('#')) {
+        if (CSS.supports('color', value)) {
           const swatch = document.createElement('i');
           swatch.style.backgroundColor = value;
           entry.append(swatch);

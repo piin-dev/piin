@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F4" />
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161513" />
@@ -73,7 +73,7 @@
         <svg class="i i-sm" aria-hidden="true"><use href="#i-globe"/></svg>
         <span lang="en">English</span>
       </button>
-      <div class="login-sub">登录你的工作区，继续上次的讨论</div>
+      <div class="login-sub">登录工作区，继续上次的讨论</div>
     </div>
     <p id="joinLoginHint" class="field-hint" hidden>请使用管理员身份登录，查看设备接入申请。</p>
     <form id="loginForm" autocomplete="on">
@@ -83,7 +83,7 @@
       <div class="input-affix">
         <input id="tokenInput" name="password" class="input" type="password" autocomplete="current-password"
                required spellcheck="false" autocapitalize="off" placeholder="piin_..." />
-        <button id="revealTokenBtn" type="button" class="icon-btn" aria-label="显示 Token" aria-pressed="false">
+        <button id="revealTokenBtn" type="button" class="icon-btn" aria-label="显示令牌" aria-pressed="false">
           <svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>
         </button>
       </div>
@@ -91,7 +91,7 @@
       <button id="loginSubmitBtn" type="submit" class="btn btn-primary btn-block mt-14">进入工作区</button>
     </form>
     <div class="hint-box">
-      请使用管理员分配给你的令牌。它会保存在这台设备的浏览器里，使用共享设备时请记得退出。<br>首次启动本机服务？运行 <code>piin setup</code>，在终端查看登录信息。
+      使用管理员提供的令牌登录。浏览器会记住登录状态，共用设备上请记得退出。<br>首次启动本机服务？运行 <code>piin setup</code>，在终端查看登录信息。
     </div>
   </div>
 </div>
@@ -183,7 +183,7 @@
       </div>
 
       <div class="stage-head-right">
-        <button id="overviewSearchBtn" type="button" class="icon-btn" aria-label="搜索房间与消息 (Ctrl+K)" title="搜索 / 切换 (Ctrl+K)" hidden>
+        <button id="overviewSearchBtn" type="button" class="icon-btn" aria-label="搜索房间与消息 (Ctrl+K)" title="搜索房间与消息 (Ctrl+K)" hidden>
           <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
         </button>
         <div id="stageControls" class="stage-head-right" hidden>
@@ -197,7 +197,7 @@
           <button id="filterBtn" type="button" class="icon-btn" popovertarget="filterPopover" aria-label="筛选消息类型" title="筛选消息">
             <svg class="i" aria-hidden="true"><use href="#i-filter"/></svg>
           </button>
-          <button id="quickSwitchBtn" type="button" class="icon-btn" aria-label="搜索房间与消息 (Ctrl+K)" title="搜索与切换 (Ctrl+K)">
+          <button id="quickSwitchBtn" type="button" class="icon-btn" aria-label="搜索房间与消息 (Ctrl+K)" title="搜索房间与消息 (Ctrl+K)">
             <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
           </button>
           <button id="togglePanelBtn" type="button" class="icon-btn" aria-label="打开或收起共享白板" aria-controls="roomPanel" aria-expanded="true" title="共享白板与设置">
@@ -212,7 +212,7 @@
       <button id="reviewDevices" type="button" class="btn btn-sm" aria-haspopup="dialog">查看申请</button>
     </div>
     <div id="offlineBanner" class="offline-banner" role="status" hidden>
-      <span>实时连接中断，正在自动重连… 发送消息仍可用</span>
+      <span>连接中断，正在重连。仍可尝试发送消息。</span>
       <button id="retryConnBtn" type="button" class="btn btn-sm">立即重连</button>
     </div>
 
@@ -222,7 +222,7 @@
         <div id="timelineCol" class="col">
           <div class="empty-state">
             <h2>欢迎来到 Piin</h2>
-            <p>从左侧选择一个房间，或点击「+」新建项目。</p>
+            <p>选择一个房间开始讨论。</p>
           </div>
         </div>
       </div>
@@ -235,7 +235,7 @@
     <footer id="composerWrap" class="composer-wrap" hidden>
       <div class="col">
         <div id="archivedBanner" class="archived-banner" hidden>
-          <span id="archivedBannerText">此房间已归档（只读，历史仍可全站检索）</span>
+          <span id="archivedBannerText">房间已归档。仍可阅读和搜索历史消息。</span>
           <button id="reopenFromBannerBtn" type="button" class="btn btn-sm" hidden>恢复活跃</button>
         </div>
 
@@ -261,7 +261,7 @@
               <button id="attachBtn" type="button" class="icon-btn" aria-label="上传附件或截图" title="上传附件">
                 <svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>
               </button>
-              <button id="askToggleBtn" type="button" class="btn btn-sm composer-toggle is-ask" aria-pressed="false" hidden title="作为待拍板提问发到收件箱">
+              <button id="askToggleBtn" type="button" class="btn btn-sm composer-toggle is-ask" aria-pressed="false" hidden title="向收件箱提交待处理的问题">
                 <svg class="i i-sm" aria-hidden="true"><use href="#i-ask"/></svg>
                 <span>提交问题</span>
               </button>
@@ -288,7 +288,7 @@
           <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
           <span>复制白板</span>
         </button>
-        <button id="editBoardBtn" type="button" class="btn btn-sm">
+        <button id="editBoardBtn" type="button" class="btn btn-sm" title="编辑白板">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-edit"/></svg>
           <span>编辑</span>
         </button>
@@ -371,7 +371,7 @@
           </span>
         </fieldset>
         <div id="leadAgentWrap" class="lead-agent-wrap">
-          <label class="panel-label mt-10" for="leadAgentSelect">未指定收件人时通知（可选）</label>
+          <label class="panel-label mt-10" for="leadAgentSelect">未点名时通知</label>
           <select id="leadAgentSelect" class="input"></select>
         </div>
         <div id="autonomyDesc" class="autonomy-desc"></div>
@@ -379,7 +379,7 @@
         <div id="roomQuickRow" class="room-quick-row" hidden>
           <button id="closeRoomBtn" type="button" class="btn btn-sm btn-ghost" hidden>
             <svg class="i i-sm" aria-hidden="true"><use href="#i-check-circle"/></svg>
-            <span>结项归档…</span>
+            <span>归档房间…</span>
           </button>
           <button id="reopenRoomBtn" type="button" class="btn btn-sm" hidden>
             <span>恢复活跃</span>
@@ -414,13 +414,13 @@
 
 <div id="askMorePopover" class="pop-menu pop-sm" popover>
   <button type="button" class="pop-item" data-ask-act="delegate">
-    <div><strong>交由你们自决</strong><span>回复自决并将提问标为已解决</span></div>
+    <div><strong>交给助手决定</strong><span>回复提问者并标记为已解决</span></div>
   </button>
   <button type="button" class="pop-item" data-ask-act="resolve-only">
     <div><strong>仅标记解决</strong><span>不发送额外回复消息</span></div>
   </button>
   <button type="button" class="pop-item" data-ask-act="to-chat">
-    <div><strong>转为普通消息</strong><span>撤回待拍板状态，保留原消息内容</span></div>
+    <div><strong>转为普通消息</strong><span>从待处理列表移除，保留消息内容</span></div>
   </button>
 </div>
 
@@ -543,7 +543,7 @@
         <div class="inline-row">
           <button id="grantRoomToggleBtn" type="button" class="btn btn-sm">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
-            <span>按房批量授权</span>
+            <span>批量授权</span>
           </button>
           <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-user-plus"/></svg>
@@ -579,12 +579,12 @@
 
       <form id="grantRoomForm" class="token-form" hidden>
         <div class="token-form-head">
-          <strong>按房间批量授权（不改变已有 Token 密钥）</strong>
+          <strong>批量调整房间权限</strong>
           <button id="cancelGrantFormBtn" type="button" class="btn btn-sm btn-ghost">收起</button>
         </div>
         <div class="token-form-grid">
           <div>
-            <label class="field-label mt-0" for="grantRoomInput">目标房间（或项目通配）</label>
+            <label class="field-label mt-0" for="grantRoomInput">房间或项目范围</label>
             <input id="grantRoomInput" class="input" required list="grantRoomDatalist"
                    placeholder="例如 boa/main、piik/*" />
             <datalist id="grantRoomDatalist"></datalist>
@@ -592,14 +592,14 @@
           <div>
             <label class="field-label mt-0" for="grantModeSelect">权限级别</label>
             <select id="grantModeSelect" class="input">
-              <option value="read">只读 (:read · 可看与接收 @all，禁止发言)</option>
-              <option value="write">读写 (沿用 Token 的 read/post/board 权限)</option>
+              <option value="read">只读，可接收 @all</option>
+              <option value="write">沿用成员原有权限</option>
               <option value="revoke">移除该房间授权</option>
             </select>
           </div>
         </div>
         <div class="grant-bar">
-          <span class="field-label mt-0 mb-0">选择受限成员（全局 <code>*</code> 成员默认已包含）</span>
+          <span class="field-label mt-0 mb-0">选择成员。已能访问所有房间的成员不在此列。</span>
           <div class="inline-row">
             <button id="grantSelectAllBtn" type="button" class="btn btn-sm btn-ghost">全选</button>
             <button id="grantClearBtn" type="button" class="btn btn-sm btn-ghost">清空</button>
@@ -648,7 +648,7 @@
         <span class="field-label">权限</span>
         <div class="perm-checks">
           <label><input type="checkbox" name="tokPerm" value="read" checked /> <code>read</code> 读取</label>
-          <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息/上传</label>
+          <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息和上传附件</label>
           <label><input type="checkbox" name="tokPerm" value="board" checked /> <code>board</code> 改白板</label>
           <label><input type="checkbox" name="tokPerm" value="admin" /> <code>admin</code> 管理员</label>
         </div>
@@ -671,7 +671,7 @@
 <dialog id="closeRoomDlg" class="dlg" aria-labelledby="closeRoomTitle">
   <div class="dlg-inner">
     <div class="dlg-head">
-      <h2 id="closeRoomTitle">结项并归档子房间</h2>
+      <h2 id="closeRoomTitle">归档房间</h2>
       <button type="button" class="icon-btn" data-close-dlg="closeRoomDlg" aria-label="关闭">
         <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
       </button>
@@ -701,21 +701,21 @@
       </button>
     </div>
     <p id="clearMsgsDesc" class="dlg-desc">
-      清理后无法恢复，但当前房间的<strong>共享白板</strong>会完整保留。请选择清理方式：
+      以下操作无法撤销。请确认要保留的内容。
     </p>
     <div class="clear-choices">
       <button id="clearAllMsgsBtn" type="button" class="btn btn-danger-ghost clear-choice-btn">
         <svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>
         <div class="clear-choice-text">
-          <strong>清空全部消息（保留共享白板）</strong>
-          <span>彻底清空本房间的所有消息记录，共享白板完整保留</span>
+          <strong>清空消息</strong>
+          <span>保留房间和共享白板，删除全部消息。</span>
         </div>
       </button>
       <button id="deleteRoomBtn" type="button" class="btn btn-danger-ghost clear-choice-btn clear-choice-danger">
         <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
         <div class="clear-choice-text">
-          <strong>永久删除当前房间</strong>
-          <span>永久删除该房间及其全部消息、白板与附件</span>
+          <strong>删除房间</strong>
+          <span>同时删除消息、白板和附件。</span>
         </div>
       </button>
     </div>

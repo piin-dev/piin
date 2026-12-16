@@ -348,7 +348,10 @@ function wireDialogs() {
       });
       applyRoomDetail(res.room);
       $('closeRoomDlg').close();
-      toast(res.summary_message ? `已归档 ${formatRoomLabel(room)}，并将结项摘要回写至 ${formatRoomLabel(res.summary_message.room)}` : `已归档 ${formatRoomLabel(room)}`);
+      const target = res.summary_message && formatRoomLabel(res.summary_message.room);
+      toast(target
+        ? (english ? `Archived. Summary sent to ${target}.` : `已归档，摘要已发至 ${target}。`)
+        : (english ? `Archived ${formatRoomLabel(room)}` : `已归档 ${formatRoomLabel(room)}`));
       if (res.summary_message?.room) {
         await hooks.selectRoom?.(res.summary_message.room);
       } else if (parent && state.rooms.some(r => r.name === parent && !r.archived_at)) {
@@ -375,12 +378,12 @@ function wireDialogs() {
     });
     if (!ok) return;
     try {
-      const res = await api(roomApi(room, '/messages'), { method: 'DELETE' });
+      await api(roomApi(room, '/messages'), { method: 'DELETE' });
       $('clearMsgsDlg').close();
       await hooks.catchUpOpenRoom?.(true);
-      toast(`已清理 ${formatRoomLabel(room)} 中的 ${res.deleted || 0} 条消息`);
+      toast(english ? `Messages cleared in ${formatRoomLabel(room)}` : `已清空 ${formatRoomLabel(room)} 的消息`);
     } catch (err) {
-      toast(`清理失败：${err.message}`);
+      toast((english ? 'Could not clear messages. ' : '清空消息失败。') + err.message);
     }
   });
   $('deleteRoomBtn').addEventListener('click', async () => {
@@ -402,12 +405,12 @@ function wireDialogs() {
       state.messages = [];
       state.boardEditing = false;
       state.boardDirty = false;
-      toast(`已删除房间 ${formatRoomLabel(room)}`);
+      toast(english ? `Deleted ${formatRoomLabel(room)}` : `已删除房间 ${formatRoomLabel(room)}`);
       const nextActive = state.rooms.find(r => !r.archived_at);
       if (nextActive) await hooks.selectRoom?.(nextActive.name);
       else await hooks.selectOverview?.();
     } catch (err) {
-      toast(`删除房间失败：${err.message}`);
+      toast((english ? 'Could not delete the room. ' : '删除房间失败。') + err.message);
     }
   });
 }

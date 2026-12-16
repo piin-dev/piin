@@ -65,7 +65,7 @@ function getOverviewMembers() {
 
 function renderPresenceChipsHTML(members) {
   if (!members || members.length === 0) {
-    return `<span class="ov-empty ov-empty-inline">当前暂无可见成员</span>`;
+    return `<span class="ov-empty ov-empty-inline">${english ? 'No visible members.' : '暂无可见成员。'}</span>`;
   }
   const liveByName = new Map((state.presence || []).map(p => [p.name, p]));
   return members.map(m => {
@@ -164,7 +164,7 @@ export function renderOverview() {
   const activeRealSlug = (state.overviewProject && state.overviewProject !== '__general__') ? state.overviewProject : '';
   const activeRealLabel = activeRealSlug ? (labelBySlug.get(activeRealSlug) || activeRealSlug) : '';
   const projBarHTML = !hasMultiProj ? '' : `
-    <div class="ov-proj-bar" role="group" aria-label="按项目筛选">
+    <div class="ov-proj-bar" role="group" aria-label="${english ? 'Filter by project' : '按项目筛选'}">
       <div class="ov-proj-pills">
         <button type="button" class="ov-proj-pill" data-ov-proj="" aria-pressed="${state.overviewProject === '' ? 'true' : 'false'}">${english ? 'All projects (' : '全部项目 ('}${allRooms.length})</button>
         ${projBuckets.map(b => {
@@ -182,6 +182,7 @@ export function renderOverview() {
   `;
 
   const asks = (data.open_questions || []).filter(q => matchRoom(q.room));
+  const canReply = name => state.me?.perms?.includes('post') && byName.has(name) && !byName.get(name).read_only;
   let needsHTML = '';
   if (asks.length === 0) {
     needsHTML = `
@@ -192,7 +193,7 @@ export function renderOverview() {
     `;
   } else {
     needsHTML = `
-      <section aria-label="待处理">
+      <section aria-label="${english ? 'Open questions' : '待处理'}">
         <h2 class="ov-queue-title">${english ? 'Open questions ' : '待处理问题 '}<span>${asks.length}</span></h2>
         <div class="ov-inbox-list">
           ${asks.map(q => `
@@ -204,10 +205,10 @@ export function renderOverview() {
                     </div>
                     <div class="ov-ask-body">${esc(stripMd(q.body))}</div>
                   </button>
-                  <div class="ov-ask-actions">
+                  ${canReply(q.room) ? `<div class="ov-ask-actions">
                     <button type="button" class="btn btn-sm btn-primary" data-ov-reply-room="${esc(q.room)}" data-ov-reply-id="${q.id}">${english ? 'Reply and resolve' : '回复并解决'}</button>
-                    <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="无需回复，标记为已解决">${english ? 'Mark resolved' : '标记解决'}</button>
-                  </div>
+                    <button type="button" class="btn btn-sm btn-ghost" data-ov-resolve-id="${q.id}" title="${english ? 'Resolve without replying' : '无需回复，标记为已解决'}">${english ? 'Mark resolved' : '标记解决'}</button>
+                  </div>` : `<span class="pill">${english ? 'Read only' : '只读'}</span>`}
                 </div>
           `).join('')}
         </div>
@@ -218,14 +219,14 @@ export function renderOverview() {
   const members = getOverviewMembers();
   const onlineCount = members.filter(m => m.status === 'listening' || m.status === 'active').length;
   const pulseHTML = `
-    <section aria-label="成员状态">
+    <section aria-label="${english ? 'Members' : '成员状态'}">
       <h2 id="ovPresenceHeading" class="ov-h">${english ? 'Members · ' : '成员状态 · '}${onlineCount}${english ? ' online / ' : ' 在线 / '}${members.length}</h2>
       <div id="ovPresenceBox" class="ov-pulse">${renderPresenceChipsHTML(members)}</div>
     </section>
   `;
 
   const cardsHTML = rooms.length === 0
-    ? `<div class="ov-empty">还没有房间，点左侧「+」创建一个项目。</div>`
+    ? `<div class="ov-empty">${english ? 'No active rooms in this view.' : '这里暂时没有活跃房间。'}</div>`
     : `<div class="ov-grid">${rooms.map(r => {
         const normAuto = r.autonomy === 'via-lead' ? 'ask-on-major' : r.autonomy;
         const info = AUTONOMY_INFO[normAuto] || AUTONOMY_INFO['ask-on-major'];
@@ -243,17 +244,17 @@ export function renderOverview() {
         return `
           <button type="button" class="ov-card" data-ov-room="${esc(r.name)}">
             <div class="ov-card-head">
-              <span class="ov-card-title">${titleHTML}</span>
+              <span class="ov-card-title" title="${esc(formatRoomLabel(r.name, r.project))}">${titleHTML}</span>
               <span class="room-badges">
                 ${r.unread_count > 0 ? `<span class="pill pill-accent">${r.unread_count}</span>` : ''}
                 ${r.open_questions > 0 ? `<span class="pill pill-ask">${r.open_questions} ${english ? 'open' : '待处理'}</span>` : ''}
-                ${canSuggestArchive ? `<span class="ov-idle-tag" title="该子房已连续 7 天以上无活动且无待处理，可考虑结项归档">${english ? 'Inactive' : '可归档'}</span>` : ''}
+                ${canSuggestArchive ? `<span class="ov-idle-tag" title="${english ? 'No activity for a week and no open questions. Consider archiving.' : '该子房已连续 7 天以上无活动且无待处理，可考虑结项归档'}">${english ? 'Inactive' : '可归档'}</span>` : ''}
               </span>
             </div>
             ${r.topic ? `<div class="ov-topic">${esc(r.topic)}</div>` : ''}
             ${parsed.excerpt ? `<div class="ov-board-excerpt">${esc(parsed.excerpt)}</div>` : ''}
             ${parsed.total > 0 ? `
-              <div class="ov-progress" aria-label="白板清单进度 ${parsed.done}/${parsed.total}">
+              <div class="ov-progress" aria-label="${english ? 'Checklist' : '白板清单进度'} ${parsed.done}/${parsed.total}">
                 <div class="ov-bar"><i style="width:${pct}%"></i></div>
                 <span>${parsed.done}/${parsed.total}</span>
               </div>
@@ -265,7 +266,7 @@ export function renderOverview() {
               <span class="ov-card-meta">
                 <span>${esc(modeLabel)}</span>
                 <span>·</span>
-                <span>${r.last_message_at ? formatTime(r.last_message_at) : (r.board_rev > 0 ? `rev ${r.board_rev}` : '空闲')}</span>
+                <span>${r.last_message_at ? formatTime(r.last_message_at) : (r.board_rev > 0 ? `rev ${r.board_rev}` : (english ? 'Idle' : '暂无动态'))}</span>
               </span>
             </div>
           </button>
@@ -296,9 +297,9 @@ export function renderOverview() {
     const cls = pct >= 95 ? 'is-crit' : (pct >= 80 ? 'is-warn' : '');
     const archTxt = data.archived_count > 0 ? (english ? ` · ${data.archived_count} archived` : ` · 已归档 ${data.archived_count} 个房间`) : '';
     metaBarHTML = `
-      <div class="ov-meta-bar" aria-label="存储与归档概览">
+      <div class="ov-meta-bar" aria-label="${english ? 'Storage and archives' : '存储与归档概览'}">
         <span>${english ? 'Rooms ' : '活跃房间 '}${allRooms.length}${english ? '' : ' 个'}${archTxt}</span>
-        <span class="ov-storage" title="活跃附件 ${storage.active_attachments || 0} 个">
+        <span class="ov-storage" title="${english ? 'Available files' : '可用附件'} · ${storage.active_attachments || 0}">
           <span>${english ? 'File storage ' : '附件空间 '}${formatSize(storage.attachment_bytes || 0)} / ${formatSize(storage.max_storage_bytes)}</span>
           <span class="ov-storage-track ${cls}" aria-hidden="true"><i style="width:${pct}%"></i></span>
         </span>
@@ -310,7 +311,7 @@ export function renderOverview() {
     <div class="ov-col">
       ${projBarHTML}
       ${needsHTML}
-      <section aria-label="活跃房间">
+      <section aria-label="${english ? 'Active rooms' : '活跃房间'}">
         <h2 class="ov-h">${english ? 'Rooms · ' : '房间 · '}${rooms.length}</h2>
         ${cardsHTML}
       </section>
@@ -342,7 +343,7 @@ function wireOverview() {
       try {
         const updated = await api(`/api/messages/${id}/resolve`, { method: 'POST', json: {} });
         updateMessageInStore(updated);
-        toast('已标为已解决');
+        toast(english ? 'Question resolved' : '已解决该问题');
       } catch (err) {
         resBtn.disabled = false;
         toast(err.message);

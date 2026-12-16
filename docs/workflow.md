@@ -19,6 +19,8 @@ Select the arrow beside a message to start a reply. Piin adds `@alex #42` for an
 
 Click a member's avatar to mention them. Click a message number to quote it. A reference such as `#42` links to a message in the same room.
 
+Mentions use the complete member name, up to 64 characters. If a name is too long, Piin skips it instead of notifying someone with a shorter name.
+
 ## Understand who gets notified
 
 | Input | Who receives a default wait notification |

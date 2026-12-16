@@ -121,22 +121,22 @@ export function renderNav() {
     const srBits = [];
     if (r.read_only && !r.archived_at) {
       badges.push(`<span class="pill pill-xs">${english ? 'Read only' : '只读'}</span>`);
-      srBits.push('只读');
+      srBits.push(english ? 'Read only' : '只读');
     }
     if (r.open_questions > 0) {
       badges.push(`<span class="pill pill-ask">${icon('ask', 'i-sm')}<span>${r.open_questions}</span></span>`);
-      srBits.push(`${r.open_questions} 个待处理`);
+      srBits.push(english ? `${r.open_questions} open` : `${r.open_questions} 个待处理`);
     }
     if (r.unread_count > 0 && !isCurrent) {
       badges.push(`<span class="pill pill-accent">${r.unread_count}</span>`);
-      srBits.push(`${r.unread_count} 条未读`);
+      srBits.push(english ? `${r.unread_count} unread` : `${r.unread_count} 条未读`);
     }
     const labelTitle = formatRoomLabel(r.name, r.project || '');
     return `
       <button type="button" class="room-btn${isSub ? ' room-btn-sub' : ''}" data-room="${esc(r.name)}" ${isCurrent ? 'aria-current="page"' : ''} title="${esc(labelTitle)}${r.topic ? ' · ' + esc(r.topic) : ''}">
         <span class="room-left"><span class="room-hash" aria-hidden="true">#</span><span class="room-slug">${esc(displaySlug)}</span></span>
         ${badges.length ? `<span class="room-badges" aria-hidden="true">${badges.join('')}</span>` : ''}
-        ${srBits.length ? `<span class="sr-only">${esc(srBits.join('，'))}</span>` : ''}
+        ${srBits.length ? `<span class="sr-only">${esc(srBits.join(english ? ', ' : '，'))}</span>` : ''}
       </button>
     `;
   };
@@ -146,10 +146,10 @@ export function renderNav() {
 
   let roomsHTML = '';
   if (activeRooms.length === 0 && archivedRooms.length === 0) {
-    roomsHTML = `<div class="nav-empty">暂无项目，点上方「+」新建</div>`;
+    roomsHTML = `<div class="nav-empty">${english ? 'No projects yet.' : '暂无项目。'}</div>`;
   } else {
     if (activeRooms.length === 0) {
-      roomsHTML = `<div class="nav-empty">当前没有活跃房间</div>`;
+      roomsHTML = `<div class="nav-empty">${english ? 'No active rooms.' : '暂时没有活跃房间。'}</div>`;
     } else {
       const groups = new Map();
       for (const r of activeRooms) {
@@ -182,7 +182,7 @@ export function renderNav() {
         ` : '';
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
-            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="在 ${esc(label)} 下新建子房间" title="在「${esc(label)}」下新建子房间">
+            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="${english ? 'New room in ' + esc(label) : '在「' + esc(label) + '」中新建房间'}" title="${english ? 'New room' : '新建房间'}">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             </button>
           </span>
@@ -225,11 +225,12 @@ export function renderNav() {
 // --- Unified Single-Box Quick Switcher & Cross-Room Search (Ctrl/Cmd+K) ---
 
 export function openQuickSwitcher() {
+  closeSheet(false);
   const dlg = $('quickSwitchDlg');
   if (!dlg) return;
   state.qsIdx = 0;
   state.qsSearchHits = [];
-  state.qsSearchBusy = false;
+  state.qsSearchBusy = state.qsSearchFailed = false;
   $('qsInput').value = '';
   renderQuickSwitcher();
   if (!dlg.open) dlg.showModal();
@@ -256,8 +257,9 @@ function scheduleQuickSearch() {
   clearTimeout(searchTimer);
   const q = $('qsInput').value.trim();
   const seq = ++searchSeq;
+  state.qsSearchHits = [];
+  state.qsSearchFailed = false;
   if (!canSearch(q)) {
-    state.qsSearchHits = [];
     state.qsSearchBusy = false;
     renderQuickSwitcher();
     return;
@@ -271,7 +273,7 @@ function scheduleQuickSearch() {
       state.qsSearchHits = data.messages || [];
     } catch (_) {
       if (seq !== searchSeq) return;
-      state.qsSearchHits = [];
+      state.qsSearchFailed = true;
     } finally {
       if (seq === searchSeq) {
         state.qsSearchBusy = false;
@@ -295,7 +297,10 @@ export function renderQuickSwitcher() {
   if (state.qsIdx >= items.length) state.qsIdx = 0;
 
   let html = '';
-  if (items.length === 0) {
+  const failure = english ? 'Message search failed. Try again.' : '消息搜索失败，请重试。';
+  if (!items.length && state.qsSearchFailed) {
+    html = `<div class="qs-empty" role="status">${failure}</div>`;
+  } else if (items.length === 0) {
     const emptyText = state.qsSearchBusy
       ? (english ? 'Searching messages…' : '正在搜索历史消息…')
       : (canSearch(q) ? (english ? 'No matching rooms or messages' : '没有匹配的房间或消息') : (english ? 'No rooms yet' : '暂无房间'));
@@ -335,8 +340,9 @@ export function renderQuickSwitcher() {
         </button>
       `;
     }).join('');
+    if (state.qsSearchFailed) html += `<div class="qs-empty" role="status">${failure}</div>`;
     if (canSearch(q) && state.qsSearchBusy && !addedMsgHeader) {
-      html += `<div class="qs-sec-head">正在搜索消息…</div>`;
+      html += `<div class="qs-sec-head">${english ? 'Searching messages…' : '正在搜索消息…'}</div>`;
     }
   }
   $('qsList').innerHTML = html;
@@ -344,7 +350,7 @@ export function renderQuickSwitcher() {
     $('qsInput').setAttribute('aria-activedescendant', `qs-opt-${state.qsIdx}`);
     const sel = $(`qs-opt-${state.qsIdx}`);
     if (sel) sel.scrollIntoView({ block: 'nearest' });
-  }
+  } else $('qsInput').removeAttribute('aria-activedescendant');
 }
 
 function wireNav() {
@@ -380,13 +386,16 @@ function wireNav() {
   });
 
   $('quickSwitchBtn').addEventListener('click', () => openQuickSwitcher());
+  $('quickSwitchDlg').addEventListener('close', () => {
+    clearTimeout(searchTimer);
+    searchSeq++;
+  });
   $('qsInput').addEventListener('input', () => {
     state.qsIdx = 0;
-    renderQuickSwitcher();
     scheduleQuickSearch();
   });
   $('qsInput').addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;
     const opts = $('qsList').querySelectorAll('.qs-item');
     if (e.key === 'ArrowDown') {
       e.preventDefault();

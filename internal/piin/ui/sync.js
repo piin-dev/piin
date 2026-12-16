@@ -1,20 +1,20 @@
-import { english } from './language.js';
+import { english, sessionExpired } from './language.js';
 // SSE live sync, explicit POST /read cursor (B5/S3), and non-destructive room catch-up (D2).
 // Refetches /api/rooms ONLY on initial load, SSE reconnect, and focus-resume — NEVER per message!
 
-import { $, state, roomApi, api } from './state.js';
+import { $, TOKEN_KEY, state, roomApi, api } from './state.js';
 import {
   setRoomsData, applyPresence, applyRoomDetail, applyIncomingMessageDelta,
   updateMessageInStore, removeMessageFromState, markRoomLocallyRead, removeRoomFromState, invalidate
 } from './store.js';
 import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineFull, scrollToBottom } from './timeline.js';
 import { renderOverview } from './overview.js';
-import { renderRoomPanel } from './panel.js';
+import { renderRoomPanel, showBoardConflict } from './panel.js';
 import { renderNav } from './nav.js';
 import { syncComposerAccess } from './composer.js';
 
 let hooks = {};
-let roomsInFlight = false;
+let roomsInFlight = null;
 
 export function initSync(h) {
   hooks = h;
@@ -28,21 +28,25 @@ export function setConnUI(live) {
 }
 
 export async function refreshRooms() {
-  if (roomsInFlight) return;
-  roomsInFlight = true;
+  const account = state.me;
+  if (!account || roomsInFlight === account) return;
+  roomsInFlight = account;
   try {
     const data = await api('/api/rooms?include_archived=1&include=open_questions');
+    if (account !== state.me) return;
     setRoomsData(data.rooms || [], data.open_questions || []);
     if (state.view === 'overview') {
       await refreshOverview();
     }
   } finally {
-    roomsInFlight = false;
+    if (roomsInFlight === account) roomsInFlight = null;
   }
 }
 
 export async function refreshOverview() {
+  const account = state.me;
   const data = await api('/api/overview');
+  if (account !== state.me) return;
   state.overview = data;
   if (Array.isArray(data.presence)) applyPresence(data.presence);
   renderOverview();
@@ -53,13 +57,14 @@ export function scheduleMarkRead() {
   clearTimeout(state.markReadTimer);
   state.markReadTimer = setTimeout(async () => {
     if (!state.currentRoom || state.messages.length === 0 || document.hidden) return;
+    const room = state.currentRoom;
     const lastId = state.messages[state.messages.length - 1].id;
     try {
-      await api(roomApi(state.currentRoom, '/read'), {
+      await api(roomApi(room, '/read'), {
         method: 'POST',
         json: { last_read_id: lastId }
       });
-      markRoomLocallyRead(state.currentRoom);
+      if (room === state.currentRoom) markRoomLocallyRead(room);
     } catch (_) {}
   }, 400);
 }
@@ -68,12 +73,13 @@ export function scheduleMarkRead() {
 export async function catchUpOpenRoom(replaceMessages = false) {
   if (!state.currentRoom) return;
   const room = state.currentRoom;
+  const seq = state.navSeq;
   try {
     const q = (!replaceMessages && state.messages.length > 0)
       ? `since_id=${state.messages[state.messages.length - 1].id}&limit=100&advance=${document.hidden ? 'false' : 'true'}`
       : `latest=1&limit=50&advance=${document.hidden ? 'false' : 'true'}`;
     const data = await api(`${roomApi(room, '/messages')}?${q}`);
-    if (state.currentRoom !== room) return;
+    if (state.currentRoom !== room || state.navSeq !== seq) return;
 
     const couldPost = state.roomCanPost;
     state.roomMembers = data.members || [];
@@ -113,10 +119,11 @@ export function startSSE() {
           headers: { Authorization: 'Bearer ' + state.token },
           signal: ctrl.signal
         });
+        if (ctrl.signal.aborted) return;
         if (res.status === 401) {
-          localStorage.removeItem('piin_bearer_token');
+          localStorage.removeItem(TOKEN_KEY);
           state.token = '';
-          state.onUnauthorized?.('会话已失效，请重新输入 Token。');
+          state.onUnauthorized?.(sessionExpired);
           return;
         }
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -246,8 +253,7 @@ function handleSSEChunk(chunk) {
     if (ev.room_info.name === state.currentRoom && state.boardEditing) {
       $('boardMeta').textContent = `rev ${ev.room_info.board_rev} · ${ev.room_info.board_updated_by || 'system'}`;
       if (ev.type === 'board' && ev.room_info.board_rev > state.boardEditBaseRev && ev.room_info.board_rev !== prevRev) {
-        $('boardConflictText').textContent = `${ev.room_info.board_updated_by || '另一成员'} 刚刚把白板更新到了 rev ${ev.room_info.board_rev}。`;
-        $('boardConflictBox').hidden = false;
+        showBoardConflict(ev.room_info);
       }
     } else if (ev.room_info.name === state.currentRoom) {
       renderRoomPanel();

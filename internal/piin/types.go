@@ -43,7 +43,9 @@ const (
 	WaitModeAll     = "all"     // firehose: wake on every message in watched rooms
 )
 
-var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9._-]{0,31})`)
+// Capture the whole handle before validation. Truncating a long name here
+// could notify a different member who happens to share its prefix.
+var mentionRe = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._-])@([a-zA-Z0-9._-]+)`)
 
 var (
 	ErrForbidden    = errors.New("forbidden")
@@ -407,7 +409,10 @@ func extractMentions(body string) []string {
 	seen := make(map[string]struct{}, len(matches))
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
-		h := strings.ToLower(m[1])
+		h := m[1]
+		if !ValidPrincipalName(h) {
+			continue
+		}
 		if _, ok := seen[h]; !ok {
 			seen[h] = struct{}{}
 			out = append(out, h)
