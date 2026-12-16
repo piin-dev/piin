@@ -178,9 +178,8 @@ function renderPending(r, head, device, room) {
             <option value="project">${text('整个项目','Entire project')}</option>
           </select></label>
           <label class="field-label">${text('权限','Access')}<select class="input" id="joinAccess">
-            <option value="post">${text('收发消息','Read and post')}</option>
+            <option value="board">${text('协作（收发消息与白板）','Collaborate (messages & board)')}</option>
             <option value="read">${text('只读','Read only')}</option>
-            <option value="board">${text('收发和编辑白板','Post and edit board')}</option>
           </select></label>
         </div>
       </div>

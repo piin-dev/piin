@@ -26,7 +26,7 @@ function inspect(area) {
       '.room-panel,.panel-head,#roomSettingsDetails,.panel-section,.autonomy-grid,.board-section,.settings-summary',
     edit: '.board-edit,.board-edit-foot,#boardEditView,.board-section',
     search: '#quickSwitchDlg .dlg-inner,.qs-list,.qs-item',
-    members: '#membersDlg .dlg-inner,.connect-strip,.members-admin-head,.token-row,.token-row-actions,.member-devices',
+    members: '#membersDlg .dlg-inner,.connect-strip,.members-admin-head,.members-toolbar,.member-group,.token-row,.token-row-actions,.member-devices',
     invite: '#membersDlg .dlg-inner,.token-form-grid,.token-row',
   };
   const check = (issue, ok) => {
@@ -771,6 +771,74 @@ async function main() {
     await boardPage.waitForSelector(`[data-msg-id="${first.id}"].flash`);
     await boardPage.close();
     console.log('Read-only board, cross-room rejection and deep reference passed.');
+
+    // Member grouping, search, and honest permission preservation (post-only, board-only, :read + wildcard, admin).
+    const postOnlyRes = await request('/api/admin/tokens', {
+      name: 'bot-post-only', role: 'agent', rooms: ['atlas/main', 'boa/main:read'], perms: ['read', 'post']
+    }, token, 'POST');
+    const boardOnlyRes = await request('/api/admin/tokens', {
+      name: 'bot-board-only', role: 'agent', rooms: ['atlas/*', 'atlas/empty:read', 'boa/main:read'], perms: ['read', 'board']
+    }, token, 'POST');
+    const memPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    memPage.setDefaultTimeout(8000);
+    memPage.on('pageerror', e => fail('members error ' + e.message, engine));
+    memPage.on('console', m => { if (m.type() === 'error') fail(m.text().slice(0, 100), engine); });
+    await memPage.goto(origin + '/?lang=en#room/' + room);
+    await memPage.fill('#tokenInput', token);
+    await memPage.click('#loginSubmitBtn');
+    await memPage.waitForSelector('#roomsList .room-group');
+    if (output) await memPage.screenshot({ path: path.join(output, `${engine}-sidebar-desktop.png`) });
+    await memPage.click('#membersFooterBtn');
+    await memPage.waitForSelector('#tokensList .member-group');
+    const groupKeys = await memPage.locator('#tokensList .member-group').evaluateAll(els => els.map(e => e.dataset.memberGroup));
+    assert.equal(groupKeys[0], '__global__', 'Workspace (*) group must sort first');
+    assert.ok(groupKeys.includes('proj:atlas'), 'Single-project members with boa/main:read stay under Atlas group');
+    const postRowText = await memPage.locator('#tokensList .token-row', { hasText: 'bot-post-only' }).textContent();
+    const boardRowText = await memPage.locator('#tokensList .token-row', { hasText: 'bot-board-only' }).textContent();
+    assert.match(postRowText, /Custom \(read · post\)/);
+    assert.match(boardRowText, /Custom \(read · board\)/);
+    if (output) await memPage.screenshot({ path: path.join(output, `${engine}-members-grouped.png`) });
+    // Search narrows cleanly and auto-expands matching groups.
+    await memPage.fill('#memberSearchInput', 'bot-board-only');
+    assert.equal(await memPage.locator('#tokensList .token-row').count(), 1);
+    await memPage.fill('#memberSearchInput', 'no-such-handle-xyz');
+    assert.equal(await memPage.locator('#tokensList .token-row').count(), 0);
+    await memPage.fill('#memberSearchInput', '');
+    // Editing post-only member without changing perms must preserve ['read', 'post'] verbatim (no silent board escalation).
+    await memPage.click('[data-tok-edit="bot-post-only"]');
+    assert.equal(await memPage.inputValue('#tokAccessSelect'), 'custom');
+    assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), true);
+    assert.equal(await memPage.isChecked('input[name="tokPerm"][value="board"]'), false);
+    await memPage.fill('#tokRoomsInput', 'atlas/*, boa/main:read');
+    await memPage.click('#saveTokenBtn');
+    await memPage.waitForSelector('#tokenForm', { state: 'hidden' });
+    // Editing board-only member without changing perms must preserve ['read', 'board'] verbatim (no silent post escalation).
+    await memPage.click('[data-tok-edit="bot-board-only"]');
+    assert.equal(await memPage.inputValue('#tokAccessSelect'), 'custom');
+    assert.equal(await memPage.isChecked('input[name="tokPerm"][value="post"]'), false);
+    assert.equal(await memPage.isChecked('input[name="tokPerm"][value="board"]'), true);
+    await memPage.click('#saveTokenBtn');
+    await memPage.waitForSelector('#tokenForm', { state: 'hidden' });
+    // Verify backend ACL still enforces preserved perms (post-only cannot write board; board-only cannot post chat).
+    const postBoardRes = await fetch(origin + '/api/rooms/atlas/main/board', {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + postOnlyRes.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'escalated', expected_rev: 0 })
+    });
+    assert.equal(postBoardRes.status, 403, 'post-only member must still be denied board write after edit');
+    const boardPostRes = await fetch(origin + '/api/rooms/atlas/main/messages', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + boardOnlyRes.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: 'escalated', kind: 'chat' })
+    });
+    assert.equal(boardPostRes.status, 403, 'board-only member must still be denied chat post after edit');
+    // Verify new invite defaults to collaborator (read+post+board) and Admin toggle works independently.
+    await memPage.click('#newTokenToggleBtn');
+    assert.equal(await memPage.inputValue('#tokAccessSelect'), 'collab');
+    assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), false);
+    assert.equal(await memPage.isChecked('#tokAdminCheck'), false);
+    await memPage.close();
+    console.log('Member grouping, search, and legacy permission preservation passed.');
     for (const [message, where] of failures) console.error(message, where.length, where.slice(0, 2).join(' / '));
     if (output)
       fs.writeFileSync(

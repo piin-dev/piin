@@ -3,7 +3,7 @@ import { english } from './language.js';
 // and Server Update check / 1-click self-update.
 
 import {
-  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, state, caps, splitRoom,
+  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps, splitRoom,
   buildCliCommand, buildJoinPrompt, api, toast
 } from './state.js';
 import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
@@ -11,6 +11,97 @@ import { confirmDialog } from './dialogs.js';
 
 let hooks = {};
 let memberSession = 0;
+const collapsedMemberGroups = new Set();
+
+function classifyPerms(perms) {
+  const list = Array.isArray(perms) ? perms : [];
+  const set = new Set(list);
+  const isAdmin = set.has('admin');
+  const base = ['read', 'post', 'board'].filter(p => set.has(p));
+  const extra = list.filter(p => !['read', 'post', 'board', 'admin'].includes(p));
+  let mode = 'custom';
+  if (extra.length === 0 && base.length === 3) mode = 'collab';
+  else if (extra.length === 0 && base.length === 1 && base[0] === 'read') mode = 'read';
+  return { mode, isAdmin, base, extra, set };
+}
+
+function formatPermSummary(perms) {
+  const { mode, isAdmin, base, extra } = classifyPerms(perms);
+  if (mode === 'collab') {
+    return isAdmin
+      ? { text: english ? 'Admin' : '管理员', custom: false }
+      : { text: english ? 'Collaborator' : '协作', custom: false };
+  }
+  if (mode === 'read') {
+    return isAdmin
+      ? { text: english ? 'Read only · Admin' : '只读 · 管理员', custom: false }
+      : { text: english ? 'Read only' : '只读', custom: false };
+  }
+  const raw = [...base, ...extra].join(' · ') || (english ? 'none' : '无');
+  const suffix = isAdmin ? (english ? ' · Admin' : ' · 管理员') : '';
+  return {
+    text: `${english ? 'Custom' : '自定义'} (${raw})${suffix}`,
+    custom: true
+  };
+}
+
+function syncAccessUI(mode) {
+  const wrap = $('tokCustomPermsWrap');
+  if (wrap) wrap.hidden = mode !== 'custom';
+  if (mode === 'collab') {
+    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => { cb.checked = true; });
+  } else if (mode === 'read') {
+    document.querySelectorAll('input[name="tokPerm"]').forEach(cb => { cb.checked = cb.value === 'read'; });
+  }
+}
+
+function buildProjectLabelMap() {
+  const map = new Map([[DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME]]);
+  for (const r of (state.rooms || [])) {
+    const sp = splitRoom(r.name);
+    if (!sp) continue;
+    const label = (r.project || '').trim();
+    if (label && (r.name.endsWith('/main') || !map.has(sp.project))) {
+      map.set(sp.project, label);
+    }
+  }
+  return map;
+}
+
+function memberGroupInfo(member, projectLabels) {
+  const rooms = member.rooms || [];
+  if (rooms.some(r => r === '*' || r === '*:read')) {
+    return { key: '__global__', label: english ? 'Workspace (*)' : '全局（*）', rank: 0 };
+  }
+  const writable = new Set();
+  const readOnly = new Set();
+  for (const raw of rooms) {
+    const isRo = raw.endsWith(':read');
+    const clean = isRo ? raw.slice(0, -5) : raw;
+    const slash = clean.indexOf('/');
+    const proj = slash > 0 ? clean.slice(0, slash) : clean;
+    if (!proj) continue;
+    if (isRo) readOnly.add(proj);
+    else writable.add(proj);
+  }
+  if (writable.size === 1) {
+    const [slug] = writable;
+    return { key: `proj:${slug}`, label: projectLabels.get(slug) || slug, rank: 1 };
+  }
+  if (writable.size > 1) {
+    return { key: '__multi__', label: english ? 'Multi-project' : '跨项目', rank: 2 };
+  }
+  const roScope = new Set(readOnly);
+  if (roScope.size > 1) roScope.delete(DEFAULT_PROJECT_SLUG);
+  if (roScope.size === 1) {
+    const [slug] = roScope;
+    return { key: `proj:${slug}`, label: projectLabels.get(slug) || slug, rank: 1 };
+  }
+  if (roScope.size > 1) {
+    return { key: '__multi__', label: english ? 'Multi-project' : '跨项目', rank: 2 };
+  }
+  return { key: '__other__', label: english ? 'Unassigned' : '未分配房间', rank: 3 };
+}
 export function initAdmin(h) {
   hooks = h;
   wireAdmin();
@@ -118,13 +209,58 @@ export function renderTokensList() {
   const el = $('tokensList');
   if (!el) return;
   const list = state.adminTokens || [];
+  const metaEl = $('memberCountMeta');
+  const toolbar = $('membersToolbar');
+  if (toolbar) toolbar.hidden = list.length === 0;
   if (list.length === 0) {
+    if (metaEl) metaEl.textContent = '';
     el.innerHTML = `<div class="nav-empty">${english ? 'No members configured yet.' : '暂无成员。'}</div>`;
     return;
   }
-  const expanded = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.devices));
+  const expanded = new Set([...el.querySelectorAll('details[data-devices][open]')].map(d => d.dataset.devices));
+  const query = ($('memberSearchInput')?.value || '').trim().toLowerCase();
+  const projectLabels = buildProjectLabelMap();
   const myName = state.me?.name || '';
-  el.innerHTML = list.map(t => {
+
+  const enriched = list.map(t => {
+    const group = memberGroupInfo(t, projectLabels);
+    const perm = formatPermSummary(t.perms || []);
+    const haystack = [
+      t.name,
+      t.role || '',
+      t.role === 'human' ? '人类' : '',
+      group.label,
+      ...(t.rooms || []),
+      ...(t.perms || []),
+      perm.text,
+      ...(t.devices || []).map(d => d.label || '')
+    ].join(' ').toLowerCase();
+    return { member: t, group, perm, haystack };
+  });
+
+  const filtered = query ? enriched.filter(x => x.haystack.includes(query)) : enriched;
+  if (metaEl) {
+    metaEl.textContent = query
+      ? (english ? `${filtered.length} of ${list.length}` : `${filtered.length} / ${list.length} 名成员`)
+      : (english ? `${list.length} members` : `共 ${list.length} 名成员`);
+  }
+  if (filtered.length === 0) {
+    el.innerHTML = `<div class="nav-empty">${english ? 'No matching members.' : '没有匹配的成员。'}</div>`;
+    return;
+  }
+
+  const groups = new Map();
+  for (const item of filtered) {
+    if (!groups.has(item.group.key)) {
+      groups.set(item.group.key, { ...item.group, items: [] });
+    }
+    groups.get(item.group.key).items.push(item);
+  }
+  const sortedGroups = Array.from(groups.values()).sort((a, b) =>
+    (a.rank - b.rank) || a.label.localeCompare(b.label)
+  );
+
+  const renderMemberRow = ({ member: t, perm }) => {
     const isSelf = t.name === myName;
     const issueLabel = t.has_primary_token === false ? (english ? 'Generate token' : '生成令牌') : (english ? 'Regenerate token' : '重新生成令牌');
     const roleLabel = t.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
@@ -135,7 +271,6 @@ export function renderTokensList() {
       }
       return `<span class="token-tag">${esc(r)}</span>`;
     }).join('');
-    const permsHTML = (t.perms || []).join(' · ');
     return `
       <div class="token-row">
         <div class="token-row-main">
@@ -148,7 +283,7 @@ export function renderTokensList() {
             </div>
             <div class="token-row-acl">
               ${roomsHTML}
-              <span>${esc(permsHTML)}</span>
+              <span class="token-perm-label${perm.custom ? ' token-perm-custom' : ''}">${esc(perm.text)}</span>
             </div>
           </div>
         </div>
@@ -159,6 +294,33 @@ export function renderTokensList() {
         </div>
         ${memberDevices(t)}
       </div>
+    `;
+  };
+
+  const rankMember = (x) => {
+    const t = x.member;
+    if (t.name === myName) return 0;
+    if ((t.perms || []).includes('admin')) return 1;
+    if (t.role === 'human') return 2;
+    return 3;
+  };
+
+  el.innerHTML = sortedGroups.map(g => {
+    g.items.sort((a, b) => (rankMember(a) - rankMember(b)) || a.member.name.localeCompare(b.member.name));
+    const isOpen = query ? true : !collapsedMemberGroups.has(g.key);
+    return `
+      <details class="member-group" data-member-group="${esc(g.key)}" ${isOpen ? 'open' : ''}>
+        <summary class="member-group-head">
+          <span class="member-group-title">
+            <svg class="i i-sm chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+            <span>${esc(g.label)}</span>
+          </span>
+          <span class="pill pill-xs">${g.items.length}</span>
+        </summary>
+        <div class="member-group-body">
+          ${g.items.map(renderMemberRow).join('')}
+        </div>
+      </details>
     `;
   }).join('');
   el.querySelectorAll('[data-devices]').forEach(d => { d.open = expanded.has(d.dataset.devices); });
@@ -264,10 +426,13 @@ export function openTokenForm(existing = null) {
     $('inviteProjectSelect').value = splitRoom(state.currentRoom)?.project || '';
     applyInviteProjectChoice();
   }
-  const permSet = new Set(existing ? (existing.perms || []) : ['read', 'post', 'board']);
+  const permInfo = classifyPerms(existing ? (existing.perms || []) : ['read', 'post', 'board']);
+  $('tokAccessSelect').value = permInfo.mode;
+  $('tokAdminCheck').checked = permInfo.isAdmin;
   document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
-    cb.checked = permSet.has(cb.value);
+    cb.checked = permInfo.set.has(cb.value);
   });
+  $('tokCustomPermsWrap').hidden = permInfo.mode !== 'custom';
   (existing ? $('tokRoomsInput') : $('tokNameInput')).focus();
 }
 
@@ -392,9 +557,21 @@ function wireAdmin() {
     memberSession++;
     clearIssuedToken();
     state.adminTokens = [];
+    collapsedMemberGroups.clear();
+    if ($('memberSearchInput')) $('memberSearchInput').value = '';
+    if ($('memberCountMeta')) $('memberCountMeta').textContent = '';
     $('tokensList').replaceChildren();
     $('grantMembersChecks').replaceChildren();
   });
+  $('memberSearchInput')?.addEventListener('input', renderTokensList);
+  $('tokensList')?.addEventListener('toggle', (e) => {
+    const groupEl = e.target;
+    if (!(groupEl instanceof HTMLDetailsElement) || !groupEl.dataset.memberGroup) return;
+    if (($('memberSearchInput')?.value || '').trim()) return;
+    if (groupEl.open) collapsedMemberGroups.delete(groupEl.dataset.memberGroup);
+    else collapsedMemberGroups.add(groupEl.dataset.memberGroup);
+  }, true);
+  $('tokAccessSelect')?.addEventListener('change', (e) => syncAccessUI(e.target.value));
   window.addEventListener('pagehide', () => {
     memberSession++;
     clearIssuedToken();
@@ -481,7 +658,13 @@ function wireAdmin() {
     const name = $('tokNameInput').value.trim().toLowerCase();
     const role = $('tokRoleSelect').value;
     const rooms = $('tokRoomsInput').value.split(',').map(s => s.trim()).filter(Boolean);
-    const perms = Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(cb => cb.value);
+    const accessMode = $('tokAccessSelect').value;
+    const basePerms = accessMode === 'collab'
+      ? ['read', 'post', 'board']
+      : accessMode === 'read'
+        ? ['read']
+        : Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(cb => cb.value);
+    const perms = $('tokAdminCheck').checked ? [...basePerms, 'admin'] : basePerms;
     if (rooms.length === 0) {
       errEl.textContent = english ? 'Rooms cannot be empty (e.g. * or atlas/*).' : '可见房间不能为空（例如 * 或 piik/*）';
       errEl.hidden = false;

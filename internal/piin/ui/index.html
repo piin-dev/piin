@@ -647,12 +647,24 @@
         <input id="tokRoomsInput" class="input" required placeholder="例如 atlas/*, boa/main:read" />
 
 
-        <span class="field-label">权限</span>
-        <div class="perm-checks">
-          <label><input type="checkbox" name="tokPerm" value="read" checked /> <code>read</code> 读取</label>
-          <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息和上传附件</label>
-          <label><input type="checkbox" name="tokPerm" value="board" checked /> <code>board</code> 改白板</label>
-          <label><input type="checkbox" name="tokPerm" value="admin" /> <code>admin</code> 管理员</label>
+        <label class="field-label" for="tokAccessSelect">权限</label>
+        <div class="perm-picker">
+          <select id="tokAccessSelect" class="input">
+            <option value="collab">协作（收发消息与编辑白板）</option>
+            <option value="read">只读（仅阅读消息）</option>
+            <option value="custom">自定义细粒度权限…</option>
+          </select>
+          <div id="tokCustomPermsWrap" class="perm-custom-wrap" hidden>
+            <div class="perm-checks mt-0">
+              <label><input type="checkbox" name="tokPerm" value="read" checked /> <code>read</code> 读取</label>
+              <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息和上传附件</label>
+              <label><input type="checkbox" name="tokPerm" value="board" checked /> <code>board</code> 改白板</label>
+            </div>
+          </div>
+          <label class="perm-admin-toggle">
+            <input type="checkbox" id="tokAdminCheck" />
+            <span>管理员（可管理成员、设备与房间设置）</span>
+          </label>
         </div>
 
         <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
@@ -660,6 +672,12 @@
           <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建成员并显示令牌</button>
         </div>
       </form>
+
+      <div id="membersToolbar" class="members-toolbar">
+        <input id="memberSearchInput" class="input member-search" type="search"
+               placeholder="搜索成员名、项目、房间或设备…" aria-label="搜索成员" autocomplete="off" />
+        <span id="memberCountMeta" class="members-count-meta" aria-live="polite"></span>
+      </div>
 
       <div id="tokensList" class="tokens-list"></div>
       <div class="tokens-foot">
