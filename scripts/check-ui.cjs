@@ -301,9 +301,10 @@ async function interactions(browser, origin, fixture) {
   await page.fill('#msgInput', '');
   await page.waitForSelector('.room-btn[aria-current="page"] .draft-marker', { state: 'detached' });
   console.log('interactions: files, long filenames, lightbox, narrow dialogs');
+  const portrait = await page.screenshot({ clip: { x: 0, y: 0, width: 96, height: 560 } });
   const png = await page.locator('.stage-head').screenshot();
   await page.locator('#filePicker').setInputFiles([
-    { name: 'image1.png', mimeType: 'image/png', buffer: png },
+    { name: 'image1.png', mimeType: 'image/png', buffer: portrait },
     { name: 'image2.png', mimeType: 'image/png', buffer: png },
     { name: 'sample'.repeat(30) + '.txt', mimeType: 'text/plain', buffer: Buffer.from('test') },
   ]);
@@ -330,13 +331,43 @@ async function interactions(browser, origin, fixture) {
   await click('#filesBtn');
   await visible('.file-choice');
   await noOverflow('#filesDlg .dlg-inner,#fileChoices,.file-choice');
-  await click('.file-choice:has(img) [data-view] >> nth=0');
-  await visible('#lightboxDlg');
-  await canReach('#lightboxDlg [data-close-dlg]');
-  await noOverflow('.lightbox-bar');
-  await escape();
-  await escape();
+  const previews = page.locator('.file-choice:has(img) [data-view]');
+  const waitImage = (name) => page.waitForFunction(filename => {
+    const img = document.getElementById('lightboxImg');
+    return img.alt === filename && img.complete && img.naturalWidth > 0;
+  }, name);
+  for (const side of ['left', 'right']) {
+    await previews.first().click();
+    await waitImage('image1.png');
+    await canReach('#lightboxDlg [data-close-dlg]');
+    await noOverflow('.lightbox-bar');
+    if (side === 'left') {
+      await click('#lightboxSelected');
+      await click('#lightboxImg');
+      assert.equal(await page.getAttribute('#zoomImage', 'aria-pressed'), 'true');
+      await click('#lightboxImg');
+    }
+    const viewport = await page.locator('#imageViewport').boundingBox();
+    const image = await page.locator('#lightboxImg').boundingBox();
+    assert.ok(viewport.width > image.width + 24, 'Portrait needs clickable side margins');
+    const x = side === 'left' ? viewport.x + 10 : viewport.x + viewport.width - 10;
+    await page.mouse.click(x, viewport.y + viewport.height / 2);
+    await page.waitForSelector('#lightboxDlg', { state: 'hidden' });
+    assert.ok(await page.isVisible('#filesDlg'));
+    assert.equal(await page.locator('.file-choice input:checked').count(), 1);
+  }
   await resize(1280, 800);
+  await previews.first().click();
+  await waitImage('image1.png');
+  await click('#imageNext');
+  await waitImage('image2.png');
+  const wrap = await page.locator('.lightbox-wrap').boundingBox();
+  const bar = await page.locator('.lightbox-bar').boundingBox();
+  assert.ok(bar.x > wrap.x + 8, 'Landscape needs space beside the toolbar');
+  await page.mouse.click((wrap.x + bar.x) / 2, bar.y + bar.height / 2);
+  await page.waitForSelector('#lightboxDlg', { state: 'hidden' });
+  assert.ok(await page.isVisible('#filesDlg'));
+  await escape();
   await logout();
   await open(reader, 'overview');
   await visible('.ov-ask-row');
