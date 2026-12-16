@@ -562,14 +562,27 @@ function trimBalancedUrl(rawUrl) {
   return { url, trail };
 }
 
-function normalizeMentionCandidate(raw) {
-  // Strip only trailing sentence dots (e.g. @codex. or @owner...); keep trailing hyphens/underscores (e.g. @all-).
-  const handle = String(raw || '').replace(/\.+$/, '');
-  const trail = String(raw || '').slice(handle.length);
-  if (!handle || handle.length > 64 || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(handle)) {
-    return null;
+function resolveMentionCandidate(raw, opts) {
+  const known = opts?.knownMentions;
+  const full = String(raw || '');
+  const valid = (s) => s.length >= 1 && s.length <= 64 && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(s);
+  // Prefer an exact room-member match before stripping trailing dots (so a member named "all." never becomes "@all").
+  if (known && known.size > 0 && valid(full) && known.has(full.toLowerCase())) {
+    return { handle: full, norm: full.toLowerCase(), trail: '' };
   }
-  return { handle, norm: handle.toLowerCase(), trail };
+  let end = full.length;
+  while (end > 0 && full[end - 1] === '.') {
+    end--;
+    const cand = full.slice(0, end);
+    if (known && known.size > 0 && valid(cand) && known.has(cand.toLowerCase())) {
+      return { handle: cand, norm: cand.toLowerCase(), trail: full.slice(end) };
+    }
+  }
+  const handle = full.slice(0, end);
+  if (!valid(handle)) return null;
+  const norm = handle.toLowerCase();
+  if (!isKnownMention(norm, opts)) return null;
+  return { handle, norm, trail: full.slice(end) };
 }
 
 function isKnownMention(norm, opts) {
@@ -781,8 +794,8 @@ function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
       const raw = s.slice(i + 1, j);
       const isScopedPkg = raw.length > 0 && s[j] === '/' && j + 1 < s.length && /[a-zA-Z0-9._-]/.test(s[j + 1]);
       if (allowMentionAt(prev) && raw.length > 0 && !isScopedPkg) {
-        const parsed = normalizeMentionCandidate(raw);
-        if (parsed && isKnownMention(parsed.norm, opts)) {
+        const parsed = resolveMentionCandidate(raw, opts);
+        if (parsed) {
           out += emit(`<span class="mention">@${parsed.handle}</span>`);
           if (parsed.trail) pushPlain(parsed.trail);
           else plainTail = (plainTail + '@' + parsed.handle).slice(-32);

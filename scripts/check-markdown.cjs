@@ -229,6 +229,11 @@ async function main() {
     assert.deepEqual(extractFromHtml('[@sampleagent #42](https://piin.dev/a/#8)'), { mentions: ['sampleagent'], refs: [] });
     assert.deepEqual(extractFromHtml('<https://example.org/@all#42>，HTTPS://example.org/@all#8 @sampleagent'), { mentions: ['sampleagent'], refs: [] });
     assert.deepEqual(extractFromHtml('#42abc #0 #01 #9007199254740992'), { mentions: [], refs: [] });
+
+    // Exact dot-ending member match takes priority over stripping trailing sentence dots (#1714).
+    const dotMemberOpts = { knownMentions: new Set(['all', 'all.', 'codex']) };
+    const dotHtml = renderMarkdown('Ping @all. and @all... and @codex.', dotMemberOpts);
+    assert.ok(dotHtml.includes('<span class="mention">@all.</span> and <span class="mention">@all.</span>.. and <span class="mention">@codex</span>.'));
   }
 
   console.log('ALL MARKDOWN PARSER TESTS PASSED (14 suites)');
