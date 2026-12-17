@@ -584,8 +584,8 @@ export function renderMarkdown(raw, opts = null) {
   return out.join('');
 }
 
-function restoreTokens(s, tokens) {
-  return s.replace(/\u0001TK(\d+)\u0001/g, (_, i) => tokens[Number(i)]);
+function restoreTokens(s, tokens, part = 'html') {
+  return s.replace(/\u0001TK(\d+)\u0001/g, (match, i) => tokens[Number(i)][part] ?? match);
 }
 
 function trimBalancedUrl(rawUrl) {
@@ -676,11 +676,11 @@ function extractMarkdownLinks(text, stash, tokens, opts) {
               if (pDepth === 0) { endParen = j; break; }
             }
           }
-          if (endParen > urlStart) {
+          const rawHref = endParen > urlStart ? restoreTokens(text.slice(urlStart, endParen), tokens, 'source') : '';
+          if (rawHref && !/\s/.test(rawHref)) {
             const rawLabel = text.slice(i + 1, closeBracket);
-            const rawHref = text.slice(urlStart, endParen);
-            // Parse emphasis and @mentions inside link labels, but never nest interactive <button> refs inside <a>.
-            const renderedLabel = restoreTokens(renderInlineNoLinks(esc(rawLabel), linkLabelOpts, null, true), tokens);
+            // A link owns the only action in its label, even for stashed references and timestamps.
+            const renderedLabel = restoreTokens(renderInlineNoLinks(esc(rawLabel), linkLabelOpts, null, true), tokens, 'label');
             out += stash(`<a href="${esc(rawHref)}" target="_blank" rel="noopener noreferrer">${renderedLabel}</a>`);
             i = endParen + 1;
             continue;
@@ -695,9 +695,9 @@ function extractMarkdownLinks(text, stash, tokens, opts) {
 
 function renderInline(text, opts = null) {
   const tokens = [];
-  const stash = (html) => {
+  const stash = (html, label = html, source) => {
     const i = tokens.length;
-    tokens.push(html);
+    tokens.push({ html, label, source });
     return `\u0001TK${i}\u0001`;
   };
   const raw = String(text || '').replace(/\u0000|\u0001/g, '');
@@ -714,12 +714,15 @@ function renderInline(text, opts = null) {
         if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && /[^ ]/.test(inner)) {
           inner = inner.slice(1, -1);
         }
+        // The same span is literal code in a link label and unformatted source in a URL.
+        const literal = `<code>${esc(inner)}</code>`;
+        const stashCode = (html = literal) => stash(html, literal, raw.slice(i, close + n));
         const trimmed = inner.trim();
         // Single-backtick isolated refs remain navigable / quiet references; double-backtick stays literal code.
         if (n === 1 && opts?.resolveRoomRef && /^[#＃][a-z0-9][a-z0-9._-]{0,31}\/[a-z0-9][a-z0-9._-]{0,63}$/i.test(trimmed)) {
           const roomRef = opts.resolveRoomRef(trimmed.slice(1).toLowerCase());
           if (roomRef) {
-            s += stash(`<button type="button" class="msg-ref room-ref" data-action="jump-room" data-room="${esc(roomRef.name)}" title="${esc(roomRef.title || '#' + roomRef.name)}">#${esc(roomRef.name)}</button>`);
+            s += stashCode(`<button type="button" class="msg-ref room-ref" data-action="jump-room" data-room="${esc(roomRef.name)}" title="${esc(roomRef.title || '#' + roomRef.name)}">#${esc(roomRef.name)}</button>`);
             i = close + n;
             continue;
           }
@@ -729,7 +732,7 @@ function renderInline(text, opts = null) {
           const ref = Number.isSafeInteger(id) ? opts.resolveMsgRef(id) : null;
           if (ref) {
             const cls = ref.loaded ? 'msg-ref' : 'msg-ref is-older';
-            s += stash(`<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${id}</button>`);
+            s += stashCode(`<button type="button" class="${cls}" data-action="jump-ref" data-ref-id="${id}">#${id}</button>`);
             i = close + n;
             continue;
           }
@@ -738,7 +741,7 @@ function renderInline(text, opts = null) {
           const norm = trimmed.slice(1).toLowerCase();
           if (isKnownMention(norm, opts)) {
             const hint = english ? 'Reference only. No notification sent.' : '仅引用，不发送提醒';
-            s += stash(`<span class="mention reference" title="${hint}">@${esc(trimmed.slice(1))}</span>`);
+            s += stashCode(`<span class="mention reference" title="${hint}">@${esc(trimmed.slice(1))}</span>`);
             i = close + n;
             continue;
           }
@@ -747,12 +750,12 @@ function renderInline(text, opts = null) {
           const um = trimmed.match(UTC_TS_EXACT_RE);
           const iso = um && parseUTCTimestamp(um);
           if (iso) {
-            s += stash(`<time class="md-utc" datetime="${iso}" tabindex="0">${esc(trimmed)}</time>`);
+            s += stashCode(`<time class="md-utc" datetime="${iso}" tabindex="0">${esc(trimmed)}</time>`);
             i = close + n;
             continue;
           }
         }
-        s += stash(`<code>${esc(inner)}</code>`);
+        s += stashCode();
         i = close + n;
         continue;
       }
@@ -770,8 +773,8 @@ function renderInline(text, opts = null) {
   s = s.replace(
     /(^|[\s([{"'<：，。；、（「『【《])(https?:\/\/[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+)/gi,
     (_, pre, rawUrl) => {
-      const { url, trail } = trimBalancedUrl(rawUrl);
-      if (!/^https?:\/\/[^/\s]+/i.test(url)) return pre + rawUrl;
+      const { url, trail } = trimBalancedUrl(restoreTokens(rawUrl, tokens, 'source'));
+      if (!/^https?:\/\/[^/\s]+/i.test(url) || /[\s\u0001]/.test(url)) return pre + rawUrl;
       return pre + stash(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`) + trail;
     }
   );

@@ -68,6 +68,27 @@ async function main() {
     assert.equal((html.match(/<a /g) || []).length, 1);
     assert.ok(!html.includes('href="javascript:'));
     assert.ok(!html.includes('href="data:'));
+
+    // Link labels have one target, even when a code span would be interactive on its own.
+    const refs = { ...opts, resolveRoomRef: name => ({ name, title: name }) };
+    const stamp = '2026-12-17T08:45Z';
+    const quoted = ['#42', '#piin/main', stamp].map(text => '`' + text + '`').join(' ');
+    const mixed = renderMarkdown('[**See** ' + quoted + '](https://example.org/a_(b)) ' + quoted, refs);
+    const [link, after] = mixed.split('</a>');
+    assert.ok(link.endsWith('<strong>See</strong> <code>#42</code> <code>#piin/main</code> <code>' + stamp + '</code>'));
+    assert.doesNotMatch(link, /<button|<time|tabindex=/);
+    assert.match(after, /data-ref-id="42"/);
+    assert.match(after, /data-room="piin\/main"/);
+    assert.match(after, /<time class="md-utc"/);
+    const url = 'https://example.org/?at=`' + stamp + '`';
+    for (const sample of [url, '[window](' + url + ')']) {
+      const rendered = renderMarkdown(sample, refs);
+      assert.ok(rendered.includes('href="' + url + '"'));
+      assert.doesNotMatch(rendered, /\u0001|<time/);
+    }
+    const escaped = renderMarkdown('[`<&>`](https://example.org/`">&`)', refs);
+    assert.ok(escaped.includes('href="https://example.org/`&quot;&gt;&amp;`"'));
+    assert.ok(escaped.includes('<code>&lt;&amp;&gt;</code>'));
   }
 
   // 7. Fenced code blocks: c++ with trailing space, 4-backtick outer fence, tilde fence, unclosed fence.
