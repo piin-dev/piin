@@ -63,6 +63,15 @@ function inspect(area) {
       target('.msg-gutter .avatar-btn', 'avatar');
     }
     target('.msg-id-btn', 'hit-inline');
+    for (const id of document.querySelectorAll('.msg-head .msg-id-btn')) {
+      const time = id.closest('.msg-head').querySelector('.msg-time').getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(id);
+      const label = text.getBoundingClientRect();
+      const hit = id.getBoundingClientRect();
+      check('time and message ID wrap separately', close(time.top + time.height / 2, hit.top + hit.height / 2));
+      check('message ID text gap', close(label.left - time.right, px('pair-gap') + px('space-1')));
+    }
     target('.msg-tools', 'hit-sm');
     target('[data-action="ask-more"]', 'hit-sm');
     target('#sendBtn', 'hit');

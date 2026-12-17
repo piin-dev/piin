@@ -503,7 +503,7 @@
   .msg-author { font-weight: var(--weight-strong); font-size: var(--fs-ui); color: var(--text); }
   .msg-time { font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
   .msg-id-btn {
-    min-width: var(--hit-inline); min-height: var(--hit-inline);
+    min-width: var(--hit-inline); min-height: var(--hit-inline); text-align: start;
     border: 0; background: transparent; padding: 0 var(--space-1); border-radius: var(--r-small);
     font-family: var(--mono); font-size: var(--fs-micro); color: var(--muted); font-variant-numeric: tabular-nums;
     transition: background var(--t-fast), color var(--t-fast);

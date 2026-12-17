@@ -160,7 +160,10 @@
             <div class="msg-gutter"><span class="avatar-btn"><span class="avatar">AL</span></span></div>
             <div>
               <div class="msg-head">
-                <div class="msg-author-row"><span class="msg-author">Alex</span><time class="msg-time">10:24</time></div>
+                <div class="msg-author-row">
+                  <span class="msg-author">Alex</span>
+                  <span class="inline-row"><time class="msg-time">10:24</time><button type="button" class="msg-id-btn">#1</button></span>
+                </div>
                 <div class="msg-shortcuts" aria-hidden="true">
               <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
               <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
@@ -268,6 +271,10 @@ const sections = [
      '换作者时留 12px，连续消息仅隔 2px，用距离表达归属。桌面预留右侧工具位。窄屏或触屏把操作移到时间行，避免两个 44px 按钮挤压正文。520px 及以下的宽表和图片可借用头像列。',
      'Allow 12px before a new author and 2px within a group to show continuity. Reserve tool space on desktop. Move tools beside the time on narrow or touch layouts to save two 44px targets of text width. Wide tables and images can span the avatar column at 520px and below.',
      '.msg-row.grouped .msg-gutter .msg-shortcuts .msg-tools'],
+    ['时间与消息编号','Time and message ID','pair-gap space-1 hit-inline',
+     '时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
+     'Keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
+     '.msg-time .msg-id-btn .inline-row'],
     ['行内与组间距','Inline and group spacing','space-1 pair-gap space-2 space-3',
      '4px 把说明贴近字段。6px 把图标和文字、同组操作连成一组。8px 分隔弹窗里的两个选择。12px 隔开下一组字段。父容器用 gap 排列同级项，子项不再叠加外边距。',
      'Keep a hint 4px from its field. Pair icons with labels or related actions at 6px. Separate dialog choices by 8px. Start a new field group after 12px. Let the parent own the gap so adjoining margins do not add up.',
@@ -288,11 +295,11 @@ const sections = [
     ['常规、紧凑与行内操作','Regular, compact and inline actions','hit hit-sm hit-inline target',
      '16px 图标置于 36px 常规按钮中，每边留 10px。消息操作用 28px，与头像等高。行内移除用 24px，避免撑开附件行。粗指针或宽度不超过 680px 时，三档都给手指至少 44px，图形不跟着放大。',
      'A 36px button gives a 16px icon 10px on each side. Match message actions to a 28px avatar. Use 24px inside an attachment row to keep it compact. At 680px or below, or with a coarse pointer, all three targets grow to at least 44px while glyphs stay the same size.',
-     '.btn .btn-sm .icon-btn .icon-btn-sm .icon-btn-xs'],
+     '.btn .btn.btn-sm .icon-btn .icon-btn.icon-btn-sm .icon-btn.icon-btn-xs'],
     ['操作层级','Action hierarchy','accent on-accent danger on-danger',
      '同一组只放一个实心主按钮，表示完成这项任务。常规描边按钮给另一种选择，低频工具降低底色。危险样式留给会删除数据的最终确认。仅有图标的按钮必须有可访问名称。',
      'Give the completion action one filled button per group. Outline alternatives and keep occasional tools quiet. Reserve destructive styling for final confirmation of a destructive change. Give every icon-only button an accessible name.',
-     '.btn-primary .btn-ghost .btn-danger .icon-btn'],
+     '.btn.btn-primary .btn.btn-ghost .btn.btn-danger .icon-btn'],
     ['输入与附属按钮','Fields and trailing buttons','hit hit-sm space-2 space-3',
      '输入框和常规按钮共用高度与圆角，便于同排操作。左右各留 12px，尾部按钮另预留点击宽度加 8px，避免光标和按钮相撞。多行输入保留可滚动的编辑区。',
      'Fields and regular buttons share a height and radius to line up in a row. Inset text by 12px. Reserve a trailing target plus 8px so it clears the caret. Keep long text editable by scrolling.',
@@ -316,7 +323,7 @@ const sections = [
     ['选择与状态','Selection and status','r-small r-pill accent-soft ask-ink',
      '状态数字用静态徽标，能跳转时才改用按钮。筛选用按下状态，互斥选项用单选组。图形或文字与颜色一起表达状态。只读时仍能复制和下载。',
      'Counts are passive badges unless they open the matching items. Use pressed buttons for filters and a radio group for mutually exclusive choices. Pair color with an icon or text. Retain copy and download in read-only views.',
-     '.pill button.pill .seg-fieldset .seg-opt'],
+     '.pill .pill.pill-ask button.pill .seg-fieldset .seg-opt'],
     ['输入区与发送','Composer and send','room-inset message-inset pair-gap space-2',
      '外沿跟随对话列，框内文字和操作共用左右留白。工具贴左，发送贴右。与输入区相隔 6px，避免误点，又能看出这些操作只作用于当前草稿。',
      'Match the conversation edges and share the inner gutter. Keep tools left and Send right. A 6px gap separates typing from actions while keeping them attached to the current draft.',
@@ -428,22 +435,22 @@ function showRules() {
 // The specimens are rendered with the same classes as the workspace.
 const touch = matchMedia('(pointer:coarse), (max-width:680px)');
 const examples = {
-  regular: ['--hit',
+  regular: [
     '完成当前任务用主按钮。与单行输入框等高，让眼睛沿一条线找到提交处。每组只突出一个结果。',
     'Use the primary button to finish the task. Matching the field height keeps submission on the same line of sight. Emphasize one outcome per group.'],
-  compact: ['--hit-sm',
+  compact: [
     '同一操作反复出现在消息里时，沿用紧凑按钮。它和头像等高，节省每一行的高度。触控时恢复完整点击区。',
     'Repeated message actions use the compact size. It matches the avatar height to save space on each row. Touch restores the full target.'],
-  tool: ['.icon-btn',
+  tool: [
     '工具栏里的搜索等高频操作可只用图标。图形居中，留白也能点击。用 aria-label 给操作命名。',
     'A familiar toolbar action like search can use an icon alone. Center the glyph, keep the surrounding space clickable and name the action with aria-label.'],
-  inlineTool: ['--hit-inline',
+  inlineTool: [
     '移除附件的按钮紧贴文件名，位置说明它作用于哪个文件。只在这样的局部操作中用最小规格，触屏时照常扩大。',
     'A remove action sits next to its filename so its scope is clear. Reserve this smallest size for local actions. Keep a full target on touch.'],
-  field: ['.input',
+  field: [
     '输入框贴齐容器边缘，文字从内边距开始。尾部有显示密码按钮时，输入内容让出按钮宽度和一档间隔。',
     'Align the field edge with its container and inset the text. For a trailing reveal button, reserve its target width plus a gap.'],
-  badge: ['.pill',
+  badge: [
     '数字是状态。只有能跳转到对应内容时才用按钮。胶囊两端随高度变圆，位数变化时也保持计数的轮廓。',
     'A number conveys status. Make it a button only when it opens the matching items. Rounded ends preserve the count shape as digits change.']
 };
@@ -456,17 +463,17 @@ function inspectControl(id) {
     else node.toggleAttribute('data-selected', key === id);
   }
   const sample = byId(id);
-  const box = sample.getBoundingClientRect();
+  // Report the layout box even while the pressed control is scaled.
+  const {offsetWidth: width, offsetHeight: height} = sample;
   const css = getComputedStyle(sample);
-  const radius = Math.min(parseFloat(css.borderTopLeftRadius), box.width / 2, box.height / 2);
+  const radius = Math.min(parseFloat(css.borderTopLeftRadius), width / 2, height / 2);
   const glyph = sample.querySelector('.i');
   byId('recipe').textContent = '.' + [...sample.classList].join('.');
-  byId('measure').textContent = Math.round(box.width) + ' × ' + Math.round(box.height) + ' px' +
-    (glyph ? pick(' · 图标 ', ' · Icon ') + glyph.getBoundingClientRect().width + 'px'
+  byId('measure').textContent = width + ' × ' + height + ' px' +
+    (glyph ? pick(' · 图标 ', ' · Icon ') + getComputedStyle(glyph).width
            : pick(' · 单侧内边距 ', ' · Side padding ') + css.paddingInlineStart) +
     pick(' · 圆角 ', ' · Radius ') + radius + 'px';
-  const [, zh, en] = examples[id];
-  byId('choice').textContent = pick(zh, en);
+  byId('choice').textContent = pick(...examples[id]);
 }
 function measure() {
   const box = selector => document.querySelector(selector).getBoundingClientRect();
@@ -522,7 +529,7 @@ for (const id of Object.keys(examples)) {
   node.addEventListener(id === 'field' ? 'focus' : 'click', () => inspectControl(id));
 }
 byId('findRule').onclick = () => {
-  byId('lookup').value = examples[selected][0];
+  byId('lookup').value = byId('recipe').textContent;
   showRules();
   byId('lookup').focus({preventScroll:true});
 };
