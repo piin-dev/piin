@@ -567,16 +567,16 @@ export function renderMessageHTML(m, prev, animate) {
         : `<div class="msg-actions">
              <button type="button" class="btn btn-sm btn-primary" data-action="reply-resolve" data-id="${m.id}">${icon('reply', 'i-sm')}<span>${english ? 'Reply and resolve' : '回复并解决'}</span></button>
              <button type="button" class="btn btn-sm" data-action="reply-msg" data-id="${m.id}">${english ? 'Follow up' : '继续追问'}</button>
-             <button type="button" class="icon-btn ask-more-btn" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="${english ? 'More question actions' : '更多提问操作'}" title="${english ? 'More question actions' : '更多提问操作'}">${icon('dots', 'i-sm')}</button>
+             <button type="button" class="icon-btn icon-btn-sm" data-action="ask-more" data-id="${m.id}" data-author="${esc(m.author)}" aria-label="${english ? 'More question actions' : '更多提问操作'}" title="${english ? 'More question actions' : '更多提问操作'}">${icon('dots', 'i-sm')}</button>
            </div>`)
     : '';
 
   const replyLabel = (english ? 'Reply to ' : '回复 ') + (m.author === state.me?.name ? '' : '@' + m.author + ' ') + '#' + m.id;
   const tools = isEditing ? '' : `
     <div class="msg-shortcuts">
-      ${canPost ? `<button type="button" class="icon-btn msg-tools" data-action="reply-msg" data-id="${m.id}"
+      ${canPost ? `<button type="button" class="icon-btn icon-btn-sm msg-tools" data-action="reply-msg" data-id="${m.id}"
         aria-label="${esc(replyLabel)}" title="${esc(replyLabel)}">${icon('reply')}</button>` : ''}
-      <button type="button" class="icon-btn msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
+      <button type="button" class="icon-btn icon-btn-sm msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
         aria-label="${english ? 'Message actions' : '消息操作'} #${m.id}" data-moderate="${canModerate ? 'yes' : 'no'}">
         ${icon('dots', 'i-sm')}
       </button>

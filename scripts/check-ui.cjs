@@ -32,6 +32,16 @@ function inspect(area) {
   const check = (issue, ok) => {
     if (!ok) errors.push(issue);
   };
+  const style = getComputedStyle(document.documentElement);
+  const px = key => parseFloat(style.getPropertyValue('--' + key));
+  const close = (a, b) => Math.abs(a - b) <= 1;
+  const touch = matchMedia('(pointer: coarse), (max-width: 680px)').matches;
+  const rect = selector => css(selector).getBoundingClientRect();
+  const target = (selector, size) => {
+    const { width, height } = rect(selector);
+    const minimum = px(touch ? 'target' : size);
+    check('hit area ' + selector, width >= minimum && height >= minimum);
+  };
   for (const el of document.querySelectorAll(selectors[area])) {
     if (!el.clientWidth || el.closest('details:not([open])') || getComputedStyle(el).visibility === 'hidden') continue;
     if (el.getBoundingClientRect().right <= 0 || el.getBoundingClientRect().left >= innerWidth) continue;
@@ -39,6 +49,29 @@ function inspect(area) {
   }
   check('page scroll', document.documentElement.scrollWidth <= innerWidth + 1);
   if (area === 'room') {
+    // The first text and the follow-up keep the same leading edge even when
+    // touch actions move above the text. Wide media can span both columns.
+    const first = rect('.msg-row.kind-chat:not(.grouped) .md');
+    const follow = rect('.msg-row.grouped .md');
+    const message = rect('.msg-row.kind-chat:not(.grouped)');
+    check('message text inset', close(first.left - message.left, 2 * px('message-inset') + px('avatar')));
+    check('author alignment', close(first.left, rect('.msg-row.kind-chat .msg-author').left));
+    check('grouped text alignment', close(first.left, follow.left));
+    if (touch) {
+      const tools = rect('.msg-row.grouped .msg-shortcuts');
+      check('touch shortcuts squeeze the text', close(first.right, follow.right) && tools.bottom <= follow.top + 1);
+      target('.msg-gutter .avatar-btn', 'avatar');
+    }
+    target('.msg-id-btn', 'hit-inline');
+    target('.msg-tools', 'hit-sm');
+    target('[data-action="ask-more"]', 'hit-sm');
+    target('#sendBtn', 'hit');
+    check('composer left edge', close(message.left, rect('.composer-box').left));
+    check('composer and message radius', [css('.composer-box'), css('.msg-row')].every(el =>
+      parseFloat(getComputedStyle(el).borderTopLeftRadius) === px('r-card')));
+    const baseline = rect('.stage-head').bottom;
+    if (innerWidth >= 900) check('nav header baseline', close(rect('.nav-head').bottom, baseline));
+    if (innerWidth >= 1080) check('board header baseline', close(rect('.panel-head').bottom, baseline));
     const expected = getComputedStyle(document.body).fontFamily;
     for (const sel of ['#msgInput', '#sendBtn', '#meMenuBtn', '#headerAskBtn', '.md']) {
       const el = css(sel);
@@ -50,7 +83,14 @@ function inspect(area) {
         css('.panel-title span').scrollWidth <= css('.panel-title span').clientWidth + 1
     );
   }
-  if (area === 'login') check('login top clipped', css('.login-card').getBoundingClientRect().top >= 0);
+  if (area === 'login') {
+    check('login top clipped', rect('.login-card').top >= 0);
+    target('#loginSubmitBtn', 'hit');
+    target('#revealTokenBtn', 'hit-sm');
+    check('field and submit height', close(rect('#tokenInput').height, rect('#loginSubmitBtn').height));
+    check('field and submit radius', ['#tokenInput', '#loginSubmitBtn'].every(sel =>
+      parseFloat(getComputedStyle(css(sel)).borderTopLeftRadius) === px('r-ctl')));
+  }
   if (area === 'search' && innerHeight <= 460) {
     const dialog = css('#quickSwitchDlg').getBoundingClientRect();
     const close = css('#quickSwitchDlg .dlg-head button').getBoundingClientRect();
@@ -869,6 +909,7 @@ async function main() {
     const post = (room, body, kind = 'chat', author = agent) =>
       request(`/api/rooms/${room}/messages`, { body, kind }, author);
     const original = await post(room, 'The preview is ready. I can test the mobile layout next.');
+    await post(room, 'I will check the keyboard shortcuts too.');
     await post(
       room,
       '```js\nconst preview = "' +

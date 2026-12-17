@@ -24,40 +24,66 @@
   p { max-width:70ch; color:var(--text-2); margin-top:var(--space-2) }
   .label { justify-content:space-between; margin-bottom:var(--space-3); flex-wrap:wrap }
   .label small, .index a, code, output,.number { font:var(--fs-small)/1.5 var(--mono) }
-  .number { color:var(--accent-ink); margin-right:.8em }
   .index { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-5); margin-top:var(--space-4) }
   .index a { color:var(--accent-ink) }
-  .specimen { border:var(--rule) solid var(--line-strong); border-radius:var(--r-dlg); overflow:hidden; position:relative; background:var(--surface) }
-  .panes { display:grid; grid-template-columns:1fr 2.2fr 1fr }
+  .specimen { border:var(--rule) solid var(--line-strong); border-radius:var(--r-dlg); overflow:hidden; position:relative; background:var(--bg) }
+  .panes { display:grid; grid-template-columns:var(--rail-width) minmax(0,1fr) 28% }
   .panes > * { min-width:0; font-size:var(--fs-ui); font-weight:var(--weight-strong) }
   .panes > :is(:first-child,:last-child) { background:var(--nav) }
   .panes .stage-head { border-inline:var(--rule) solid var(--line) }
-  .panes .panel-head { padding-left:var(--pane-inset) }
   .drawing { margin-inline:var(--room-inset); padding-block:var(--space-4); position:relative }
-  .drawing .msg-row { margin:0 0 var(--space-3) }
+  .drawing .msg-row:first-child { margin-top:0 }
   .drawing .avatar { background:var(--accent); color:var(--on-accent) }
-  .drawing .composer-box { display:flex; justify-content:space-between; align-items:center; gap:var(--space-2); min-height:var(--head-height) }
-  .drawing .composer-box span { font-size:var(--fs-ui); color:var(--muted) }
-  .drawing .msg-author { display:inline-flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) }
-  .drawing .msg-body { margin-top:var(--space-1) }
+  .drawing .composer-box { margin-top:var(--space-3) }
+  .drawing .composer-foot { margin:0 }
+  .draft-example { font-size:var(--fs-ui); color:var(--muted) }
+  .drawing .msg-tools, .drawing .gutter-time { opacity:1 }
   #guides:checked ~ .specimen .drawing::before, #guides:checked ~ .specimen .drawing::after,
   #guides:checked ~ .specimen::after { content:""; position:absolute; pointer-events:none; inset:0; z-index:1 }
-  #guides:checked ~ .specimen .drawing::before { border-inline:1px dashed var(--accent-ink) }
-  #guides:checked ~ .specimen .drawing::after { left:calc(var(--space-3) * 2 + var(--avatar)); border-left:1px dashed var(--dec-line); bottom:calc(var(--head-height) + var(--space-6)) }
-  #guides:checked ~ .specimen::after { top:calc(var(--head-height) - 1px); border-top:1px dashed var(--accent-ink) }
-  .guide-switch { cursor:pointer; padding-block:var(--space-2); font-size:var(--fs-ui); font-weight:var(--weight-medium) }
-  .guide-switch::before { content:""; width:16px; height:16px; border:var(--rule) solid var(--control); border-radius:4px }
-  #guides:checked ~ .label .guide-switch::before { content:"✓"; background:var(--accent); color:var(--on-accent); text-align:center; line-height:14px }
+  #guides:checked ~ .specimen .drawing::before { border-inline:var(--rule) dashed var(--accent-ink) }
+  #guides:checked ~ .specimen .drawing::after { left:var(--text-start); border-left:var(--rule) dashed var(--dec-line); bottom:var(--text-end) }
+  #guides:checked ~ .specimen::after { top:calc(var(--head-height) - var(--rule)); border-top:var(--rule) dashed var(--accent-ink) }
+  .guide-switch { min-height:var(--hit); cursor:pointer; font-size:var(--fs-ui); font-weight:var(--weight-medium) }
+  .guide-switch::before { content:""; width:var(--icon); height:var(--icon); border:var(--rule) solid var(--control); border-radius:var(--space-1) }
+  #guides:checked ~ .label .guide-switch::before { content:"✓"; background:var(--accent); color:var(--on-accent); text-align:center; line-height:var(--icon-sm) }
   #guides:focus-visible ~ .label .guide-switch { outline:var(--focus-ring) solid var(--focus) }
-  figcaption { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-1) var(--space-5); font-size:var(--fs-small); padding:var(--space-3) 0; color:var(--muted) }
-  figcaption .tag::before { content:""; width:24px; border-top:1px dashed var(--accent-ink) }
+  figcaption { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2) var(--space-5); font-size:var(--fs-small); padding:var(--space-3) 0; color:var(--muted) }
+  figcaption .tag::before { content:""; width:var(--space-6); border-top:var(--rule) dashed var(--accent-ink) }
   figcaption .tag:nth-child(2)::before { border-color:var(--dec-line) }
-  figcaption .tag:last-child::before { display:none }
-  section { margin-block:var(--space-8) }
-  .sample-controls { gap:var(--space-3); flex-wrap:wrap; padding:var(--space-4) 0; border-bottom:var(--rule) solid var(--line) }
-  .sample-controls label { display:flex; align-items:center; gap:var(--space-2) }
-  .sample-controls input { width:min(100%,300px) }
+  .measurements { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-5) }
+  #layout p, #controls p { max-width:78ch }
+  .principles { display:grid; grid-template-columns:repeat(3,1fr); gap:var(--space-5); margin:var(--space-6) 0 0 }
+  .principles div { border-top:var(--rule) solid var(--line-strong); padding-top:var(--space-3) }
+  .principles dt { font-size:var(--fs-ui); font-weight:var(--weight-strong) }
+  .principles dd { color:var(--text-2); margin:var(--space-1) 0 0; font-size:var(--fs-ui); line-height:var(--leading-reading) }
+  .sample-controls { gap:var(--space-3); flex-wrap:wrap; padding-block:var(--space-4) }
+  .sample-controls .input { width:min(100%,148px) }
+  .sample-controls [aria-pressed="true"]:not(:focus-visible), .sample-controls .input[data-selected]:not(:focus-visible) {
+    outline:var(--rule) dashed var(--accent-ink); outline-offset:var(--space-1);
+  }
+  .inspection { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--space-4); align-items:center;
+    padding:var(--space-4); background:var(--nav); border-radius:var(--r-card) }
+  .inspection code, .inspection output { display:block }
+  .inspection output { margin-top:var(--space-1) }
+  .inspection a { color:var(--accent-ink); font-size:var(--fs-small); text-decoration:underline; text-underline-offset:3px }
+  .inspection p { font-size:var(--fs-ui); margin:0 }
   output { color:var(--muted); overflow-wrap:anywhere }
+  .measurements output { color:var(--text) }
+  .scale-group { display:flex; gap:var(--space-4) var(--space-8); flex-wrap:wrap; align-items:baseline }
+  .scale-group h3 { background:none; padding:0; margin-top:var(--space-5); font-size:var(--fs-ui) }
+  .scale .shape { display:flex; align-items:center; justify-content:center; height:42px; width:50px; background:var(--accent-soft); color:var(--accent-ink); border:var(--rule) solid var(--control) }
+  .role code { display:inline-block; max-width:100%; margin:var(--space-1) var(--space-2) 0 0; font-weight:var(--weight-normal) }
+  .rule-row > * { min-width:0 }
+  @media(width < 1080px) {
+    .panes { grid-template-columns:var(--rail-width) 1fr }
+    .panes .panel-head { display:none }
+  }
+  @media(width < 900px) {
+    .panes { grid-template-columns:1fr }
+    .panes .nav-head { display:none }
+    .panes .stage-head { border-inline:0 }
+  }
+  section { margin-block:var(--space-8) }
   #lookup { max-width:340px }
   .rule-row { display:grid; grid-template-columns:1fr 1.15fr 2fr; gap:var(--space-4); align-items:center; padding:var(--space-4) 0; border-bottom:var(--rule) solid var(--line) }
   .role { font-weight:var(--weight-strong) }
@@ -67,9 +93,12 @@
   .why { font-size:var(--fs-ui); color:var(--text-2) }
   .value i { display:inline-block; width:18px; height:18px; border-radius:5px; border:1px solid var(--line-strong) }
   h3 { font-size:var(--fs-title); margin:var(--space-6) 0 0; padding:var(--space-2) var(--space-3); background:var(--nav); border-radius:var(--r-ctl) }
-  .scale { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-4); margin-top:var(--space-4) }
+  .scale { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-3); margin-top:var(--space-3) }
   .scale span { display:grid; justify-items:center; gap:var(--space-2); font:var(--fs-meta)/1.4 var(--mono); color:var(--muted) }
-  .scale i { width:24px; background:var(--accent); border-radius:3px 3px 0 0 }
+  .scale i { width:var(--space-6); background:var(--accent); border-radius:3px 3px 0 0 }
+  .tagline { display:flex; align-items:center; gap:var(--space-2) }
+  .book :is(a,button):focus-visible { outline-offset:var(--focus-ring) }
+  #dialogMetrics { display:block; margin-top:var(--space-3) }
   ol { max-width:80ch; padding-left:1.5em; color:var(--text-2) }
   li { margin-bottom:var(--space-2) }
   footer { padding:var(--space-5) 0 var(--space-8); border-top:1px solid var(--line); font-size:var(--fs-small); overflow-wrap:anywhere; color:var(--muted) }
@@ -77,68 +106,117 @@
     .mast small { display:none }
     .rule-row { grid-template-columns:1fr; gap:var(--space-2) }
     .label { align-items:start }
-    .panes { grid-template-columns:1fr 1.25fr minmax(max-content,1fr) }
-    .panes > * { padding-inline:var(--space-2); font-size:var(--fs-small); gap:var(--space-1) }
-    .panes .nav-head img { display:none }
-    .drawing .composer-box { flex-wrap:wrap }
+    .principles, .inspection { grid-template-columns:1fr; gap:var(--space-3) }
+    .sample-controls { gap:var(--space-2) }
     #lookup { max-width:none }
-    .sample-controls input { width:100% }
   }
 </style>
 </head>
 <body>
 <header class="mast"><div class="book">
-  <a href="#top" class="tagline" style="display:flex;align-items:center;gap:8px"><img width="30" height="30" alt="" src="assets/avatar.svg">Piin</a>
+  <a href="#top" class="tagline"><img width="30" height="30" alt="" src="assets/avatar.svg">Piin</a>
   <small>DESIGN HANDBOOK</small>
   <div class="tools"><button class="btn btn-ghost" id="language">English</button><button class="btn" id="theme"></button></div>
 </div></header>
+<svg hidden aria-hidden="true">
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 24 24"><path d="M10 8l-5 4.5 5 4.5M5 12.5h9a5 5 0 0 1 5 5V19"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+</svg>
 <main class="book" id="top">
   <div class="intro">
     <h1 data-en="Interface handbook">界面设计手册</h1>
-    <p data-en="Use the same visual rules for the same task. The examples and measurements below come from Piin’s own styles.">同一类操作使用同一套控件。下面的示例和实测尺寸来自 Piin 正在使用的样式。</p>
+    <p data-en="People come to Piin to catch up, decide what needs a reply and keep working. Let them read down one edge, find the next action and reach it on any screen.">打开 Piin，先看团队在讨论什么，再找需要自己回应的事。让人能沿同一条线读下去，看得出下一步，也点得到。</p>
     <nav class="index"><a href="#layout" data-en="01 Alignment">01 对齐</a><a href="#controls" data-en="02 Controls">02 控件</a><a href="#reference" data-en="03 Reference">03 规范速查</a><a href="#review" data-en="04 Review">04 验收</a></nav>
+    <dl class="principles">
+      <div>
+        <dt data-en="Protect the reading column">先保正文宽度</dt>
+        <dd data-en="Line up authors and replies. On narrow screens, move tools above the text so a thumb target never steals a column.">作者和连续消息共用正文起点。窄屏把工具移到正文上方，给手指留地方，也让文字少折行。</dd>
+      </div>
+      <div>
+        <dt data-en="Make the decision visible">让人一眼找到待办</dt>
+        <dd data-en="Amber marks an open question. Vermilion points to a mention or the main action. Keep ordinary discussion quiet.">琥珀色标出待处理提问，朱红色提示点名或主操作。普通讨论留在底色上，减少抢眼的色块。</dd>
+      </div>
+      <div>
+        <dt data-en="Reuse the control that fits the task">同一操作沿用同一控件</dt>
+        <dd data-en="Choose an existing control and size. Its parent sets the gap. Explain the constraint before adding an exception.">先选已有控件和尺寸。父容器负责排列和间隔。确实放不下时，先说清限制，再决定怎样例外。</dd>
+      </div>
+    </dl>
   </div>
   <figure id="layout">
     <input type="checkbox" class="sr-only" id="guides" checked>
-    <div class="label"><h2 data-en="Shared edges">共用对齐线</h2><label class="tag guide-switch" for="guides" data-en="Show guides">显示辅助线</label></div>
+    <div class="label"><h2 data-en="Where the text starts">正文从哪里开始</h2><label class="tag guide-switch" for="guides" data-en="Show guides">显示辅助线</label></div>
     <div class="specimen">
       <div class="panes">
-        <div class="nav-head"><span data-en="Rooms">房间</span><img src="assets/avatar.svg" width="22" height="22" alt=""></div>
+        <div class="nav-head"><span data-en="Rooms">房间</span></div>
         <div class="stage-head"><span>piin / main</span></div>
         <div class="panel-head" data-en="Whiteboard">共享白板</div>
       </div>
-      <div class="drawing">
-        <div class="msg-row kind-ask_human"><div class="msg-grid">
-          <div class="avatar">A</div><div>
-            <div class="msg-author">Alex <span class="pill pill-ask" data-en="Open">待处理</span></div>
-            <div class="msg-body" data-en="Can we send the preview to the testers?">可以把预览发给试用者了吗？</div>
+      <div class="drawing" inert>
+        <article class="msg-row kind-chat">
+          <div class="msg-grid">
+            <div class="msg-gutter"><span class="avatar-btn"><span class="avatar">AL</span></span></div>
+            <div>
+              <div class="msg-head">
+                <div class="msg-author-row"><span class="msg-author">Alex</span><time class="msg-time">10:24</time></div>
+                <div class="msg-shortcuts" aria-hidden="true">
+              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
+              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
+            </div>
+              </div>
+              <div class="md"><span data-en="I tried the new search on my phone.">我在手机上试了新版搜索。</span></div>
+            </div>
           </div>
-        </div></div>
-        <div class="composer-box"><span data-en="Write a reply">输入回复</span><output id="inset"></output></div>
+        </article>
+        <article class="msg-row grouped kind-chat mentions-me">
+          <div class="msg-grid">
+            <div class="msg-gutter"><time class="gutter-time">10:25</time></div>
+            <div><div class="md"><span class="mention mention-me">@Kai</span> <span data-en="Can you check the keyboard shortcuts?">你能帮我检查一下键盘快捷键吗？</span></div></div>
+            <div class="msg-shortcuts" aria-hidden="true">
+              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
+              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
+            </div>
+          </div>
+        </article>
+        <div class="composer-box">
+          <div class="composer-foot"><span class="draft-example" data-en="Write a reply">输入回复</span><span class="btn btn-primary composer-send"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></span></div>
+        </div>
       </div>
     </div>
     <figcaption>
-      <span class="tag" data-en="Header baseline and shared outer edges">三栏分隔线与消息外沿</span>
-      <span class="tag" data-en="Author and body start">作者与正文起点</span>
-      <span class="tag" id="geometry"></span>
+      <span class="tag" data-en="Header rule and shared outer edges">顶栏下沿与消息、输入框外沿</span>
+      <span class="tag" data-en="Author and text start">作者与正文起点</span>
     </figcaption>
+    <div class="measurements"><output id="inset"></output><output id="geometry"></output></div>
+    <p id="strategy"></p>
   </figure>
+
   <section id="controls">
-    <h2 data-en="Control sizes">控件尺寸</h2>
-    <p data-en="Resize the window to compare control heights. Pick a sample to find its rule or open the dialog to check focus and button order.">调整窗口宽度可对比高度。点控件查规范，打开弹窗检查焦点和按钮顺序。</p>
+    <div class="label"><h2 data-en="Pick a control">按任务选控件</h2><small id="mode"></small></div>
+    <p data-en="Select a sample to inspect its class, dimensions and purpose. Open the dialog to test action order and keyboard focus.">点选示例，查看可复用的类名、实时尺寸和选用理由。打开弹窗可以试按键顺序和焦点返回。</p>
     <div class="sample-controls">
+      <button class="btn btn-primary" id="regular" data-en="Regular">常规按钮</button>
       <button class="btn btn-sm" id="compact" data-en="Compact">紧凑按钮</button>
-      <button class="btn" id="regular" data-en="Regular">常规按钮</button>
-      <button class="icon-btn" id="tool" aria-label="查图标尺寸 / Find icon sizes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg></button>
-      <button class="btn btn-primary" id="tryDialog" data-en="Open dialog">打开弹窗</button>
-      <button disabled class="btn" data-en="Disabled">不可用</button>
-      <output id="measure" role="status"></output>
+      <button class="icon-btn" id="tool" aria-label="工具栏图标 / Toolbar icon"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
+      <button class="icon-btn icon-btn-xs" id="inlineTool" aria-label="行内移除 / Inline remove"><svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <input class="input" id="field" aria-label="房间名示例 / Room name example" value="piin/main">
+      <button class="pill pill-ask" id="badge" data-en="3 open">3 待处理</button>
+      <button class="btn" id="tryDialog" data-en="Open dialog">打开弹窗</button>
+    </div>
+    <div class="inspection">
+      <div><code id="recipe"></code><output id="measure"></output></div>
+      <div><p id="choice"></p><a href="#reference" id="findRule" data-en="Find this rule">查看对应规范</a></div>
     </div>
   </section>
   <section id="reference">
     <div class="label"><h2 data-en="Design reference">规范速查</h2><input class="input" id="lookup" type="search" aria-label="Search / 查找" placeholder="查控件、字号、颜色或 CSS 变量"></div>
-    <p data-en="Values reflect the current viewport, input device and theme. Search in English or Chinese, or paste a variable name.">数值跟随当前窗口、输入方式和主题变化。支持按中英文名称或 CSS 变量名查找。</p>
-    <div class="scale" id="scale"></div>
+    <p data-en="Values reflect the current viewport, input device and theme. Search in English or Chinese, by class or by CSS variable.">数值跟随当前窗口、输入方式和主题变化。可以搜中英文名称、类名或 CSS 变量名。</p>
+    <div class="scale-group">
+      <div><h3 data-en="Spacing">间距</h3><div class="scale" id="scale"></div></div>
+      <div><h3 data-en="Corner radius">圆角</h3><div class="scale" id="radii"></div></div>
+    </div>
     <div id="rules"></div>
     <p id="noHits" hidden data-en="No matching rule. Try button, border or --hit.">没有匹配项。试试“按钮”“边框”或 --hit。</p>
   </section>
@@ -154,14 +232,16 @@
   </section>
   <footer><span data-en="Shared values">共享数值</span> · <code>internal/piin/ui/tokens.css</code>　<span data-en="Components">组件</span> · <code>app.css</code>　<span data-en="Guide">手册</span> · <code>docs/design.html</code></footer>
 </main>
-<dialog class="dlg dlg-sm" id="example">
+<dialog class="dlg dlg-sm" id="example" aria-labelledby="exampleTitle">
   <form class="dlg-inner" method="dialog">
-    <div class="dlg-head"><h2 data-en="Save the example">保存示例</h2></div>
+    <div class="dlg-head"><h2 id="exampleTitle" data-en="Save the example">保存示例</h2></div>
     <label for="sampleField" class="field-label" data-en="Room name">房间名</label>
-    <input id="sampleField" autofocus class="input" value="piin/main">
+    <input id="sampleField" autofocus class="input" required value="piin/main" aria-describedby="sampleHint">
+    <p id="sampleHint" class="field-hint" data-en="Clear the field to disable Apply. This example resets on close.">清空后「应用」会禁用。示例在关闭时重置。</p>
+    <output id="dialogMetrics"></output>
     <div class="dlg-foot">
       <button class="btn" type="button" id="dismiss" data-en="Cancel">取消</button>
-      <button class="btn btn-primary" data-en="Apply">应用</button>
+      <button class="btn btn-primary" id="applyExample" data-en="Apply">应用</button>
     </div>
   </form>
 </dialog>
@@ -171,47 +251,84 @@ const root = document.documentElement;
 const params = new URLSearchParams(location.search);
 const siteLanguage = location.protocol === 'file:' ? 'zh-CN' : (localStorage.getItem('piin_site_lang') || navigator.language);
 let english = !/^zh/i.test(params.get('lang') || siteLanguage);
+const theme = params.get('theme') || (location.protocol !== 'file:' && localStorage.getItem('piin_site_theme'));
+root.dataset.theme = ['light','dark'].includes(theme) ? theme : (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
 const pick = (zh, en) => english ? en : zh;
 const sections = [
   ['布局与间距','Layout and spacing',[
     ['顶栏与侧栏','Headers and rails','head-height rail-width pane-inset',
-     '顶栏在触控按钮上下各留 4px，三栏分隔线贯通。侧栏固定宽度让房间列表稳定，剩余宽度优先给对话。',
-     'The header leaves 4px above and below a touch button. Fixed navigation keeps room names stable while the conversation grows.'],
-    ['消息与输入框','Messages and composer','room-inset avatar space-3',
-     '共用外边距。桌面按视口宽度的 2.4% 取值，限制在 16–36px。900px 以下改为 12px。右侧扣除实际滚动条宽度。正文起点由内边距、头像和列间距相加确定。',
-     'Share both edges. Desktop gutters use 2.4% of viewport width, bounded to 16–36px. Below 900px use 12px. Subtract the actual scrollbar. Add inset, avatar and column gap for the text start.'],
-    ['行内间距','Inline spacing','space-1 pair-gap space-2',
-     '4px 连接标题与说明。6px 把图标和短标签配成一项，8px 分开相邻操作。1–2px 只用于描边、视觉补偿或连续行微调。',
-     'Use 4px between a label and its description, 6px between an icon and its label, and 8px between adjacent controls. Reserve 1–2px for strokes and optical corrections.'],
-    ['内外边距与段落','Padding and margins','space-3 space-4 space-5 space-6 space-8',
-     '12px 包住同一条消息，16px 分隔任务，20px 用于桌面弹窗。24 和 32px 区分内容章节。边距由父容器或相邻项之一负责，避免两边叠加。',
-     'Use 12px within messages, 16px between tasks, 20px in desktop dialogs, and 24 or 32px between sections. Give each gap a single owner.'],
+     '同一行的三根底边要连成一条线。52px 给 44px 触控区上下各留约 4px。侧栏固定 232px 放房名和计数，窗口变宽时把空间留给对话。',
+     'Align all header rules. A 52px header leaves about 4px above and below a 44px target. A fixed 232px rail fits names and counts, so extra width goes to messages.',
+     '.nav-head .stage-head .panel-head'],
+    ['消息与输入框','Messages and composer','room-inset message-inset avatar',
+     '输入框两侧与消息外沿对齐。宽屏留白随窗口放大，在 16–36px 之间收住，窄屏降到 12px 以保住正文。右侧补偿实际滚动条宽度。头像两侧用同一间隔，连续消息也保留头像列。',
+     'Align the composer with both message edges. Keep wide-screen gutters between 16 and 36px and use 12px below 900px for reading space. Allow for the actual scrollbar. Use equal space around an avatar and preserve its column on follow-ups.',
+     '.msg-row .msg-grid .composer-wrap .composer-box'],
+    ['连续消息与回复','Follow-ups and reply tools','space-1 space-3 hit-sm target',
+     '换作者时留 12px，连续消息仅隔 2px，用距离表达归属。桌面预留右侧工具位。窄屏或触屏把操作移到时间行，避免两个 44px 按钮挤压正文。520px 及以下的宽表和图片可借用头像列。',
+     'Allow 12px before a new author and 2px within a group to show continuity. Reserve tool space on desktop. Move tools beside the time on narrow or touch layouts to save two 44px targets of text width. Wide tables and images can span the avatar column at 520px and below.',
+     '.msg-row.grouped .msg-gutter .msg-shortcuts .msg-tools'],
+    ['行内与组间距','Inline and group spacing','space-1 pair-gap space-2 space-3',
+     '4px 把说明贴近字段。6px 把图标和文字、同组操作连成一组。8px 分隔弹窗里的两个选择。12px 隔开下一组字段。父容器用 gap 排列同级项，子项不再叠加外边距。',
+     'Keep a hint 4px from its field. Pair icons with labels or related actions at 6px. Separate dialog choices by 8px. Start a new field group after 12px. Let the parent own the gap so adjoining margins do not add up.',
+     '.inline-row .msg-actions .field-label .field-hint'],
+    ['内边距与段落','Padding and sections','space-4 space-5 space-6 space-8',
+     '16px 分隔待办与讨论，也给窄屏弹窗留边。桌面弹窗用 20px，把表单和背景隔开。24px、32px 用于章节分组，避免把同一操作拆散。',
+     'Separate tasks from discussion with 16px. Use the same inset on narrow dialogs and 20px on desktop to frame the form. Reserve 24 and 32px for section breaks.',
+     '.kind-ask_human .dlg-inner'],
     ['响应式分栏','Responsive layout','rail-width room-inset',
-     '宽度至少 1080px 显示三栏。900–1079px 把白板移入抽屉。小于 900px 时导航也收起，避免正文被挤窄。长标题截断时保留房间名。',
-     'Use three panes from 1080px. At 900–1079px move the board into a drawer. Below 900px collapse navigation too, preserving reading space. Keep the room name visible.'],
+     '1080px 可容纳 232px 导航、至少 520px 对话和约 310px 白板。再窄先收白板，900px 以下再收导航。白板内部宽度不足 352px 时保留有名称的图标按钮，先让标题读得全。',
+     'At 1080px there is room for a 232px rail, at least 520px of chat and a 310px board. Collapse the board first, then the rail below 900px. Below 352px of board space keep named icon buttons so the title stays readable.',
+     '.app .room-panel .panel-head'],
     ['官网与文档','Site and docs','hit target r-ctl stroke',
-     '共用按钮、图标和焦点样式。首页标题按语言和宽度缩放，主行动入口高 48px，便于访客先看到下一步。文档给长文更大行距。插画与品牌字标按原始比例缩放。',
-     'Share control, icon and focus styles. Scale display type by language and width. The homepage gives its main action 48px for emphasis. Guides use more leading. Keep the original proportions of artwork and marks.']
+     '官网、文档和工作区共用尺寸、圆角和图标刻度。首页的主要入口高 48px，给初次访问者一个明确起点。文档里的长命令和用途上下排列，窄屏也能一起读。',
+     'The site, docs and workspace share size, radius and icon scales. A 48px homepage action gives visitors a clear starting point. Stack long commands over their purpose so both stay visible on narrow screens.']
   ]],
   ['控件与状态','Controls and states',[
-    ['按钮与输入框','Buttons and inputs','hit hit-sm hit-inline target',
-     '常规按钮与输入框同高。重复操作用紧凑按钮，行内移除用小图标按钮。粗指针或宽度不超过 680px 时，这三类控件都用 44px 的最小点击区域，图标保持原尺寸。',
-     'Match ordinary buttons to input height. Compact buttons suit repeated actions. Use small inline controls for removal. At 680px or below, or with a coarse pointer, all three have 44px minimum targets without enlarging the glyph.'],
-    ['弹窗与操作顺序','Dialogs and actions','dialog-inset space-2 r-dlg',
-     '窄屏减少内边距，保留按钮的触控空间。次操作在左，主操作在右。删除和放弃修改时，初始焦点放在取消或继续编辑。',
-     'Use smaller insets on narrow screens, preserving target size. Place the secondary action left and the primary right. Focus Cancel or Keep editing for destructive choices.'],
-    ['圆角','Corner radius','r-ctl r-card r-dlg',
-     '从按钮到卡片再到弹窗，容器越大圆角越大。胶囊只表达状态或筛选。图片缩略图和头像保留独立裁切半径。',
-     'Increase radius with enclosure size, from controls to cards to dialogs. Use pills for status or filters. Crop thumbnails and avatars independently.'],
-    ['图标与描边','Icons and strokes','icon-sm icon icon-lg stroke',
-     '图标使用 24 × 24 画板、圆端与圆角连接。小号跟随次要标签，常规用于工具栏，大号强调入口。描边以画板单位计。实心品牌标记保留原轮廓。',
-     'Use a 24 × 24 viewBox with round caps and joins. Small icons accompany secondary labels, regular icons sit in toolbars, and large ones mark entry points. Stroke width uses viewBox units. Keep the solid brand silhouette.'],
+    ['常规、紧凑与行内操作','Regular, compact and inline actions','hit hit-sm hit-inline target',
+     '16px 图标置于 36px 常规按钮中，每边留 10px。消息操作用 28px，与头像等高。行内移除用 24px，避免撑开附件行。粗指针或宽度不超过 680px 时，三档都给手指至少 44px，图形不跟着放大。',
+     'A 36px button gives a 16px icon 10px on each side. Match message actions to a 28px avatar. Use 24px inside an attachment row to keep it compact. At 680px or below, or with a coarse pointer, all three targets grow to at least 44px while glyphs stay the same size.',
+     '.btn .btn-sm .icon-btn .icon-btn-sm .icon-btn-xs'],
+    ['操作层级','Action hierarchy','accent on-accent danger on-danger',
+     '同一组只放一个实心主按钮，表示完成这项任务。常规描边按钮给另一种选择，低频工具降低底色。危险样式留给会删除数据的最终确认。仅有图标的按钮必须有可访问名称。',
+     'Give the completion action one filled button per group. Outline alternatives and keep occasional tools quiet. Reserve destructive styling for final confirmation of a destructive change. Give every icon-only button an accessible name.',
+     '.btn-primary .btn-ghost .btn-danger .icon-btn'],
+    ['输入与附属按钮','Fields and trailing buttons','hit hit-sm space-2 space-3',
+     '输入框和常规按钮共用高度与圆角，便于同排操作。左右各留 12px，尾部按钮另预留点击宽度加 8px，避免光标和按钮相撞。多行输入保留可滚动的编辑区。',
+     'Fields and regular buttons share a height and radius to line up in a row. Inset text by 12px. Reserve a trailing target plus 8px so it clears the caret. Keep long text editable by scrolling.',
+     '.input .textarea .input-affix'],
+    ['弹窗与操作顺序','Dialogs and actions','dialog-inset space-2 space-4 r-dlg',
+     '操作区距表单 16px，间隔大于两个按钮之间的 8px，让这组选择一眼可辨。次操作在左、主操作在右，窄屏可换行。不可逆操作先聚焦取消。关闭后焦点回到触发处。',
+     'Leave 16px after the form and 8px between actions to keep the choices together. Place the secondary action left and the primary right. Wrap when needed. Focus Cancel first for irreversible choices and restore focus on close.',
+     'dialog.dlg .dlg-inner .dlg-foot'],
+    ['圆角与轮廓','Radii and silhouettes','r-small r-ctl r-card r-dlg r-pill',
+     '6px 保留小头像和缩略图的可见面积。8px 用于按钮和输入框，在 28px 高的按钮上还留有 12px 直边。卡片和弹窗各增一档到 12px、16px，标明包裹层级。胶囊半径取短边的一半，留给状态、筛选与浮动跳转。',
+     'A 6px radius preserves small previews. Use 8px for fields and buttons, leaving 12px of straight edge on a 28px button. Step up to 12px for cards and 16px for dialogs to distinguish enclosures. Pills round to half the short side for status, filters and floating jumps.',
+     '.file-thumb .btn .composer-box .dlg .pill'],
+    ['头像与图标','Avatars and icons','avatar avatar-sm icon-sm icon icon-lg stroke',
+     '消息头像标出发言人，与 28px 工具对齐。成员列表的小头像取 22px，接近 14px 界面文字的一行高度。图标用 24 × 24 画板和圆端描边，14px 配标签，16px 放工具栏，18px 强调入口。',
+     'Align message avatars with 28px tools. A 22px member avatar approximates one line of 14px UI text. Draw icons on a 24 × 24 grid with rounded strokes. Use 14px beside labels, 16px for tools and 18px for prominent commands.',
+     '.avatar .avatar-sm .i .i-sm .i-lg'],
     ['边框、焦点与选中','Borders, focus and selection','rule focus-ring indicator',
-     '1px 分隔相邻区域，2px 焦点环标出键盘位置，3px 侧边条标出当前房间或待处理提问。消息正文的提及标记较细，避免和待处理混淆。',
-     'A 1px rule separates regions, a 2px focus ring marks keyboard position and a 3px inset marks the current room or an open question. Use a lighter mark for mentions.'],
-    ['选择与反馈','Selection and feedback','accent-soft line-strong control',
-     '整组选中、部分选中、未选中都用原生复选框表示。预览保留选择。只读视图隐藏不能执行的写操作，保留复制和下载。失败时保留输入并给出重试方式。',
-     'Native checkboxes distinguish all, mixed and none. Keep selections across previews. In read-only rooms retain copy and download. Preserve input after failure and offer a retry.']
+     '1px 分隔相邻区域，2px 焦点环标出键盘位置。3px 内侧竖线标出当前房间、待处理提问或点名，不占正文宽度。看过的提及淡化颜色，保留对齐线。',
+     'Use a 1px divider and a 2px keyboard focus ring. A 3px inset marks the current room, an open question or a mention without shifting text. Fade a seen mention without changing its width.',
+     '.room-btn .kind-ask_human .mentions-me'],
+    ['选择与状态','Selection and status','r-small r-pill accent-soft ask-ink',
+     '状态数字用静态徽标，能跳转时才改用按钮。筛选用按下状态，互斥选项用单选组。图形或文字与颜色一起表达状态。只读时仍能复制和下载。',
+     'Counts are passive badges unless they open the matching items. Use pressed buttons for filters and a radio group for mutually exclusive choices. Pair color with an icon or text. Retain copy and download in read-only views.',
+     '.pill button.pill .seg-fieldset .seg-opt'],
+    ['输入区与发送','Composer and send','room-inset message-inset pair-gap space-2',
+     '外沿跟随对话列，框内文字和操作共用左右留白。工具贴左，发送贴右。与输入区相隔 6px，避免误点，又能看出这些操作只作用于当前草稿。',
+     'Match the conversation edges and share the inner gutter. Keep tools left and Send right. A 6px gap separates typing from actions while keeping them attached to the current draft.',
+     '.composer-box .composer-foot .composer-tools .composer-send'],
+    ['菜单与窄横屏','Menus and short windows','overlay-gap hit r-card r-ctl',
+     '菜单贴近触发按钮，给窗口边缘留空间。短横屏把搜索和关闭按钮排在同一行，输入框先让出整个点击宽度和 8px 空隙。Esc 关闭当前层。',
+     'Keep menus close to their trigger and clear of the viewport edges. In a short window reserve the full close target and an 8px gap beside the search field. Escape closes the active layer.',
+     '.pop-menu .pop-item #quickSwitchDlg'],
+    ['附件与待发消息','Attachments and pending sends','file-thumb space-1 space-2 space-3',
+     '文件名可以收窄或截断，操作对齐到同一右边线。草稿从图片开始时，空白首段不占高度，重新聚焦时恢复。未确认的发送单独排列，重试不覆盖新草稿。',
+     'Allow filenames to truncate and align download actions to a common right edge. Collapse the unused leading paragraph above a draft image until focused. Keep unconfirmed sends separate so retry preserves the next draft.',
+     '.att-list .att-chip .draft-image .outgoing']
   ]],
   ['字号、行高与字重','Typography, font size, line height and weight',[
     ['字体','Typefaces','sans mono',
@@ -248,6 +365,7 @@ swatchProbe.hidden = true;
 document.body.append(swatchProbe);
 function token(name) {
   const value = style.getPropertyValue('--' + name).trim();
+  if (value.startsWith('clamp(')) return getComputedStyle(document.querySelector('.drawing')).marginInlineStart;
   if (!value.startsWith('light-dark(')) return value;
   swatchProbe.style.color = value;
   return getComputedStyle(swatchProbe).color;
@@ -262,15 +380,24 @@ function showRules() {
     const h = document.createElement('h3');
     h.textContent = pick(zh,en);
     group.append(h);
-    for (const [cn,us,keys,explain,reason] of rows) {
+    for (const [cn,us,keys,explain,reason,classes] of rows) {
       const props = keys.split(' ');
-      const record = [zh,en,cn,us,explain,reason,...props.flatMap(k=>['--'+k,token(k)])];
+      const record = [zh,en,cn,us,explain,reason,classes,...props.flatMap(k=>['--'+k,token(k)])];
       if (!record.join(' ').toLowerCase().includes(term)) continue;
       const row = document.createElement('div');
       row.className = 'rule-row';
-      const title = document.createElement('span');
+      const title = document.createElement('div');
       title.className = 'role';
       title.textContent = pick(cn,us);
+      if (classes) {
+        const names = document.createElement('div');
+        for (const name of classes.split(' ')) {
+          const source = document.createElement('code');
+          source.textContent = name;
+          names.append(source);
+        }
+        title.append(names);
+      }
       const values = document.createElement('div');
       values.className = 'values';
       for (const k of props) {
@@ -298,15 +425,81 @@ function showRules() {
   byId('noHits').hidden = Boolean(fragment.childElementCount);
   byId('rules').replaceChildren(fragment);
 }
+// The specimens are rendered with the same classes as the workspace.
+const touch = matchMedia('(pointer:coarse), (max-width:680px)');
+const examples = {
+  regular: ['--hit',
+    '完成当前任务用主按钮。与单行输入框等高，让眼睛沿一条线找到提交处。每组只突出一个结果。',
+    'Use the primary button to finish the task. Matching the field height keeps submission on the same line of sight. Emphasize one outcome per group.'],
+  compact: ['--hit-sm',
+    '同一操作反复出现在消息里时，沿用紧凑按钮。它和头像等高，节省每一行的高度。触控时恢复完整点击区。',
+    'Repeated message actions use the compact size. It matches the avatar height to save space on each row. Touch restores the full target.'],
+  tool: ['.icon-btn',
+    '工具栏里的搜索等高频操作可只用图标。图形居中，留白也能点击。用 aria-label 给操作命名。',
+    'A familiar toolbar action like search can use an icon alone. Center the glyph, keep the surrounding space clickable and name the action with aria-label.'],
+  inlineTool: ['--hit-inline',
+    '移除附件的按钮紧贴文件名，位置说明它作用于哪个文件。只在这样的局部操作中用最小规格，触屏时照常扩大。',
+    'A remove action sits next to its filename so its scope is clear. Reserve this smallest size for local actions. Keep a full target on touch.'],
+  field: ['.input',
+    '输入框贴齐容器边缘，文字从内边距开始。尾部有显示密码按钮时，输入内容让出按钮宽度和一档间隔。',
+    'Align the field edge with its container and inset the text. For a trailing reveal button, reserve its target width plus a gap.'],
+  badge: ['.pill',
+    '数字是状态。只有能跳转到对应内容时才用按钮。胶囊两端随高度变圆，位数变化时也保持计数的轮廓。',
+    'A number conveys status. Make it a button only when it opens the matching items. Rounded ends preserve the count shape as digits change.']
+};
+let selected = 'regular';
+function inspectControl(id) {
+  selected = id;
+  for (const key of Object.keys(examples)) {
+    const node = byId(key);
+    if (node.matches('button')) node.setAttribute('aria-pressed', String(key === id));
+    else node.toggleAttribute('data-selected', key === id);
+  }
+  const sample = byId(id);
+  const box = sample.getBoundingClientRect();
+  const css = getComputedStyle(sample);
+  const radius = Math.min(parseFloat(css.borderTopLeftRadius), box.width / 2, box.height / 2);
+  const glyph = sample.querySelector('.i');
+  byId('recipe').textContent = '.' + [...sample.classList].join('.');
+  byId('measure').textContent = Math.round(box.width) + ' × ' + Math.round(box.height) + ' px' +
+    (glyph ? pick(' · 图标 ', ' · Icon ') + glyph.getBoundingClientRect().width + 'px'
+           : pick(' · 单侧内边距 ', ' · Side padding ') + css.paddingInlineStart) +
+    pick(' · 圆角 ', ' · Radius ') + radius + 'px';
+  const [, zh, en] = examples[id];
+  byId('choice').textContent = pick(zh, en);
+}
 function measure() {
   const box = selector => document.querySelector(selector).getBoundingClientRect();
-  const height = selector => Math.round(box(selector).height) + 'px';
-  const left = Math.round(box('.drawing').left - box('.specimen').left - 1);
-  byId('inset').textContent = pick('外边距 ','Gutter ') + left + 'px';
-  byId('geometry').textContent = pick('顶栏 ','Header ') + height('.panes .stage-head') +
-    pick(' · 正文缩进 ',' · Text inset ') + Math.round(box('.msg-body').left - box('.drawing').left) + 'px';
-  byId('measure').textContent = pick('紧凑 ','Compact ') + height('#compact') + pick(' · 常规 ',' · Regular ') +
-    height('#regular') + pick(' · 图标按钮 ',' · Icon button ') + height('#tool');
+  const drawing = box('.drawing');
+  const grid = box('.drawing .msg-grid');
+  const body = box('.drawing .md');
+  const pad = Math.round(grid.left - drawing.left);
+  const avatar = Math.round(box('.drawing .avatar').width);
+  const gap = Math.round(body.left - grid.left - avatar);
+  const start = Math.round(body.left - drawing.left);
+  const gutter = Math.round(drawing.left - box('.specimen').left - document.querySelector('.specimen').clientLeft);
+  const demo = document.querySelector('.drawing');
+  demo.style.setProperty('--text-start', start + 'px');
+  demo.style.setProperty('--text-end', (drawing.bottom - box('.drawing .grouped').bottom) + 'px');
+  byId('inset').textContent = pick('外侧留白 ', 'Gutter ') + gutter + 'px';
+  byId('geometry').textContent = pick(
+    '内边距 ' + pad + ' + 头像 ' + avatar + ' + 列距 ' + gap + ' = 正文缩进 ' + start + 'px',
+    'Padding ' + pad + ' + avatar ' + avatar + ' + gap ' + gap + ' = text inset ' + start + 'px');
+  const stacked = getComputedStyle(document.querySelector('.drawing .grouped .msg-shortcuts')).gridRowStart === '1';
+  byId('strategy').textContent = stacked
+    ? pick('当前布局把连续消息的时间和操作放在正文上方。两个触控按钮不再占用正文宽度，前后两条文字的左右边缘都对齐。',
+      'Here the time and actions sit above the follow-up. Both lines share their left and right edges, leaving the full text width clear of the two touch targets.')
+    : pick('当前布局把连续消息的操作放在右侧。正文仍从作者名下方起笔，右侧留出操作空间，悬停时文字不会重新换行。',
+      'Here follow-up actions sit to the right. Text starts under the author, and the reserved strip prevents reflow when tools appear on hover.');
+  byId('mode').textContent = touch.matches ? pick('触控或窄屏','Touch or narrow') : pick('鼠标或触控板','Mouse or trackpad');
+  inspectControl(selected);
+  if (byId('example').open) {
+    const inner = getComputedStyle(document.querySelector('#example .dlg-inner'));
+    const foot = getComputedStyle(document.querySelector('#example .dlg-foot'));
+    byId('dialogMetrics').textContent = pick('内边距 ', 'Inset ') + inner.paddingInlineStart +
+      pick(' · 操作间距 ', ' · Action gap ') + foot.columnGap + pick(' · 圆角 ', ' · Radius ') +
+      getComputedStyle(byId('example')).borderTopLeftRadius;
+  }
 }
 function render() {
   root.lang = pick('zh-CN','en');
@@ -314,23 +507,42 @@ function render() {
   for (const node of nodes) node.textContent = pick(node.dataset.zh,node.dataset.en);
   byId('language').textContent = pick('English','中文');
   byId('theme').textContent = root.dataset.theme === 'light' ? pick('深色模式','Dark mode') : pick('浅色模式','Light mode');
-  byId('lookup').placeholder = pick('查控件、字号、颜色或 CSS 变量','Find a control, size or CSS variable');
+  byId('lookup').placeholder = pick('查名称、类名或 CSS 变量','Find a rule, class or CSS variable');
+  byId('tool').setAttribute('aria-label', pick('查看工具栏图标按钮','Inspect a toolbar icon'));
+  byId('inlineTool').setAttribute('aria-label', pick('查看行内移除按钮','Inspect an inline remove button'));
+  byId('field').setAttribute('aria-label', pick('房间名示例','Room name example'));
   showRules();
   measure();
 }
 byId('language').onclick = () => { english = !english; render(); };
 byId('theme').onclick = () => { root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; render(); };
 byId('lookup').oninput = showRules;
-for (const id of ['compact','regular','tool']) {
-  byId(id).onclick = () => {
-    byId('lookup').value = id === 'compact' ? '--hit-sm' : id === 'regular' ? '--hit' : '--icon';
-    showRules();
-    byId('lookup').focus();
-  };
+for (const id of Object.keys(examples)) {
+  const node = byId(id);
+  node.addEventListener(id === 'field' ? 'focus' : 'click', () => inspectControl(id));
 }
-byId('tryDialog').onclick = () => byId('example').showModal();
+byId('findRule').onclick = () => {
+  byId('lookup').value = examples[selected][0];
+  showRules();
+  byId('lookup').focus({preventScroll:true});
+};
+byId('tryDialog').onclick = () => { byId('example').showModal(); measure(); };
+byId('sampleField').oninput = () => { byId('applyExample').disabled = !byId('sampleField').value.trim(); };
 byId('dismiss').onclick = () => byId('example').close();
-byId('example').onclose = () => byId('example').querySelector('form').reset();
+byId('example').onclose = () => {
+  byId('example').querySelector('form').reset();
+  byId('applyExample').disabled = false;
+  byId('tryDialog').focus({preventScroll:true});
+};
+for (const key of ['r-small','r-ctl','r-card','r-dlg','r-pill']) {
+  const label = document.createElement('span');
+  const shape = document.createElement('i');
+  shape.className = 'shape';
+  shape.style.borderRadius = 'var(--' + key + ')';
+  label.title = '--' + key;
+  label.append(shape, key === 'r-pill' ? '½ H' : token(key));
+  byId('radii').append(label);
+}
 for (const n of [1,2,3,4,5,6,8]) {
   const bar = document.createElement('span');
   const mark = document.createElement('i');
@@ -338,8 +550,10 @@ for (const n of [1,2,3,4,5,6,8]) {
   bar.append(mark, token('space-'+n));
   byId('scale').append(bar);
 }
-new ResizeObserver(() => { measure(); showRules(); }).observe(byId('controls'));
-matchMedia('(pointer:coarse), (max-width:680px)').addEventListener('change',render);
+const resize = new ResizeObserver(() => { measure(); showRules(); });
+resize.observe(document.querySelector('.drawing'));
+resize.observe(byId('controls'));
+touch.addEventListener('change', render);
 render();
 </script>
 </body>

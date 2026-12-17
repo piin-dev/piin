@@ -96,7 +96,7 @@ function renderPresenceChipsHTML(members) {
     const title = `${m.name} (${roleHint}) · ${stateDesc}${lastHint}`;
     return `
       <span class="ov-agent ${isOffline ? 'is-offline' : ''}" title="${esc(title)}">
-        ${renderAvatarHTML(m.name, m.role || '')}
+        ${renderAvatarHTML(m.name, m.role || '', 'avatar-sm')}
         <span class="${dotCls}" aria-hidden="true"></span>
         <strong>${esc(m.name)}</strong>
         <span class="${tagCls}">${esc(tag)}</span>
@@ -267,7 +267,7 @@ export function renderOverview() {
             ` : ''}
             <div class="ov-card-foot">
               <div class="ov-stack" aria-hidden="true">
-                ${agents.slice(0, 4).map(a => renderAvatarHTML(a.name, a.role || '')).join('')}
+                ${agents.slice(0, 4).map(a => renderAvatarHTML(a.name, a.role || '', 'avatar-sm')).join('')}
               </div>
               <span class="ov-card-meta">
                 <span>${esc(modeLabel)}</span>

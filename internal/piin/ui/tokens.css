@@ -1,4 +1,5 @@
-/* Shared by the workspace, public site and design handbook. */
+/* Shared by the workspace, public site and docs/design.html.
+   Pick a role, then size that role here. The handbook explains the tradeoffs. */
 :root {
   --space-1: 4px;
   --space-2: 8px;
@@ -34,12 +35,14 @@
   --r-ctl: 8px;
   --r-card: 12px;
   --r-dlg: 16px;
+  --r-pill: 999px;
   --icon-sm: 14px;
   --icon: 16px;
   --icon-lg: 18px;
   --brand-day: #b6411c;
   --brand-night: #e5794f;
 
+  /* Icon sizes stay fixed. Only the area that receives a click or tap changes. */
   --target: 44px;
   --hit: 36px;
   --hit-sm: 28px;
@@ -47,9 +50,11 @@
   --head-height: 52px;
   --pane-inset: var(--space-3);
   --room-inset: clamp(16px, 2.4vw, 36px);
+  /* Equal breathing room on both sides of the avatar column. */
+  --message-inset: var(--space-3);
   --dialog-inset: var(--space-5);
   --avatar: 28px;
-  --avatar-sm: 20px;
+  --avatar-sm: 22px;
   --rail-width: 232px;
 }
 

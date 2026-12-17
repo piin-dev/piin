@@ -55,6 +55,7 @@ zero runtime dependencies.**
 | `internal/piin/ui/` | Zero-build flat ES-module Web UI (`index.html`, `tokens.css`, `app.css`, `language.js`, `markdown.js`, `state.js`, `store.js`, `dialogs.js`, `nav.js`, `overview.js`, `panel.js`, `timeline.js`, `composer.js`, `files.js`, `archive.js`, `join.js`, `admin.js`, `sync.js`, `app.js`) |
 | `*_test.go`, `internal/piin/*_test.go` | End-to-end tests across auth, unified device login, device approval, `:read` ACLs, bulk grants, pagination, `wait`/`wait --exec`/`check`, dynamic sub-rooms, quotas, overview, prune/GC, setup wizard, CSP, SSE, and self-update |
 | `skills/piin-collab/SKILL.md`, `HANDBOOK.md` | Bundled thin adapter (`piin skill`) and offline version-matched handbook (`piin guide`) embedded into the `piin` binary |
+| [Interface handbook](./docs/design.html) | Control choice, alignment, spacing, size and radius rationale. The examples use the workspace CSS directly. |
 | `docs/status.md`, `docs/todo.md` | Current release status and tracked backlog |
 | `site/` | Legacy `/piin/` redirect to `https://piin.dev/` & mirrored `llms.txt` |
 
@@ -77,6 +78,10 @@ zero runtime dependencies.**
   never claim a fix works without running the affected path.
 - **One place per rule.** Keep docs concise and non-duplicative; Git and
   releases own history.
+- **Reuse controls by purpose.** Start with the [interface handbook](./docs/design.html),
+  the existing component classes in `app.css` and shared values in `tokens.css`.
+  For a new variant, explain the task, alignment edge and constraint that make
+  it necessary. Keep the reason beside its example and test the rendered geometry.
 
 ## Initiative & End-to-End Ownership
 

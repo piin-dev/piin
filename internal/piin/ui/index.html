@@ -83,7 +83,7 @@
       <div class="input-affix">
         <input id="tokenInput" name="password" class="input" type="password" autocomplete="current-password"
                required spellcheck="false" autocapitalize="off" placeholder="piin_..." />
-        <button id="revealTokenBtn" type="button" class="icon-btn" aria-label="显示令牌" aria-pressed="false">
+        <button id="revealTokenBtn" type="button" class="icon-btn icon-btn-sm" aria-label="显示令牌" aria-pressed="false">
           <svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>
         </button>
       </div>
@@ -268,12 +268,12 @@
               <button id="attachBtn" type="button" class="icon-btn" aria-label="上传附件或截图" title="上传附件">
                 <svg class="i" aria-hidden="true"><use href="#i-clip"/></svg>
               </button>
-              <button id="askToggleBtn" type="button" class="btn btn-sm composer-toggle is-ask" aria-pressed="false" hidden title="向收件箱提交待处理的问题">
+              <button id="askToggleBtn" type="button" class="btn btn-sm btn-ghost composer-toggle is-ask" aria-pressed="false" hidden title="向收件箱提交待处理的问题">
                 <svg class="i i-sm" aria-hidden="true"><use href="#i-ask"/></svg>
                 <span>提交问题</span>
               </button>
             </div>
-            <button id="sendBtn" type="button" class="btn btn-primary" aria-label="发送消息" disabled>
+            <button id="sendBtn" type="button" class="btn btn-primary composer-send" aria-label="发送消息" disabled>
               <svg id="sendIcon" class="i" aria-hidden="true"><use href="#i-send"/></svg>
               <span id="sendLabel" class="sr-only">发送</span>
             </button>

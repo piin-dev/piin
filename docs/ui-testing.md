@@ -17,4 +17,10 @@ The default matrix checks English and Chinese, both themes, touch and mouse layo
 
 For a faster feedback cycle, use `--interactions-only` to skip the layout matrix. The interaction suites exercise drafts, delayed navigation, board conflicts, read-only access, search recovery, long mentions, code references, wide tables and images inserted between paragraphs.
 
-Review the screenshots alongside [the interface handbook](design.html). Check the actual keyboard, selection, gestures and safe areas on mobile hardware before relying on emulation for a device-specific change. The keyboard case in the script simulates a change in visible height.
+## Check the design against the workspace
+
+Open [the interface handbook](design.html) directly from the checkout. Pick a control to see its CSS classes, dimensions and intended use. Toggle the alignment guides, compare a first message with a follow-up and resize across the touch breakpoint. Try the example dialog with an empty field and close it with Escape.
+
+The browser matrix checks header baselines, both composer edges, text alignment, button targets and control radii against the shared CSS values. When a new layout needs an exception, record the constraint and the affected state in the handbook, then add a check for that state. The website imports `docs/design.html` and its styles through `scripts/sync-ui.mjs` in the website repository.
+
+Check the actual keyboard, selection, gestures and safe areas on mobile hardware before relying on emulation for a device-specific change. The keyboard case in the script simulates a change in visible height.

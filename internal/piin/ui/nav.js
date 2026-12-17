@@ -217,7 +217,7 @@ export function renderNav() {
         const foldedBadges = foldedHTML ? `<span class="room-badges">${foldedHTML}</span>` : '';
         const actions = (k && canCreate) ? `
           <span class="room-group-actions">
-            <button type="button" class="icon-btn" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="${english ? 'New room in ' + esc(label) : '在「' + esc(label) + '」中新建房间'}" title="${english ? 'New room' : '新建房间'}">
+            <button type="button" class="icon-btn icon-btn-xs" data-new-subroom="${esc(k)}" data-new-subroom-label="${esc(label)}" aria-label="${english ? 'New room in ' + esc(label) : '在「' + esc(label) + '」中新建房间'}" title="${english ? 'New room' : '新建房间'}">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg>
             </button>
           </span>
