@@ -642,6 +642,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (document.querySelector('dialog[open], :popover-open')) return;
+    if (hideRefPreview()) return;
     if (state.activeSheet) { closeSheet(true); return; }
     if (state.boardEditing) { cancelBoardEdit(); return; }
     closeMentionMenu();

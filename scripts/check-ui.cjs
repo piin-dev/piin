@@ -649,6 +649,41 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   assert.equal((await (await read).json()).last_read_id, outside.id);
   await checkOutbox(page, room);
   const question = await post('Close this question?', 'ask_human');
+  // Explicit UTC timestamps keep stored text verbatim for copy/find/search while showing local time on demand.
+  const utcMsg = await post(
+    'Window 2026-12-17T22:30Z and 2026-12-17 08:45:30 UTC; ignore `2026-12-17T22:30Z`, 2026-02-30T10:00Z, 2026-12-17 08:45 UTC+8 and 2026-12-17.'
+  );
+  const utcRow = page.locator(row(utcMsg.id));
+  await utcRow.waitFor();
+  assert.deepEqual(
+    await utcRow.locator('time.md-utc').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('datetime')])),
+    [
+      ['2026-12-17T22:30Z', '2026-12-17T22:30:00.000Z'],
+      ['2026-12-17 08:45:30 UTC', '2026-12-17T08:45:30.000Z'],
+    ]
+  );
+  assert.equal(await utcRow.locator('code').textContent(), '2026-12-17T22:30Z');
+  assert.ok((await utcRow.locator('.md').textContent()).includes('2026-12-17T22:30Z'));
+  const firstUtc = utcRow.locator('time.md-utc').first();
+  await firstUtc.click();
+  await page.waitForSelector('#refPreviewPop:not([hidden])');
+  const popText = await page.locator('#refPreviewPop').textContent();
+  assert.ok(popText.includes('UTC'), 'UTC preview should show numeric UTC offset: ' + popText);
+  assert.ok(/\d{2}:\d{2}/.test(popText), 'UTC preview should show 24h local time: ' + popText);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#refPreviewPop').isVisible(), false);
+  // Whiteboard + open-question copy stays timezone-independent (omits viewer local clock).
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.__copiedBoard = text; } } });
+  });
+  await click('#togglePanelBtn');
+  await page.waitForSelector('#exportBtn:visible');
+  await click('#exportBtn');
+  await page.waitForFunction(() => typeof window.__copiedBoard === 'string' && window.__copiedBoard.length > 0);
+  const copiedBoard = await page.evaluate(() => window.__copiedBoard);
+  assert.ok(copiedBoard.includes(`**#${question.id} orbit** Close this question?`), 'board copy should list open question without local clock: ' + copiedBoard);
+  assert.ok(!copiedBoard.includes(`**#${question.id} orbit** (`), 'board copy must not insert viewer local timestamp: ' + copiedBoard);
+  await click('#closePanelBtn');
   await checkResolveRollback(page, question.id);
   assert.deepEqual(errors, []);
   await ctx.close();

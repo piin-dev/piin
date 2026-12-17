@@ -8,7 +8,7 @@ import {
 } from './state.js';
 import {
   esc, icon, stripMd, renderAvatarHTML, formatSize, formatTime, formatFullTime,
-  dayKey, dayLabel, copyText, renderMarkdown
+  formatLocalTimePreview, dayKey, dayLabel, copyText, renderMarkdown
 } from './markdown.js';
 import { appendMessageToCurrentTimeline, changeMessage, removeMessageFromState } from './store.js';
 import { confirmDialog, openLightbox, openTextPreview, canPreviewText } from './dialogs.js';
@@ -20,6 +20,7 @@ let cachedMsgsLen = -1;
 let cachedMsgMap = new Map();
 
 let activeRefTarget = null;
+let utcTapWasOpen = false;
 let avatarPressTimer = null;
 let avatarPressOrigin = null;
 let suppressNextAvatarClick = false;
@@ -76,9 +77,18 @@ export function getRoomMarkdownOpts(extra = null) {
 }
 
 export function hideRefPreview() {
-  activeRefTarget = null;
   const pop = $('refPreviewPop');
-  if (pop) pop.hidden = true;
+  const wasOpen = Boolean(pop && !pop.hidden);
+  if (activeRefTarget?.getAttribute('aria-describedby') === 'refPreviewPop') {
+    activeRefTarget.removeAttribute('aria-describedby');
+  }
+  activeRefTarget = null;
+  utcTapWasOpen = false;
+  if (pop) {
+    pop.hidden = true;
+    pop.classList.remove('is-compact');
+  }
+  return wasOpen;
 }
 
 function showRefPreview(btn) {
@@ -91,7 +101,11 @@ function showRefPreview(btn) {
     hideRefPreview();
     return;
   }
+  if (activeRefTarget && activeRefTarget !== btn && activeRefTarget.getAttribute('aria-describedby') === 'refPreviewPop') {
+    activeRefTarget.removeAttribute('aria-describedby');
+  }
   activeRefTarget = btn;
+  pop.classList.remove('is-compact');
   if (ref.loaded && ref.msg) {
     const m = ref.msg;
     const excerpt = stripMd(m.body) || (m.attachments?.length
@@ -113,8 +127,35 @@ function showRefPreview(btn) {
       <div class="ref-preview-body">${english ? `Load older messages to find #${id}` : `加载更早消息并定位到 #${id}`}</div>
     `;
   }
+  btn.setAttribute('aria-describedby', 'refPreviewPop');
   pop.hidden = false;
   positionOverlay(pop, btn, { above: true });
+}
+
+function showUtcPreview(el) {
+  const pop = $('refPreviewPop');
+  if (!pop || !el) return;
+  const iso = el.getAttribute('datetime');
+  const info = formatLocalTimePreview(iso, /:\d{2}:\d{2}/.test(el.textContent || ''));
+  if (!info) {
+    hideRefPreview();
+    return;
+  }
+  if (activeRefTarget && activeRefTarget !== el && activeRefTarget.getAttribute('aria-describedby') === 'refPreviewPop') {
+    activeRefTarget.removeAttribute('aria-describedby');
+  }
+  activeRefTarget = el;
+  pop.classList.add('is-compact');
+  pop.innerHTML = `
+    <div class="ref-preview-head">
+      <strong>${english ? 'Local time' : '本地时间'}</strong>
+      <span class="ref-preview-meta">${esc(info.tz)}</span>
+    </div>
+    <div class="ref-preview-body ref-preview-time">${esc(info.local)}</div>
+  `;
+  el.setAttribute('aria-describedby', 'refPreviewPop');
+  pop.hidden = false;
+  positionOverlay(pop, el, { above: true });
 }
 
 export function initTimeline(h) {
@@ -1069,21 +1110,50 @@ function wireTimeline() {
   $('timelineCol').addEventListener('pointerup', cancelAvatarPress);
   $('timelineCol').addEventListener('pointercancel', cancelAvatarPress);
 
-  // Shared floating hover/focus preview for #id references (works across timeline & whiteboard)
+  // Shared floating hover/focus/tap preview for #id references and UTC timestamps (timeline & whiteboard)
   document.addEventListener('mouseover', (e) => {
     const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
-    if (refBtn && refBtn !== activeRefTarget) showRefPreview(refBtn);
+    if (refBtn) {
+      if (refBtn !== activeRefTarget) showRefPreview(refBtn);
+      return;
+    }
+    const utcEl = e.target.closest('time.md-utc[datetime]');
+    if (utcEl && utcEl !== activeRefTarget) showUtcPreview(utcEl);
   });
   document.addEventListener('mouseout', (e) => {
     if (!activeRefTarget) return;
-    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
-    if (refBtn && !refBtn.contains(e.relatedTarget)) hideRefPreview();
+    const target = e.target.closest('button.msg-ref[data-ref-id], time.md-utc[datetime]');
+    if (target && target === activeRefTarget && !target.contains(e.relatedTarget) && document.activeElement !== target) {
+      hideRefPreview();
+    }
   });
   document.addEventListener('focusin', (e) => {
     const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
-    if (refBtn) showRefPreview(refBtn);
+    if (refBtn) { showRefPreview(refBtn); return; }
+    const utcEl = e.target.closest('time.md-utc[datetime]');
+    if (utcEl) showUtcPreview(utcEl);
   });
   document.addEventListener('focusout', (e) => {
-    if (activeRefTarget && e.target.closest('button.msg-ref[data-ref-id]')) hideRefPreview();
+    if (activeRefTarget && e.target.closest('button.msg-ref[data-ref-id], time.md-utc[datetime]')) hideRefPreview();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    const utcEl = e.target.closest('time.md-utc[datetime]');
+    if (utcEl) {
+      utcTapWasOpen = activeRefTarget === utcEl && !$('refPreviewPop').hidden && (e.pointerType !== 'mouse' || document.activeElement === utcEl);
+      return;
+    }
+    if (activeRefTarget && !e.target.closest('button.msg-ref[data-ref-id]')) hideRefPreview();
+  });
+  document.addEventListener('click', (e) => {
+    const utcEl = e.target.closest('time.md-utc[datetime]');
+    if (!utcEl) return;
+    if (window.getSelection?.().toString()) return;
+    if (utcTapWasOpen) {
+      utcTapWasOpen = false;
+      hideRefPreview();
+      utcEl.blur?.();
+      return;
+    }
+    showUtcPreview(utcEl);
   });
 }

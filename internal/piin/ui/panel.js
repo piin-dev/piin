@@ -218,6 +218,7 @@ async function patchRoom(fields, successMsg) {
 }
 
 function wirePanel() {
+  $('roomPanel').addEventListener('scroll', () => hideRefPreview(), { passive: true });
   $('editBoardBtn').addEventListener('click', () => {
     if (!state.roomDetail || state.boardEditing || !caps().board) return;
     state.boardEditing = true;
@@ -294,7 +295,7 @@ function wirePanel() {
         d.board || (english ? 'No notes yet.' : '暂无内容。'),
         '',
         `## ${english ? 'Open questions' : '待处理问题'} (${openAsks.length})`,
-        ...openAsks.map(m => `- **#${m.id} ${m.author}** (${formatFullTime(m.created_at)}) ${m.body.replace(/\n/g, ' ')}`)
+        ...openAsks.map(m => `- **#${m.id} ${m.author}** ${m.body.replace(/\n/g, ' ')}`)
       ].join('\n');
       const ok = await copyText(md);
       toast(ok ? (english ? 'Whiteboard and questions copied' : '已复制白板和待处理问题') : (english ? 'Copy failed' : '复制失败'));

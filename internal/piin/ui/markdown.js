@@ -217,6 +217,26 @@ export function formatFullTime(iso) {
   return d.toLocaleString(english ? 'en' : 'zh-CN', { hour12: false });
 }
 
+export function formatLocalTimePreview(iso, showSeconds = false) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d)) return null;
+  const local = d.toLocaleString(english ? 'en' : 'zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+    ...(showSeconds || d.getUTCSeconds() ? { second: '2-digit' } : {}),
+    hourCycle: 'h23'
+  });
+  const offMin = -d.getTimezoneOffset();
+  const abs = Math.abs(offMin);
+  const hh = Math.floor(abs / 60);
+  const mm = abs % 60;
+  const tz = offMin === 0
+    ? 'UTC'
+    : `UTC${offMin > 0 ? '+' : '-'}${hh}${mm ? ':' + String(mm).padStart(2, '0') : ''}`;
+  return { local, tz };
+}
+
 export function formatLastSeen(iso) {
   if (!iso) return english ? 'Never online' : '从未上线';
   return elapsed(iso, english ? 'Just now' : '刚刚在线');
@@ -752,6 +772,18 @@ function renderInline(text, opts = null) {
   return restoreTokens(s, tokens);
 }
 
+const UTC_TS_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?Z| (\d{2}):(\d{2})(?::(\d{2}))? UTC)(?![a-zA-Z0-9_+-])/;
+
+function parseUTCTimestamp(m) {
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const h = Number(m[4] ?? m[8]), mi = Number(m[5] ?? m[9]), se = Number(m[6] ?? m[10] ?? 0);
+  if (y < 1000 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return null;
+  const ms = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0;
+  const dt = new Date(Date.UTC(y, mo - 1, d, h, mi, se, ms));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return dt.toISOString();
+}
+
 function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
   const allowMentionAt = (k) => k === 'start' || k === 'sep' || k === 'tag' || k === 'mention' || k === 'msg-ref' || k === 'room-ref' || k === 'slash-after-ref';
   let out = '';
@@ -909,6 +941,21 @@ function scanMentionsAndRefs(s, opts, emit, inLinkLabel) {
       prev = 'hash';
       i++;
       continue;
+    }
+
+    // Explicit ISO-8601 UTC timestamp in prose (preserves exact UTC text for copy/find/search; local time shown on hover/focus/tap)
+    if (ch >= '0' && ch <= '9' && !inLinkLabel && (prev === 'start' || prev === 'sep' || prev === 'tag')) {
+      const um = s.slice(i).match(UTC_TS_RE);
+      if (um) {
+        const iso = parseUTCTimestamp(um);
+        if (iso) {
+          out += emit(`<time class="md-utc" datetime="${iso}" tabindex="0">${um[0]}</time>`);
+          plainTail = (plainTail + um[0]).slice(-32);
+          prev = 'word';
+          i += um[0].length;
+          continue;
+        }
+      }
     }
 
     if (ch === '/') {

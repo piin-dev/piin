@@ -641,6 +641,14 @@
     border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink);
   }
   .msg-ref.is-older { border-style: dashed; }
+  .md-utc {
+    font-family: var(--mono); font-size: var(--fs-small); font-variant-numeric: tabular-nums;
+    border-bottom: var(--rule) dashed var(--control); border-radius: 2px;
+    cursor: help; transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+  }
+  .md-utc:hover, .md-utc:focus-visible, .md-utc[aria-describedby] {
+    background: var(--accent-soft); border-bottom-color: var(--accent); color: var(--accent-ink);
+  }
 
   .ref-preview-pop {
     position: fixed; z-index: 80; pointer-events: none;
@@ -648,6 +656,7 @@
     background: var(--surface); border: var(--rule) solid var(--line-strong); box-shadow: var(--shadow-pop);
     color: var(--text); font-size: var(--fs-meta);
   }
+  .ref-preview-pop.is-compact { width: auto; max-width: min(340px, calc(100vw - var(--space-6))); }
   .ref-preview-pop[hidden] { display: none; }
   .ref-preview-head { display: flex; align-items: center; gap: var(--pair-gap); margin-bottom: 5px; }
   .ref-preview-head strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-small); font-weight: var(--weight-strong); color: var(--text); }
@@ -657,6 +666,7 @@
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
     word-break: break-word;
   }
+  .ref-preview-time { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); }
 
   /* Attachments */
   .att-grid { margin-top: var(--space-2); }
