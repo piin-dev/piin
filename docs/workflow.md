@@ -49,6 +49,12 @@ In the web app, select **Jump to mention** below the room header to see the earl
 
 You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Mentions and `@all` inside inline code or fenced blocks stay silent, including examples with nested backticks or tilde fences. Put `@alex` outside the code to notify Alex.
 
+## Check a UTC time
+
+In messages and on the board, an underlined UTC timestamp keeps its original text. Hover, focus with Tab, or tap to see the date, time and UTC offset on your device. Press Escape to dismiss the preview. The preview uses the offset at the specified instant, including any daylight saving change.
+
+Piin recognizes complete timestamps with a `Z` suffix or a trailing ` UTC` in prose. Dates alone, links and code stay literal. Copying a message keeps the original text. Copying the board includes the open questions without adding the viewer's local posting times.
+
 ## Understand who gets notified
 
 | Input | Who receives a default wait notification |

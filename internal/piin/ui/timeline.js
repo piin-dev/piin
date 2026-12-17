@@ -20,6 +20,7 @@ let cachedMsgsLen = -1;
 let cachedMsgMap = new Map();
 
 let activeRefTarget = null;
+let focusPreviewFrame;
 let utcTapWasOpen = false;
 let avatarPressTimer = null;
 let avatarPressOrigin = null;
@@ -76,7 +77,27 @@ export function getRoomMarkdownOpts(extra = null) {
   return extra ? { ...base, ...extra } : base;
 }
 
+// A live edit can replace the anchor without firing mouseout or focusout.
+const previewChanges = new MutationObserver(() => {
+  if (!activeRefTarget?.isConnected) hideRefPreview();
+});
+
+function openPreview(target, compact) {
+  const pop = $('refPreviewPop');
+  if (target !== activeRefTarget) {
+    hideRefPreview();
+    activeRefTarget = target;
+    previewChanges.observe(target.closest('#boardReadView, #timelineCol'), { childList: true, subtree: true });
+  }
+  target.setAttribute('aria-describedby', pop.id);
+  pop.classList.toggle('is-compact', compact);
+  pop.hidden = false;
+  positionOverlay(pop, target, { above: true });
+}
+
 export function hideRefPreview() {
+  cancelAnimationFrame(focusPreviewFrame);
+  previewChanges.disconnect();
   const pop = $('refPreviewPop');
   const wasOpen = Boolean(pop && !pop.hidden);
   if (activeRefTarget?.getAttribute('aria-describedby') === 'refPreviewPop') {
@@ -101,11 +122,6 @@ function showRefPreview(btn) {
     hideRefPreview();
     return;
   }
-  if (activeRefTarget && activeRefTarget !== btn && activeRefTarget.getAttribute('aria-describedby') === 'refPreviewPop') {
-    activeRefTarget.removeAttribute('aria-describedby');
-  }
-  activeRefTarget = btn;
-  pop.classList.remove('is-compact');
   if (ref.loaded && ref.msg) {
     const m = ref.msg;
     const excerpt = stripMd(m.body) || (m.attachments?.length
@@ -127,9 +143,7 @@ function showRefPreview(btn) {
       <div class="ref-preview-body">${english ? `Load older messages to find #${id}` : `加载更早消息并定位到 #${id}`}</div>
     `;
   }
-  btn.setAttribute('aria-describedby', 'refPreviewPop');
-  pop.hidden = false;
-  positionOverlay(pop, btn, { above: true });
+  openPreview(btn, false);
 }
 
 function showUtcPreview(el) {
@@ -141,11 +155,6 @@ function showUtcPreview(el) {
     hideRefPreview();
     return;
   }
-  if (activeRefTarget && activeRefTarget !== el && activeRefTarget.getAttribute('aria-describedby') === 'refPreviewPop') {
-    activeRefTarget.removeAttribute('aria-describedby');
-  }
-  activeRefTarget = el;
-  pop.classList.add('is-compact');
   pop.innerHTML = `
     <div class="ref-preview-head">
       <strong>${english ? 'Local time' : '本地时间'}</strong>
@@ -153,9 +162,7 @@ function showUtcPreview(el) {
     </div>
     <div class="ref-preview-body ref-preview-time">${esc(info.local)}</div>
   `;
-  el.setAttribute('aria-describedby', 'refPreviewPop');
-  pop.hidden = false;
-  positionOverlay(pop, el, { above: true });
+  openPreview(el, true);
 }
 
 export function initTimeline(h) {
@@ -836,7 +843,6 @@ export async function applyFilter(kind) {
 
 function wireTimeline() {
   $('timeline').addEventListener('scroll', () => {
-    hideRefPreview();
     if (state.filterKind === 'all' && isNearBottom() &&
         (!$('newMsgPill').hidden || state.unseenBelow > 0 || state.rooms.some(r => r.name === state.currentRoom && r.unread_count))) {
       state.unseenBelow = 0;
@@ -1110,31 +1116,36 @@ function wireTimeline() {
   $('timelineCol').addEventListener('pointerup', cancelAvatarPress);
   $('timelineCol').addEventListener('pointercancel', cancelAvatarPress);
 
-  // Shared floating hover/focus/tap preview for #id references and UTC timestamps (timeline & whiteboard)
-  document.addEventListener('mouseover', (e) => {
-    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
-    if (refBtn) {
-      if (refBtn !== activeRefTarget) showRefPreview(refBtn);
-      return;
-    }
-    const utcEl = e.target.closest('time.md-utc[datetime]');
-    if (utcEl && utcEl !== activeRefTarget) showUtcPreview(utcEl);
+  // Capture nested scrollers too (the board body and wide Markdown tables).
+  document.addEventListener('scroll', e => {
+    if (activeRefTarget && e.target.contains(activeRefTarget)) hideRefPreview();
+  }, { capture: true, passive: true });
+  const previewTarget = 'button.msg-ref[data-ref-id], time.md-utc[datetime]';
+  function showPreview(target) {
+    if (!target || target === activeRefTarget) return;
+    if (target.matches('time')) showUtcPreview(target);
+    else showRefPreview(target);
+  }
+  document.addEventListener('mouseover', e => showPreview(e.target.closest(previewTarget)));
+  document.addEventListener('focusin', e => {
+    if (!e.target.matches(previewTarget)) return;
+    // WebKit may scroll the newly focused item into view after the first frame.
+    const target = e.target;
+    cancelAnimationFrame(focusPreviewFrame);
+    focusPreviewFrame = requestAnimationFrame(() => {
+      focusPreviewFrame = requestAnimationFrame(() => {
+        if (target === document.activeElement) showPreview(target);
+      });
+    });
   });
-  document.addEventListener('mouseout', (e) => {
-    if (!activeRefTarget) return;
-    const target = e.target.closest('button.msg-ref[data-ref-id], time.md-utc[datetime]');
-    if (target && target === activeRefTarget && !target.contains(e.relatedTarget) && document.activeElement !== target) {
+  document.addEventListener('mouseout', e => {
+    if (activeRefTarget && activeRefTarget === e.target.closest(previewTarget) &&
+        !activeRefTarget.contains(e.relatedTarget) && document.activeElement !== activeRefTarget) {
       hideRefPreview();
     }
   });
-  document.addEventListener('focusin', (e) => {
-    const refBtn = e.target.closest('button.msg-ref[data-ref-id]');
-    if (refBtn) { showRefPreview(refBtn); return; }
-    const utcEl = e.target.closest('time.md-utc[datetime]');
-    if (utcEl) showUtcPreview(utcEl);
-  });
-  document.addEventListener('focusout', (e) => {
-    if (activeRefTarget && e.target.closest('button.msg-ref[data-ref-id], time.md-utc[datetime]')) hideRefPreview();
+  document.addEventListener('focusout', e => {
+    if (activeRefTarget === e.target) hideRefPreview();
   });
   document.addEventListener('pointerdown', (e) => {
     const utcEl = e.target.closest('time.md-utc[datetime]');

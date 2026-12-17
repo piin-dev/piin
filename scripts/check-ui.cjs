@@ -699,9 +699,57 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   assert.ok(copiedBoard.includes(`**#${question.id} orbit** Close this question?`), 'board copy should list open question without local clock: ' + copiedBoard);
   assert.ok(!copiedBoard.includes(`**#${question.id} orbit** (`), 'board copy must not insert viewer local timestamp: ' + copiedBoard);
   await click('#closePanelBtn');
+  await checkPreviewLifetime(page, origin, room, agent, post);
   await checkResolveRollback(page, question.id);
   assert.deepEqual(errors, []);
   await ctx.close();
+}
+
+async function checkPreviewLifetime(page, origin, room, agent, post) {
+  console.log('conversation: keyboard scroll, nested board scroll and replaced UTC previews');
+  const stamp = '2028-02-29T23:58:30Z';
+  const lines = 'Long paragraph\n'.repeat(46) + stamp;
+  const popup = page.locator('#refPreviewPop');
+  const headers = { Authorization: 'Bearer ' + agent, 'Content-Type': 'application/json' };
+  const saveBoard = async content => {
+    const endpoint = origin + '/api/rooms/' + room;
+    const res = await fetch(endpoint + '/messages?latest=1&limit=1&advance=false', { headers });
+    const { room: { board_rev } } = await res.json();
+    const saved = await fetch(endpoint + '/board', {
+      method: 'PUT', headers, body: JSON.stringify({ content, expected_rev: board_rev }),
+    });
+    assert.ok(saved.ok);
+  };
+
+  // Focus the timestamp from above the fold. The focus scroll must finish before positioning.
+  // A question always puts the tools before the body in keyboard order.
+  const m = await post(lines, 'ask_human');
+  const row = page.locator(`[data-msg-id="${m.id}"]`);
+  await row.locator('[data-tools-for]').focus();
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('time.md-utc:focus[aria-describedby="refPreviewPop"]');
+  await popup.waitFor();
+  const edited = await fetch(origin + '/api/messages/' + m.id, {
+    method: 'PATCH', headers, body: JSON.stringify({ body: 'Window closed' }),
+  });
+  assert.ok(edited.ok);
+  await row.locator('time.md-utc').waitFor({ state: 'detached' });
+  await popup.waitFor({ state: 'hidden' });
+
+  await saveBoard(stamp + '\n' + lines);
+  await page.click('#togglePanelBtn');
+  const note = page.locator('#boardReadView');
+  const first = note.locator('.md-utc').first();
+  await first.tap();
+  await popup.waitFor();
+  assert.ok(await note.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+  await popup.waitFor({ state: 'hidden' });
+  await note.locator('.md-utc').last().tap();
+  await popup.waitFor();
+  await saveBoard('Updated note');
+  await first.waitFor({ state: 'detached' });
+  await popup.waitFor({ state: 'hidden' });
+  await page.click('#closePanelBtn');
 }
 
 async function checkOutbox(page, room) {

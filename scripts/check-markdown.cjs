@@ -236,7 +236,23 @@ async function main() {
     assert.ok(dotHtml.includes('<span class="mention">@all.</span> and <span class="mention">@all.</span>.. and <span class="mention">@codex</span>.'));
   }
 
-  console.log('ALL MARKDOWN PARSER TESTS PASSED (14 suites)');
+  // 15. A UTC preview annotates explicit instants in prose, keeping the original text.
+  {
+    const stamp = '2028-02-29T23:58:30.123Z';
+    const labels = md => [...renderMarkdown(md, opts).matchAll(/<time class="md-utc" datetime="([^"]+)" tabindex="0">([^<]+)<\/time>/g)]
+      .map(m => [m[1], m[2]]);
+    assert.deepEqual(labels('开始（**' + stamp + '**），结束 2028-03-01 00:05 UTC。'), [
+      [stamp, stamp], ['2028-03-01T00:05:00.000Z', '2028-03-01 00:05 UTC'],
+    ]);
+    for (const sample of [
+      '2027-02-29T12:00Z', '2028-02-30T12:00Z', '2028-02-29T24:00Z', '2028-02-29T23:60Z',
+      '2028-02-29', '2028-02-29T23:58', '2028-02-29 23:58 UTC+8', '2028-02-29 23:58 UTC-05',
+      'id_' + stamp, stamp + '_part', 'https://example.org/?ts=' + stamp,
+      '[' + stamp + '](https://example.org/)', '`' + stamp + '`', '~~~\n' + stamp + '\n~~~',
+    ]) assert.deepEqual(labels(sample), [], sample);
+  }
+
+  console.log('ALL MARKDOWN PARSER TESTS PASSED (15 suites)');
 }
 
 main().catch((err) => {

@@ -218,7 +218,6 @@ async function patchRoom(fields, successMsg) {
 }
 
 function wirePanel() {
-  $('roomPanel').addEventListener('scroll', () => hideRefPreview(), { passive: true });
   $('editBoardBtn').addEventListener('click', () => {
     if (!state.roomDetail || state.boardEditing || !caps().board) return;
     state.boardEditing = true;

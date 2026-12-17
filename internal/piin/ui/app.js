@@ -103,6 +103,7 @@ async function mayLeaveRoom(fromHash = false) {
 
 async function selectOverview(opts = {}) {
   if (!(await mayLeaveRoom(opts.fromHash))) return;
+  hideRefPreview();
   ++state.navSeq;
   if (state.currentRoom) {
     saveRoomDraft(state.currentRoom);
@@ -152,6 +153,7 @@ async function selectRoom(name, opts = {}) {
     saveRoomDraft(state.currentRoom);
     saveRoomSnapshot();
   }
+  hideRefPreview();
   const seq = ++state.navSeq;
   state.view = 'room';
   $('appView').classList.remove('overview-mode');
@@ -315,6 +317,7 @@ async function jumpToMessage(room, msgId, focus = false) {
 // --- Auth & Boot ---
 
 function resetWorkspace() {
+  hideRefPreview();
   ++state.navSeq;
   clearTimeout(state.markReadTimer);
   clearDrafts();
