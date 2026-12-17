@@ -49,14 +49,29 @@ function inspect(area) {
   }
   check('page scroll', document.documentElement.scrollWidth <= innerWidth + 1);
   if (area === 'room') {
-    // The first text and the follow-up keep the same leading edge even when
-    // touch actions move above the text. Wide media can span both columns.
+    // Wide screens keep the 52px avatar rail; at 680px and below every body uses the full symmetric inner width.
+    const narrow = matchMedia('(max-width: 680px)').matches;
     const first = rect('.msg-row.kind-chat:not(.grouped) .md');
     const follow = rect('.msg-row.grouped .md');
     const message = rect('.msg-row.kind-chat:not(.grouped)');
-    check('message text inset', close(first.left - message.left, 2 * px('message-inset') + px('avatar')));
-    check('author alignment', close(first.left, rect('.msg-row.kind-chat .msg-author').left));
+    const expectedInset = narrow ? px('message-inset') : 2 * px('message-inset') + px('avatar');
+    check('message text inset', close(first.left - message.left, expectedInset));
+    check(
+      'author alignment',
+      narrow
+        ? close(first.left, rect('.msg-row.kind-chat .avatar').left) &&
+          close(rect('.msg-row.kind-chat .msg-author').left - message.left, 2 * px('message-inset') + px('avatar'))
+        : close(first.left, rect('.msg-row.kind-chat .msg-author').left)
+    );
     check('grouped text alignment', close(first.left, follow.left));
+    if (narrow) {
+      check('narrow symmetric message width', close(message.right - first.right, px('message-inset')));
+      for (const el of document.querySelectorAll('.msg-row .md')) {
+        const b = el.getBoundingClientRect();
+        if (!b.width) continue;
+        check('narrow uniform body edges', close(b.left, first.left) && close(b.right, first.right));
+      }
+    }
     if (touch) {
       const tools = rect('.msg-row.grouped .msg-shortcuts');
       check('touch shortcuts squeeze the text', close(first.right, follow.right) && tools.bottom <= follow.top + 1);

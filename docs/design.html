@@ -133,7 +133,7 @@
     <dl class="principles">
       <div>
         <dt data-en="Protect the reading column">先保正文宽度</dt>
-        <dd data-en="Line up authors and replies. On narrow screens, move tools above the text so a thumb target never steals a column.">作者和连续消息共用正文起点。窄屏把工具移到正文上方，给手指留地方，也让文字少折行。</dd>
+        <dd data-en="Line up authors and follow-ups on wide screens. At 680px and below, move headers and tools above the text so every message uses the full inner width.">宽屏作者与连续消息共用起点。680px 及以下头部占首行、正文用满两侧内沿，不让头像列或触控按钮挤压文字。</dd>
       </div>
       <div>
         <dt data-en="Make the decision visible">让人一眼找到待办</dt>
@@ -190,7 +190,7 @@
     </div>
     <figcaption>
       <span class="tag" data-en="Header rule and shared outer edges">顶栏下沿与消息、输入框外沿</span>
-      <span class="tag" data-en="Author and text start">作者与正文起点</span>
+      <span class="tag" data-en="Text start (author on wide, inner edge on narrow)">正文起点（宽屏对齐作者，窄屏对齐内沿）</span>
     </figcaption>
     <div class="measurements"><output id="inset"></output><output id="geometry"></output></div>
     <p id="strategy"></p>
@@ -264,12 +264,12 @@ const sections = [
      'Align all header rules. A 52px header leaves about 4px above and below a 44px target. A fixed 232px rail fits names and counts, so extra width goes to messages.',
      '.nav-head .stage-head .panel-head'],
     ['消息与输入框','Messages and composer','room-inset message-inset avatar',
-     '输入框两侧与消息外沿对齐。宽屏留白随窗口放大，在 16–36px 之间收住，窄屏降到 12px 以保住正文。右侧补偿实际滚动条宽度。头像两侧用同一间隔，连续消息也保留头像列。',
-     'Align the composer with both message edges. Keep wide-screen gutters between 16 and 36px and use 12px below 900px for reading space. Allow for the actual scrollbar. Use equal space around an avatar and preserve its column on follow-ups.',
+     '输入框两侧与消息外沿对齐。宽屏留白随窗口放大，在 16–36px 之间收住，900px 以下降到 12px。宽屏头像两侧各留 12px；680px 及以下改为头部首行 + 正文从 12px 内沿满宽起笔，左右对称。',
+     'Align the composer with both message edges. Keep wide-screen gutters between 16 and 36px, then 12px below 900px. Leave 12px around the avatar on wide screens; at 680px and below, stack the header above a full-width body flush with the 12px inner edge.',
      '.msg-row .msg-grid .composer-wrap .composer-box'],
     ['连续消息与回复','Follow-ups and reply tools','space-1 space-3 hit-sm target',
-     '换作者时留 12px，连续消息仅隔 2px，用距离表达归属。桌面预留右侧工具位。窄屏或触屏把操作移到时间行，避免两个 44px 按钮挤压正文。520px 及以下的宽表和图片可借用头像列。',
-     'Allow 12px before a new author and 2px within a group to show continuity. Reserve tool space on desktop. Move tools beside the time on narrow or touch layouts to save two 44px targets of text width. Wide tables and images can span the avatar column at 520px and below.',
+     '换作者时留 12px，连续消息仅隔 2px，用距离表达归属。桌面预留右侧工具位；触屏或 680px 及以下把时间与操作移到正文上方，避免两个 44px 按钮挤压正文。680px 及以下所有正文与图表统一满宽，消除跳宽。',
+     'Allow 12px before a new author and 2px within a group to show continuity. Reserve tool space on desktop; on touch or at 680px and below, move time and actions above the text so two 44px targets never squeeze it. At 680px and below every body and media block shares the same full inner width.',
      '.msg-row.grouped .msg-gutter .msg-shortcuts .msg-tools'],
     ['时间与消息编号','Time and message ID','pair-gap space-1 hit-inline',
      '时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
@@ -482,22 +482,30 @@ function measure() {
   const body = box('.drawing .md');
   const pad = Math.round(grid.left - drawing.left);
   const avatar = Math.round(box('.drawing .avatar').width);
-  const gap = Math.round(body.left - grid.left - avatar);
+  const gap = Math.round(box('.drawing .msg-author').left - grid.left - avatar);
   const start = Math.round(body.left - drawing.left);
+  const narrow = matchMedia('(max-width:680px)').matches;
   const gutter = Math.round(drawing.left - box('.specimen').left - document.querySelector('.specimen').clientLeft);
   const demo = document.querySelector('.drawing');
   demo.style.setProperty('--text-start', start + 'px');
   demo.style.setProperty('--text-end', (drawing.bottom - box('.drawing .grouped').bottom) + 'px');
   byId('inset').textContent = pick('外侧留白 ', 'Gutter ') + gutter + 'px';
-  byId('geometry').textContent = pick(
-    '内边距 ' + pad + ' + 头像 ' + avatar + ' + 列距 ' + gap + ' = 正文缩进 ' + start + 'px',
-    'Padding ' + pad + ' + avatar ' + avatar + ' + gap ' + gap + ' = text inset ' + start + 'px');
+  byId('geometry').textContent = narrow
+    ? pick(
+        '窄屏正文缩进 ' + start + 'px（与头像、连续消息及输入框内沿齐平，多出 ' + (avatar + gap) + 'px 正文宽度）',
+        'Narrow text inset ' + start + 'px (flush with avatar, follow-ups and composer inset; +' + (avatar + gap) + 'px width)')
+    : pick(
+        '内边距 ' + pad + ' + 头像 ' + avatar + ' + 列距 ' + gap + ' = 正文缩进 ' + start + 'px',
+        'Padding ' + pad + ' + avatar ' + avatar + ' + gap ' + gap + ' = text inset ' + start + 'px');
   const stacked = getComputedStyle(document.querySelector('.drawing .grouped .msg-shortcuts')).gridRowStart === '1';
-  byId('strategy').textContent = stacked
-    ? pick('当前布局把连续消息的时间和操作放在正文上方。两个触控按钮不再占用正文宽度，前后两条文字的左右边缘都对齐。',
-      'Here the time and actions sit above the follow-up. Both lines share their left and right edges, leaving the full text width clear of the two touch targets.')
-    : pick('当前布局把连续消息的操作放在右侧。正文仍从作者名下方起笔，右侧留出操作空间，悬停时文字不会重新换行。',
-      'Here follow-up actions sit to the right. Text starts under the author, and the reserved strip prevents reflow when tools appear on hover.');
+  byId('strategy').textContent = narrow
+    ? pick('680px 及以下把头部与操作放在首行，首条、连续消息、表格与图片统一从 12px 内沿满宽起笔，左右对称且不再跳宽。',
+      'At 680px and below, headers and actions sit on row 1 while every body—first messages, follow-ups, tables and images—starts full width at the shared 12px inset with no width jumps.')
+    : stacked
+      ? pick('当前布局把连续消息的时间和操作放在正文上方。两个触控按钮不再占用正文宽度，前后两条文字的左右边缘都对齐。',
+        'Here the time and actions sit above the follow-up. Both lines share their left and right edges, leaving the full text width clear of the two touch targets.')
+      : pick('当前布局把连续消息的操作放在右侧。正文仍从作者名下方起笔，右侧留出操作空间，悬停时文字不会重新换行。',
+        'Here follow-up actions sit to the right. Text starts under the author, and the reserved strip prevents reflow when tools appear on hover.');
   byId('mode').textContent = touch.matches ? pick('触控或窄屏','Touch or narrow') : pick('鼠标或触控板','Mouse or trackpad');
   inspectControl(selected);
   if (byId('example').open) {
