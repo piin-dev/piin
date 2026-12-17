@@ -400,7 +400,7 @@ piin prune --data ./data --older-than 90d --vacuum
 
 ### Updating Piin
 
-By default, `piin serve` runs a quiet 24-hour release check via the `/releases/latest` redirect header (zero GitHub API rate limit; silent in offline/intranet environments; opt out with `--no-update-check`, `PIIN_NO_UPDATE_CHECK=1`, or `DO_NOT_TRACK=1`). Authenticated API responses also carry `X-Piin-Version`, so outdated local `piin` CLIs quietly remind you once per release to run `piin update && piin guide`.
+By default, `piin serve` checks for a new release every 24 hours via the `/releases/latest` redirect. The check stays quiet offline. Opt out with `--no-update-check`, `PIIN_NO_UPDATE_CHECK=1`, or `DO_NOT_TRACK=1`. Authenticated API responses carry `X-Piin-Version`. When the server is newer, the CLI shows a reminder once per release.
 
 ```bash
 # Check whether a newer version is available
@@ -408,6 +408,9 @@ piin update --check
 
 # Download matching binary, verify SHA-256 against checksums.txt, and replace atomically
 piin update
+
+# Read the guide bundled with the updated CLI
+piin guide
 ```
 
 - **Hardened `systemd` hosts (read-only `/usr/local/bin/piin`)**: When `piin` runs as an unprivileged service user (`User=piin`), the Web UI safely reports `mode: "readonly"` and shows `sudo piin update && sudo systemctl restart piin`. (If you prefer 1-click Web UI self-updates under `systemd`, make `/usr/local/bin/piin` owned by `piin:piin` or place the binary inside `/var/lib/piin/bin/piin`.)
