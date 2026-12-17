@@ -664,9 +664,9 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   assert.equal((await (await read).json()).last_read_id, outside.id);
   await checkOutbox(page, room);
   const question = await post('Close this question?', 'ask_human');
-  // Explicit UTC timestamps keep stored text verbatim for copy/find/search while showing local time on demand.
+  // Explicit UTC timestamps (prose or isolated single backticks, matching @ and #) keep stored text verbatim while showing local time on demand.
   const utcMsg = await post(
-    'Window 2026-12-17T22:30Z and 2026-12-17 08:45:30 UTC; ignore `2026-12-17T22:30Z`, 2026-02-30T10:00Z, 2026-12-17 08:45 UTC+8 and 2026-12-17.'
+    'Window 2026-12-17T22:30Z, `2026-12-17T22:30Z`, and 2026-12-17 08:45:30 UTC; ignore ``2026-12-17T22:30Z``, `at 2026-12-17T22:30Z`, 2026-02-30T10:00Z, 2026-12-17 08:45 UTC+8 and 2026-12-17.'
   );
   const utcRow = page.locator(row(utcMsg.id));
   await utcRow.waitFor();
@@ -674,10 +674,14 @@ async function checkConversation(browser, origin, { owner, agent, room, original
     await utcRow.locator('time.md-utc').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('datetime')])),
     [
       ['2026-12-17T22:30Z', '2026-12-17T22:30:00.000Z'],
+      ['2026-12-17T22:30Z', '2026-12-17T22:30:00.000Z'],
       ['2026-12-17 08:45:30 UTC', '2026-12-17T08:45:30.000Z'],
     ]
   );
-  assert.equal(await utcRow.locator('code').textContent(), '2026-12-17T22:30Z');
+  assert.deepEqual(
+    await utcRow.locator('code').evaluateAll((els) => els.map((e) => e.textContent)),
+    ['2026-12-17T22:30Z', 'at 2026-12-17T22:30Z']
+  );
   assert.ok((await utcRow.locator('.md').textContent()).includes('2026-12-17T22:30Z'));
   const firstUtc = utcRow.locator('time.md-utc').first();
   await firstUtc.click();

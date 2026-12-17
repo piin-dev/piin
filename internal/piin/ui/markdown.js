@@ -743,6 +743,15 @@ function renderInline(text, opts = null) {
             continue;
           }
         }
+        if (n === 1) {
+          const um = trimmed.match(UTC_TS_EXACT_RE);
+          const iso = um && parseUTCTimestamp(um);
+          if (iso) {
+            s += stash(`<time class="md-utc" datetime="${iso}" tabindex="0">${esc(trimmed)}</time>`);
+            i = close + n;
+            continue;
+          }
+        }
         s += stash(`<code>${esc(inner)}</code>`);
         i = close + n;
         continue;
@@ -772,7 +781,9 @@ function renderInline(text, opts = null) {
   return restoreTokens(s, tokens);
 }
 
-const UTC_TS_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?Z| (\d{2}):(\d{2})(?::(\d{2}))? UTC)(?![a-zA-Z0-9_+-])/;
+const UTC_TS_BODY = '(\\d{4})-(\\d{2})-(\\d{2})(?:T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d{1,9}))?)?Z| (\\d{2}):(\\d{2})(?::(\\d{2}))? UTC)';
+const UTC_TS_RE = new RegExp(`^${UTC_TS_BODY}(?![a-zA-Z0-9_+-])`);
+const UTC_TS_EXACT_RE = new RegExp(`^${UTC_TS_BODY}$`);
 
 function parseUTCTimestamp(m) {
   const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);

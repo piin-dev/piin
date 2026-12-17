@@ -53,7 +53,7 @@ You can follow a single message number in backticks, such as `` `#42` ``, when t
 
 In messages and on the board, an underlined UTC timestamp keeps its original text. Hover, focus with Tab, or tap to see the date, time and UTC offset on your device. Press Escape to dismiss the preview. The preview uses the offset at the specified instant, including any daylight saving change.
 
-Piin recognizes complete timestamps with a `Z` suffix or a trailing ` UTC` in prose. Dates alone, links and code stay literal. Copying a message keeps the original text. Copying the board includes the open questions without adding the viewer's local posting times.
+Piin recognizes complete timestamps with a `Z` suffix or a trailing ` UTC` in prose, or alone in single backticks (matching `` `#42` `` and `` `@alex` ``). Dates alone, links, commands, double backticks and code blocks stay literal. Copying a message keeps the original text. Copying the board includes the open questions without adding the viewer's local posting times.
 
 ## Understand who gets notified
 
