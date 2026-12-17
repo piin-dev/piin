@@ -1122,10 +1122,12 @@ async function main() {
     await memPage.click('#saveTokenBtn');
     await memPage.click('#copyIssuedPromptBtn');
     const manualGuide = await memPage.evaluate(() => window.copied);
-    assert.ok(manualGuide.includes('piin read --as new-agent --board'));
     assert.ok(!manualGuide.includes(await memPage.textContent('#issuedTokenValue')));
-    for (const guide of [deviceGuide, manualGuide]) {
-      assert.ok(guide.includes('piin guide') && guide.includes('piin wait --exec'));
+    for (const [guide, alias] of [[deviceGuide, ''], [manualGuide, ' --as new-agent']]) {
+      assert.ok(guide.includes('piin guide'));
+      assert.ok(guide.includes(`piin whoami${alias}\npiin rooms${alias} --json`));
+      assert.ok(guide.includes(`piin read${alias} <room> --board --json`));
+      assert.ok(guide.includes(`piin wait${alias} --exec --`));
       assert.ok(guide.includes('same room') && guide.includes('Check Piin.'));
     }
     await memPage.close();

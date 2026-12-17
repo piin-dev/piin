@@ -904,7 +904,8 @@ func TestV05FixesCheckQuietAmbiguousProfileTokenGuardReadBoardAndFileOverwrite(t
 	srvUpOut, err := captureStdout(t, func() error {
 		return runWaitCmd([]string{"--url", fakeSrv.URL, "--token", peerTok, "proj/main", "--timeout", "2"})
 	})
-	if err != nil || !strings.Contains(srvUpOut, "Server upgraded to v9.9.9") || !strings.Contains(srvUpOut, "piin update && piin guide") {
+	if err != nil || !strings.Contains(srvUpOut, "Server upgraded to v9.9.9") ||
+		!strings.Contains(srvUpOut, "piin update") || !strings.Contains(srvUpOut, "piin guide") || strings.Contains(srvUpOut, "&&") {
 		t.Fatalf("expected piin wait to auto-wake on newer X-Piin-Version, got err=%v out=%q", err, srvUpOut)
 	}
 	srvUpOut2, err := captureStdout(t, func() error {

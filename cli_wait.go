@@ -310,7 +310,7 @@ func runWaitWithContext(parentCtx context.Context, args []string) error {
 					"messages":        []piin.Message{},
 				})
 			}
-			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s) — run `piin update && piin guide`, then re-arm `piin wait`.\n", upgradedVer, piin.ServerVersion)
+			fmt.Printf("[Piin] Server upgraded to v%s (local CLI is v%s). After an authorized `piin update`, run `piin guide`. Resume `piin wait`.\n", upgradedVer, piin.ServerVersion)
 			return nil
 		}
 		if err != nil {
@@ -492,4 +492,3 @@ func readWaitWithWatchdog(ctx context.Context, cli resolvedClient, apiPath strin
 		}
 	}
 }
-
