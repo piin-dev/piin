@@ -758,10 +758,22 @@
   .att-grid:has(.att-img-btn ~ .att-img-btn) .att-img-frame img { width: 100%; height: 100%; max-width: none; max-height: none; }
   .att-img-cap { display: block; padding: 5px var(--space-2); font-size: var(--fs-meta); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+  /* Keep the jump action outside the scroller so it cannot cover a message. */
+  .mention-jump {
+    flex: none; display: flex; align-items: center; justify-content: center; gap: var(--pair-gap);
+    min-height: var(--hit); padding-inline: var(--space-3);
+    border: 0; border-bottom: var(--rule) solid var(--line); background: var(--accent-soft);
+    color: var(--accent-ink); font-size: var(--fs-meta); font-weight: var(--weight-strong);
+  }
+  .mention-jump > [aria-hidden] { font-size: var(--fs-title); font-weight: var(--weight-bold); }
+  .mention-jump:hover:not(:disabled) { text-decoration: underline; }
+  .mention-jump:focus-visible { outline-offset: -3px; }
+  .mention-jump[hidden] { display: none; }
+
   /* Floating New-Messages Pill */
   .new-msg-pill {
     position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 15;
-    display: inline-flex; align-items: center; gap: var(--pair-gap); padding: 6px 14px;
+    display: inline-flex; align-items: center; gap: var(--pair-gap); padding: 6px 14px; min-height: var(--hit);
     border-radius: 999px; border: var(--rule) solid var(--line-strong); background: var(--surface); color: var(--text);
     font-size: var(--fs-meta); font-weight: var(--weight-strong); box-shadow: var(--shadow-pop);
     animation: slideUp var(--t-med) var(--ease);

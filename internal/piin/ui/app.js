@@ -18,10 +18,11 @@ import { initNav, renderNav, openQuickSwitcher } from './nav.js';
 import { initOverview, renderOverview, patchOverviewPresence } from './overview.js';
 import { initPanel, renderRoomPanel, renderRoomMembers, cancelBoardEdit } from './panel.js';
 import {
-  initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges, setUnreadBoundary,
+  initTimeline, renderStageEmpty, renderStageHeader, renderHeaderBadges,
   renderTimelineFull, scrollToBottom, hydrateImages, hideRefPreview,
   hasMessageChanges, leaveMessageEdit, applyFilter, loadOlderMessages, changeQuestion
 } from './timeline.js';
+import { resetUnread, setUnreadBoundary } from './unread.js';
 import {
   initComposer, saveRoomDraft, restoreRoomDraft, insertMention, insertMsgRef, primeReply,
   syncComposerAccess, uploadFiles, closeMentionMenu, renderResolvingBar
@@ -112,6 +113,7 @@ async function selectOverview(opts = {}) {
   state.boardDirty = false;
   state.editingMsgId = 0;
   state.view = 'overview';
+  resetUnread();
   state.currentRoom = null;
   state.roomDetail = null;
   $('appView').classList.add('overview-mode');
@@ -196,6 +198,7 @@ async function selectRoom(name, opts = {}) {
   }
 
   state.currentRoom = name;
+  resetUnread();
   state.roomLoading = !cached;
   state.unseenBelow = 0;
   state.unseenMentionsBelow = 0;
@@ -249,7 +252,7 @@ async function selectRoom(name, opts = {}) {
     state.messages = data.messages || [];
     state.messages.forEach(confirmSend);
     state.hasMoreOlder = Boolean(data.has_more);
-    setUnreadBoundary(hadUnread);
+    setUnreadBoundary(hadUnread, data);
 
     state.roomLoading = false;
     applyRoomDetail(data.room);
@@ -282,13 +285,13 @@ async function selectRoom(name, opts = {}) {
   }
 }
 
-async function jumpToMessage(room, msgId) {
+async function jumpToMessage(room, msgId, focus = false) {
   if (state.view !== 'room' || state.currentRoom !== room) {
     if (!(await selectRoom(room, { awaitFresh: Boolean(msgId) }))) return false;
   }
   if (!msgId || state.roomLoading || state.currentRoom !== room) return false;
   const seq = state.navSeq;
-  if (state.filterKind !== 'all' && !$('timelineCol').querySelector(`[data-msg-id="${msgId}"]`)) {
+  if (state.filterKind !== 'all' && (focus || !$('timelineCol').querySelector(`[data-msg-id="${msgId}"]`))) {
     if (!(await applyFilter('all')) || seq !== state.navSeq) return;
   }
   if (state.hasMoreOlder && msgId < state.messages[0]?.id) {
@@ -297,7 +300,12 @@ async function jumpToMessage(room, msgId) {
   }
   const el = $('timelineCol').querySelector(`[data-msg-id="${msgId}"]`);
   if (!el) return false;
-  el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+  if (focus) {
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  }
+  const block = el.offsetHeight > $('timeline').clientHeight ? 'start' : 'center';
+  el.scrollIntoView({ behavior: focus || prefersReducedMotion() ? 'instant' : 'smooth', block });
   el.classList.remove('flash');
   void el.offsetWidth;
   el.classList.add('flash');
@@ -311,6 +319,7 @@ function resetWorkspace() {
   clearTimeout(state.markReadTimer);
   clearDrafts();
   clearRoomSnapshots();
+  resetUnread();
   state.me = state.currentRoom = state.roomDetail = state.overview = null;
   state.boardEditing = state.boardDirty = state.roomCanPost = state.roomCanBoard = false;
   state.view = 'room';

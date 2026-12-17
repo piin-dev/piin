@@ -28,7 +28,7 @@ export async function readRoomPage(room, since = 0) {
   reading = read;
   const query = since ? `since_id=${since}&limit=100` : 'latest=1&limit=50';
   try {
-    const data = await api(`${roomApi(room, '/messages')}?${query}&advance=false`);
+    const data = await api(`${roomApi(room, '/messages')}?${query}&advance=false&include=first_unread_mention`);
     if (reading !== read) return null;
     if (read.changes.size) {
       const messages = new Map((data.messages || []).map(m => [m.id, m]));
@@ -492,13 +492,18 @@ function syncAskState(m, prev) {
 
 export function markRoomLocallyRead(roomName, throughId) {
   const r = state.rooms.find(x => x.name === roomName);
-  if (r && (r.unread_count > 0 || r.unread_mentions > 0) && r.last_message_id <= throughId) {
-    r.unread_count = 0;
-    r.unread_mentions = 0;
+  if (r && (r.unread_count > 0 || r.unread_mentions > 0)) {
+    // A jump may acknowledge only part of the room. Recount the loaded tail.
+    if (r.last_message_id > throughId && (roomName !== state.currentRoom ||
+        !state.messages.length || state.messages[0].id > throughId || state.messages.at(-1).id < r.last_message_id)) return;
+    const remaining = r.last_message_id <= throughId ? [] :
+      state.messages.filter(m => m.id > throughId && m.author !== state.me?.name);
+    r.unread_count = remaining.length;
+    r.unread_mentions = remaining.filter(m => messageMentionsMe(m)).length;
     const ovR = state.overview?.rooms?.find(x => x.name === roomName);
     if (ovR) {
-      ovR.unread_count = 0;
-      ovR.unread_mentions = 0;
+      ovR.unread_count = r.unread_count;
+      ovR.unread_mentions = r.unread_mentions;
     }
     updateDocumentTitle();
     invalidate('nav');

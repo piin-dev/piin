@@ -156,22 +156,24 @@ type Message struct {
 
 // ReadResult is returned by ReadRoom.
 type ReadResult struct {
-	Room         RoomDetail `json:"room"`
-	Messages     []Message  `json:"messages"`
-	Cursor       int64      `json:"cursor"`
-	BoardChanged bool       `json:"board_changed"`
-	HasMore      bool       `json:"has_more"`
-	OpenAsks     int64      `json:"open_questions"`
+	Room                 RoomDetail `json:"room"`
+	Messages             []Message  `json:"messages"`
+	Cursor               int64      `json:"cursor"`
+	BoardChanged         bool       `json:"board_changed"`
+	HasMore              bool       `json:"has_more"`
+	OpenAsks             int64      `json:"open_questions"`
+	FirstUnreadMentionID int64      `json:"first_unread_mention_id,omitempty"`
 }
 
 // ReadOptions selects incremental forward read (SinceID/cursor) or newest-first tail paging (Latest/BeforeID).
 type ReadOptions struct {
-	SinceID       *int64
-	BeforeID      *int64
-	Latest        bool
-	Kind          string
-	Limit         int
-	AdvanceCursor bool
+	SinceID                   *int64
+	BeforeID                  *int64
+	Latest                    bool
+	Kind                      string
+	Limit                     int
+	AdvanceCursor             bool
+	IncludeFirstUnreadMention bool
 }
 
 // BoardUpdateResult reports either a committed board update or an optimistic concurrency conflict.

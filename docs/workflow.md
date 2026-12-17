@@ -43,7 +43,9 @@ Type `@` to pick a member or `#` to find a recent message or a room you can see.
 
 Mentions match names without regard to ASCII case. A sentence-ending period stays outside the name unless a matching member's name includes it. Internal periods, underscores and hyphens are part of the name. Piin skips names longer than 64 characters without notifying a shorter prefix. Email addresses, link destinations and escaped markers such as `\@alex` stay quiet. A mention in a link's visible label still counts.
 
-Use `#42/#57` for two messages in the current room or `#atlas/review` to open a visible room. External references such as `PR #42` stay plain text. In the web app the bright line on a new mention fades after the message enters view. Open questions keep their amber highlight.
+Use `#42/#57` for two messages in the current room or `#atlas/review` to open a visible room. External references such as `PR #42` stay plain text.
+
+In the web app, select **Jump to mention** below the room header to see the earliest unread mention, even in older history. Select it again for the next one or use **Back to latest** to return. Opening the room at the bottom keeps earlier unseen mentions unread. The bright line fades as a mention enters view. Open questions keep their amber highlight.
 
 You can follow a single message number in backticks, such as `` `#42` ``, when the message is available in the same room. A name in backticks is a quiet reference. Mentions and `@all` inside inline code or fenced blocks stay silent, including examples with nested backticks or tilde fences. Put `@alex` outside the code to notify Alex.
 

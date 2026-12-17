@@ -739,6 +739,65 @@ async function checkResolveRollback(page, id) {
   }
 }
 
+async function checkUnreadMentions(browser, origin, { owner, post, request, output }) {
+  console.log('conversation: jump across history without reading past an unseen mention');
+  const room = 'atlas/mentions';
+  const first = await post(room, '@owner First review');
+  for (let i = 1; i < 24; i++) await post(room, 'Discussion ' + i);
+  const next = await post(room, '@all @owner Second review');
+  for (let i = 25; i <= 62; i++) await post(room, 'Discussion ' + i);
+  const tail = await post(room, '`@owner` is a quiet reference');
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', colorScheme: 'dark' });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.setDefaultTimeout(7000);
+  const jump = page.locator('#mentionJump');
+  const read = () => request('/api/rooms/' + room + '/messages?latest=1&limit=1&advance=false&include=first_unread_mention');
+  const ack = id => page.waitForResponse(r => r.url().endsWith('/read') &&
+    r.request().method() === 'POST' && r.request().postDataJSON().last_read_id === id);
+  const inView = id => page.locator(`#timelineCol [data-msg-id="${id}"]`).evaluate(row => {
+    const box = row.getBoundingClientRect();
+    const view = document.getElementById('timeline').getBoundingClientRect();
+    return box.bottom > view.top && box.top < view.bottom;
+  });
+  try {
+    await page.goto(origin + '/?lang=en#room/' + room);
+    await page.fill('#tokenInput', owner);
+    await page.click('#loginSubmitBtn');
+    await jump.waitFor();
+    await page.waitForTimeout(600);
+    assert.equal((await read()).first_unread_mention_id, first.id);
+    assert.equal(await page.locator(`[data-msg-id="${first.id}"]`).count(), 0);
+    await page.fill('#msgInput', 'Keep this draft');
+    if (output) await page.screenshot({ path: path.join(output, browser.browserType().name() + '-unread-mention.png') });
+    const firstAck = ack(first.id);
+    await jump.click();
+    await firstAck;
+    assert.ok(await inView(first.id));
+    const second = (await read()).first_unread_mention_id;
+    assert.equal(second, next.id);
+    await page.reload();
+    await jump.waitFor();
+    await page.waitForTimeout(500);
+    const finalAck = ack(tail.id);
+    await jump.press('Enter');
+    await finalAck;
+    assert.ok(await inView(second));
+    assert.ok(await jump.isHidden());
+    assert.equal((await read()).first_unread_mention_id, undefined);
+    assert.equal(await page.inputValue('#msgInput'), 'Keep this draft');
+    await page.click('#newMsgPill');
+    await page.waitForFunction(() => {
+      const el = document.getElementById('timeline');
+      return el.scrollHeight - el.clientHeight - el.scrollTop < 3;
+    });
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   const exe = path.resolve(process.argv[2]);
   assert.ok(fs.statSync(exe).isFile(), 'Pass the path to a freshly built Piin executable');
@@ -1132,6 +1191,7 @@ async function main() {
     }
     await memPage.close();
     console.log('Member grouping, search, and legacy permission preservation passed.');
+    await checkUnreadMentions(browser, origin, { owner: token, post, request, output });
     for (const [message, where] of failures) console.error(message, where.length, where.slice(0, 2).join(' / '));
     if (output)
       fs.writeFileSync(

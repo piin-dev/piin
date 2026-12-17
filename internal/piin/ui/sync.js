@@ -14,6 +14,7 @@ import { renderRoomPanel, showBoardConflict } from './panel.js';
 import { renderNav } from './nav.js';
 import { syncComposerAccess } from './composer.js';
 import { confirmSend } from './outbox.js';
+import { acknowledgeRead, isFreshMention, observeMentions, readTarget, resetUnread, syncUnread } from './unread.js';
 
 let hooks = {};
 let roomsInFlight = null;
@@ -54,7 +55,7 @@ export async function refreshOverview() {
   renderOverview();
 }
 
-// A fetch can finish after navigation. Acknowledge only the visible, unfiltered tail.
+// Recheck visibility and unseen mentions when the debounce expires.
 export function scheduleMarkRead() {
   clearTimeout(state.markReadTimer);
   const room = state.currentRoom;
@@ -64,22 +65,27 @@ export function scheduleMarkRead() {
   if (!room || (!lastId && !boardRev) || state.filterKind !== 'all' || document.hidden || state.roomLoading) return;
   state.markReadTimer = setTimeout(async () => {
     if (room !== state.currentRoom || seq !== state.navSeq || document.hidden ||
-        state.filterKind !== 'all' || state.roomLoading || !isNearBottom()) return;
+        state.filterKind !== 'all' || state.roomLoading) return;
     const dialog = document.querySelector('dialog[open]');
     if (dialog) {
       dialog.addEventListener('close', scheduleMarkRead, { once: true });
       return;
     }
     if ($('stage').inert) {
-      $('stage').addEventListener('focusin', scheduleMarkRead, { once: true });
+      $('stage').addEventListener('focusin', () => { observeMentions(); scheduleMarkRead(); }, { once: true });
       return;
     }
+    const through = readTarget(lastId, isNearBottom());
+    if (through === null) return;
     try {
       const ack = await api(roomApi(room, '/read'), {
         method: 'POST',
-        json: { last_read_id: lastId, board_rev: boardRev }
+        json: { last_read_id: through, board_rev: boardRev }
       });
-      if (seq === state.navSeq) markRoomLocallyRead(room, ack.last_read_id);
+      if (seq === state.navSeq) {
+        acknowledgeRead(ack.last_read_id);
+        markRoomLocallyRead(room, ack.last_read_id);
+      }
     } catch (_) {}
   }, 400);
 }
@@ -105,6 +111,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
       state.messages = data.messages || [];
       state.hasMoreOlder = Boolean(data.has_more);
       state.askMessages = null;
+      syncUnread(data);
       renderTimelineFull(true);
     } else if (data.has_more) {
       // Gap exceeds 100 messages (e.g. after long sleep): reload latest tail cleanly.
@@ -112,6 +119,7 @@ export async function catchUpOpenRoom(replaceMessages = false) {
     } else {
       if (couldPost !== state.roomCanPost) renderTimelineFull(true);
       for (const m of data.messages || []) ingestLiveMessage(m, false);
+      syncUnread(data);
     }
     saveRoomSnapshot();
     scheduleMarkRead();
@@ -226,6 +234,8 @@ function handleSSEChunk(chunk) {
     const { inTimeline } = updateMessageInStore(m);
     if (inTimeline && state.view === 'room' && m.room === state.currentRoom) {
       patchMessageNode(m);
+    } else if (m.room === state.currentRoom && !state.roomLoading) {
+      catchUpOpenRoom();
     } else if (m.room !== state.currentRoom) {
       refreshRooms().catch(() => {});
     }
@@ -233,9 +243,13 @@ function handleSSEChunk(chunk) {
   }
 
   if (ev.type === 'message_deleted' && ev.message_id) {
+    const offPageTarget = ev.room === state.currentRoom && isFreshMention(ev.message_id) &&
+      ev.message_id < state.messages[0]?.id;
     removeMessageFromState(ev.message_id, ev.room);
     if (state.view === 'room' && ev.room === state.currentRoom) {
-      removeMessageNode(ev.message_id);
+      // Hold the read position until we know whether another off-page mention follows.
+      if (offPageTarget) catchUpOpenRoom();
+      else removeMessageNode(ev.message_id);
     } else if (ev.room !== state.currentRoom) {
       refreshRooms().catch(() => {});
     }
@@ -245,6 +259,7 @@ function handleSSEChunk(chunk) {
   if (ev.type === 'room_cleared' && ev.room) {
     evictRoomSnapshot(ev.room);
     if (state.view === 'room' && ev.room === state.currentRoom) {
+      resetUnread();
       catchUpOpenRoom(true);
     }
     refreshRooms().catch(() => {});
@@ -255,6 +270,7 @@ function handleSSEChunk(chunk) {
     const wasCurrent = state.view === 'room' && ev.room === state.currentRoom;
     removeRoomFromState(ev.room);
     if (wasCurrent) {
+      resetUnread();
       state.currentRoom = null;
       state.roomDetail = null;
       state.messages = [];

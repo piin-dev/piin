@@ -14,9 +14,10 @@ func (a *api) handleReadMessages(w http.ResponseWriter, r *http.Request, p *Prin
 	room := a.roomParam(r)
 	q := r.URL.Query()
 	opts := ReadOptions{
-		Kind:          q.Get("kind"),
-		Limit:         DefaultReadLim,
-		AdvanceCursor: q.Get("advance") != "false",
+		Kind:                      q.Get("kind"),
+		Limit:                     DefaultReadLim,
+		AdvanceCursor:             q.Get("advance") != "false",
+		IncludeFirstUnreadMention: q.Get("include") == "first_unread_mention",
 	}
 	if q.Get("latest") == "1" || q.Get("latest") == "true" {
 		opts.Latest = true

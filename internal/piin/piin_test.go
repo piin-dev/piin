@@ -223,6 +223,70 @@ func TestReadAcknowledgesOnlyDisplayedRevisionAndMessages(t *testing.T) {
 	}
 }
 
+func TestUnreadMentionTargetOutsidePage(t *testing.T) {
+	store, auth, tokens, srv := setupTestEnv(t)
+	reader, _ := auth.Authenticate(tokens["owner"])
+	peer, _ := auth.Authenticate(tokens["codex"])
+	const room = "team/review"
+	post := func(who *Principal, room, body string) int64 {
+		t.Helper()
+		m, err := store.PostMessage(who, PostInput{Room: room, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	post(peer, "team/main", "@owner wrong room")
+	post(reader, room, "@owner @all own post")
+	post(peer, room, "`@owner` and `@all` are examples")
+	first := post(peer, room, "@OwNeR please review")
+	second := post(peer, room, "@all and @owner")
+	last := post(peer, room, "tail")
+	read := func(as string, include bool, status int) ReadResult {
+		t.Helper()
+		url := srv.URL + "/api/rooms/" + room + "/messages?latest=1&limit=1&advance=false"
+		if include {
+			url += "&include=first_unread_mention"
+		}
+		client := &http.Client{Transport: &bearerTransport{token: tokens[as]}}
+		resp, err := client.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("read as %s: got %d, want %d", as, resp.StatusCode, status)
+		}
+		var data ReadResult
+		if status == 200 {
+			if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return data
+	}
+	read("bot", true, http.StatusForbidden)
+	if got := read("owner", false, 200); got.FirstUnreadMentionID != 0 {
+		t.Fatalf("unexpected opt-in data: %+v", got)
+	}
+	if got := read("owner", true, 200); got.FirstUnreadMentionID != first || got.Cursor != 0 ||
+		len(got.Messages) != 1 || got.Messages[0].ID != last || !got.HasMore {
+		t.Fatalf("tail and first mention should be independent: %+v", got)
+	}
+	if _, err := store.MarkRead(reader, room, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("owner", true, 200); got.FirstUnreadMentionID != second || got.Cursor != first {
+		t.Fatalf("second mention missing: %+v", got)
+	}
+	if _, err := store.DeleteMessage(peer, second); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("owner", true, 200); got.FirstUnreadMentionID != 0 || got.Cursor != first {
+		t.Fatalf("deleted mention retained or cursor advanced: %+v", got)
+	}
+}
+
 func TestPaginationScopedWaitAndPermissions(t *testing.T) {
 	store, _, tokens, srv := setupTestEnvWithStorage(t, 1024, 1500)
 	owner := &Principal{Name: "owner", Role: RoleHuman, Rooms: []string{"*"}, Perms: []string{PermRead, PermPost, PermBoard, PermAdmin}}

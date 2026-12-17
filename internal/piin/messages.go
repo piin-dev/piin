@@ -13,6 +13,12 @@ import (
 	"strings"
 )
 
+// The jump target and the room badge must agree, including for a message
+// mentioning both the reader and everyone. Parameters are the reader's name twice.
+const mentionsReaderSQL = `m.author != ? AND m.mentions_json != '[]' AND EXISTS (
+	SELECT 1 FROM json_each(m.mentions_json) je WHERE LOWER(je.value) IN (LOWER(?), 'all')
+)`
+
 // ReadRoom reads messages from a room in either forward (SinceID/saved cursor) or tail (Latest/BeforeID) mode,
 // optionally filtered by Kind (chat|ask_human).
 func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResult, error) {
@@ -112,6 +118,16 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 		}
 	}
 
+	// A tail page can omit the first unread mention. Resolve it in this same
+	// snapshot without fetching or acknowledging the intervening messages.
+	var firstMention int64
+	if opts.IncludeFirstUnreadMention && detail.ArchivedAt == "" {
+		err = tx.QueryRow(`SELECT COALESCE(MIN(m.id), 0) FROM messages m
+WHERE m.room = ? AND m.id > ? AND `+mentionsReaderSQL, room, newCursor, p.Name, p.Name).Scan(&firstMention)
+		if err != nil {
+			return ReadResult{}, err
+		}
+	}
 	var openAsks int64
 	_ = tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE room = ? AND kind = 'ask_human' AND resolved_at = ''`, room).Scan(&openAsks)
 
@@ -119,12 +135,13 @@ func (s *Store) ReadRoom(p *Principal, room string, opts ReadOptions) (ReadResul
 		return ReadResult{}, err
 	}
 	return ReadResult{
-		Room:         detail,
-		Messages:     msgs,
-		Cursor:       newCursor,
-		BoardChanged: boardChanged,
-		HasMore:      hasMore,
-		OpenAsks:     openAsks,
+		Room:                 detail,
+		Messages:             msgs,
+		Cursor:               newCursor,
+		BoardChanged:         boardChanged,
+		HasMore:              hasMore,
+		OpenAsks:             openAsks,
+		FirstUnreadMentionID: firstMention,
 	}, nil
 }
 

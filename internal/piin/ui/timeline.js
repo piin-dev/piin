@@ -12,43 +12,12 @@ import {
 } from './markdown.js';
 import { appendMessageToCurrentTimeline, changeMessage, removeMessageFromState } from './store.js';
 import { confirmDialog, openLightbox, openTextPreview, canPreviewText } from './dialogs.js';
+import { initUnread, addUnreadMentions, addOlderMentions, removeUnreadMention, observeMentions, watchMention } from './unread.js';
 
 let hooks = {};
 let cachedMsgsRef = null;
 let cachedMsgsLen = -1;
 let cachedMsgMap = new Map();
-// Only the current room needs temporary emphasis. The server owns unread counts.
-const freshMentions = new Set();
-
-export function setUnreadBoundary(count) {
-  freshMentions.clear();
-  state.unreadDividerId = 0;
-  state.unreadMentionCount = 0;
-  const meLow = state.me?.name ? String(state.me.name).toLowerCase() : '';
-  for (let i = state.messages.length - 1; i >= 0 && count > 0; i--) {
-    const m = state.messages[i];
-    if (meLow && String(m.author || '').toLowerCase() === meLow) continue;
-    count--;
-    state.unreadDividerId = m.id;
-    if (messageMentionsMe(m)) freshMentions.add(m.id);
-  }
-  state.unreadMentionCount = freshMentions.size;
-}
-
-const seen = new IntersectionObserver(entries => {
-  for (const {target, isIntersecting} of entries) {
-    if (!target.isConnected) { seen.unobserve(target); continue; }
-    if (!isIntersecting || document.hidden) continue;
-    seen.unobserve(target);
-    freshMentions.delete(Number(target.dataset.msgId));
-    target.classList.replace('new-mention', 'seen-mention');
-  }
-}, { root: $('timeline') });
-
-function observeMentions() {
-  seen.disconnect();
-  for (const row of $('timelineCol').querySelectorAll('.new-mention')) seen.observe(row);
-}
 
 let activeRefTarget = null;
 let avatarPressTimer = null;
@@ -150,7 +119,7 @@ function showRefPreview(btn) {
 
 export function initTimeline(h) {
   hooks = h;
-  document.addEventListener('visibilitychange', observeMentions);
+  initUnread({ ...h, isNearBottom });
   wireTimeline();
 }
 
@@ -321,7 +290,6 @@ export function renderTimelineFull(preserveScroll = false) {
   }
 
   if (filtered.length === 0) {
-    seen.disconnect();
     const label = esc(formatRoomLabel(state.currentRoom, state.roomDetail?.project || ''));
     const emptyTitle = state.filterKind === 'ask_human'
       ? (english ? 'No questions' : `${label} 暂无提问记录`)
@@ -333,6 +301,7 @@ export function renderTimelineFull(preserveScroll = false) {
       </div>
     `);
     $('timelineCol').innerHTML = parts.join('');
+    observeMentions();
     return;
   }
 
@@ -362,6 +331,8 @@ export function renderTimelineFull(preserveScroll = false) {
 // D3 FIX: Keyed DOM patch for message_updated / resolved without rebuilding the entire timeline!
 export function patchMessageNode(msg) {
   if (!msg || msg.room !== state.currentRoom || state.editingMsgId === msg.id) return;
+  if (messageMentionsMe(msg)) addUnreadMentions([msg]);
+  else removeUnreadMention(msg.id);
   const oldEl = $('timelineCol').querySelector(`[data-msg-id="${msg.id}"]`);
   if (!oldEl) return;
   const list = activeMessagesList();
@@ -370,9 +341,6 @@ export function patchMessageNode(msg) {
     oldEl.remove();
     return;
   }
-  if (freshMentions.has(msg.id) && !messageMentionsMe(msg)) {
-    freshMentions.delete(msg.id);
-  }
   const prev = idx > 0 ? list[idx - 1] : null;
   const tpl = document.createElement('template');
   tpl.innerHTML = renderMessageHTML(msg, prev, false).trim();
@@ -380,13 +348,13 @@ export function patchMessageNode(msg) {
   const oldDetails = oldEl.querySelector('.resolved-details');
   const nextDetails = nextEl.querySelector('.resolved-details');
   if (oldDetails?.open && nextDetails) nextDetails.open = true;
-  seen.unobserve(oldEl);
   oldEl.replaceWith(nextEl);
-  if (nextEl.classList.contains('new-mention')) seen.observe(nextEl);
+  watchMention(nextEl, oldEl);
   hydrateImages(nextEl);
 }
 
 export function removeMessageNode(id) {
+  removeUnreadMention(id);
   if (state.editingMsgId === id) {
     state.editingMsgId = 0;
     state.editingDraftText = '';
@@ -418,7 +386,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   const prevVisible = prevVisibleList[prevVisibleList.length - 1] || null;
   appendMessageToCurrentTimeline(msg);
   const isMention = messageMentionsMe(msg);
-  if (isMention) freshMentions.add(msg.id);
+  if (isMention) addUnreadMentions([msg]);
 
   if (matchesFilter(msg)) {
     const col = $('timelineCol');
@@ -432,7 +400,7 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
       }
       col.insertAdjacentHTML('beforeend', renderMessageHTML(msg, prevVisible, shouldAnimate));
       const newEl = col.querySelector(`[data-msg-id="${msg.id}"]`);
-      if (newEl.classList.contains('new-mention')) seen.observe(newEl);
+      if (isMention) watchMention(newEl);
       hydrateImages(newEl);
     }
   }
@@ -530,7 +498,6 @@ export function renderMessageHTML(m, prev, animate) {
     grouped ? 'grouped' : '',
     resolved ? 'resolved' : '',
     messageMentionsMe(m) ? 'mentions-me' : '',
-    freshMentions.has(m.id) && messageMentionsMe(m) ? 'new-mention' : '',
     animate ? 'live-in' : ''
   ].filter(Boolean).join(' ');
 
@@ -691,7 +658,9 @@ export async function loadOlderMessages(targetId = 0) {
     } while (targetId && more && before > targetId);
     const tl = $('timeline');
     const bottom = tl.scrollHeight - tl.scrollTop;
-    state.messages = pages.reverse().flat().concat(state.messages);
+    const older = pages.reverse().flat();
+    addOlderMentions(older);
+    state.messages = older.concat(state.messages);
     state.hasMoreOlder = more;
     renderTimelineFull(false);
     tl.scrollTop = tl.scrollHeight - bottom;
@@ -826,7 +795,7 @@ function wireTimeline() {
   $('timeline').addEventListener('scroll', () => {
     hideRefPreview();
     if (state.filterKind === 'all' && isNearBottom() &&
-        (state.unseenBelow > 0 || state.rooms.some(r => r.name === state.currentRoom && r.unread_count))) {
+        (!$('newMsgPill').hidden || state.unseenBelow > 0 || state.rooms.some(r => r.name === state.currentRoom && r.unread_count))) {
       state.unseenBelow = 0;
       state.unseenMentionsBelow = 0;
       $('newMsgPill').hidden = true;
