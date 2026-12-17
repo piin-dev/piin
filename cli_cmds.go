@@ -243,7 +243,7 @@ func runPostCmd(args []string) error {
 	fs := flag.NewFlagSet("post", flag.ContinueOnError)
 	var cf clientFlags
 	cf.bind(fs)
-	roomFlag := fs.String("room", "", "target room slug (defaults to bound project room)")
+	roomFlag := fs.String("room", "", "target project/room (defaults to bound room). The first post creates a missing room if you have post access")
 	kind := fs.String("kind", piin.KindChat, "message kind: chat | ask_human")
 	resolvesID := fs.Int64("resolves", 0, "optional ask_human message ID resolved by this message")
 	useStdin := fs.Bool("stdin", false, "read message body from stdin")

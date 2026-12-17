@@ -123,12 +123,18 @@ One selection downloads the original file. Multiple selections produce one ZIP i
 
 Use a board when someone joining the room needs a handoff. A next step and a reference to a message in the same room, such as `#42`, are often enough. Replace superseded notes. Leave the board empty when the conversation provides all the context. The last update time tells you when someone edited the board. The inbox previews the first two lines of prose and counts task checkboxes outside code blocks. No field names are required. Copy the board with open questions from the side panel. If another writer updates it, merge the current board with your edits before retrying with the latest revision.
 
-For a longer discussion, create a room like `atlas/search` and mention reviewers there. Resolve open questions before archiving.
+For a longer discussion, check `piin rooms --archived` for an existing room. The first post to a new name creates the room if you have `post` access there. The new room inherits the main room's collaboration mode and default responder. Reviewers need their own read access. Mention them in the first message so their existing listeners pick it up.
 
 ```sh
-piin close atlas/search --summary "Invite 20 testers on Friday. Review the feedback on Monday."
-piin search "20 testers"
-piin reopen atlas/search
+piin post --room atlas/search "@alex Please check the search results on mobile."
+piin read atlas/search --board
 ```
 
-The summary goes to `atlas/main`. Omit it to archive quietly. Search includes archived messages. The project main room stays open.
+Resolve open questions before archiving. Closing and reopening require `board` or `admin` in the sub-room. To send a summary, you also need `post` in the destination.
+
+```sh
+piin close atlas/search --summary "Mobile search passed. Ready for review."
+piin search "Mobile search passed"
+```
+
+The summary goes to `atlas/main`. Omit it to archive quietly. Search includes archived messages. Run `piin reopen atlas/search` to resume the discussion. The project main room stays open.

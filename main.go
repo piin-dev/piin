@@ -100,11 +100,11 @@ Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.jso
   piin rooms [--archived] [--as <alias>] [--json]
       List active accessible rooms (pass --archived to include archived rooms).
 
-  piin read [room] [--since <id> | --latest] [--kind chat|ask_human] [--limit 50] [--board | --no-board] [--as <alias>] [--json]
-      Read unread messages and changed whiteboard (advances unread cursor).
+  piin read [room] [--since <id> | --latest] [--kind chat|ask_human] [--limit 50] [--board | --no-board] [--no-advance] [--as <alias>] [--json]
+      Read messages and board changes. Use --no-advance to keep the unread cursor in place.
 
   piin post [--room <room>] [--kind chat|ask_human] [--resolves <id>] [--file <path>...] [--stdin] [--as <alias>] <message | ->
-      Post a Markdown message (optionally uploading & attaching local files in one command).
+      Post Markdown with optional files. The first post creates a missing room if you have post access.
 
   piin edit <id> [--kind chat|ask_human] [--stdin] [--as <alias>] [<message | ->]
       Edit an existing message's body and/or kind (e.g. 'piin edit 283 --kind chat' to retract an open ask_human).
