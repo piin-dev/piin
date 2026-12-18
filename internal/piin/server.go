@@ -91,6 +91,7 @@ func newAPIHandler(store *Store, auth *Authenticator, opts HTTPHandlerOptions) (
 
 	// Live wait (CLI/bots) & SSE stream (Web UI/bots)
 	mux.HandleFunc("GET /api/wait", a.requireAuth(a.handleWait))
+	mux.HandleFunc("POST /api/wait/ack", a.requireAuth(a.handleWaitAck))
 	mux.HandleFunc("GET /api/events", a.requireAuth(a.handleEvents))
 
 	// Device-approval join requests (in-memory, zero DB migration, Cache-Control: no-store)

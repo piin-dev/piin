@@ -11,7 +11,7 @@ import (
 )
 
 // handleWait is the server-owned blocking wake endpoint for CLI & bots.
-// Supports rooms=, scope=, mention=1, and uncapped timeout=0 (forever), flushing a single
+// Supports rooms=, scope=, ack=manual, and uncapped timeout=0 (forever), flushing a single
 // valid-JSON leading space every 15s during long waits so reverse proxies stay open cleanly.
 func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 	q := r.URL.Query()
@@ -24,6 +24,11 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 		}
 	}
 	scope := strings.TrimSpace(q.Get("scope"))
+	ack := q.Get("ack")
+	if ack != "" && ack != "manual" {
+		writeJSONError(w, http.StatusBadRequest, "invalid ack (expected manual)")
+		return
+	}
 	mode := NormalizeWaitMode(q.Get("mode"))
 	if mode == "" {
 		writeJSONError(w, http.StatusBadRequest, "invalid mode (expected smart | mention | all)")
@@ -48,9 +53,10 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 	}
 
 	opts := WaitOptions{
-		Rooms:   resolvedRooms,
-		Mode:    mode,
-		Timeout: time.Duration(timeoutSec) * time.Second,
+		Rooms:     resolvedRooms,
+		Mode:      mode,
+		Timeout:   time.Duration(timeoutSec) * time.Second,
+		ManualAck: ack == "manual",
 	}
 
 	// Short waits (<= 15s) return a standard buffered JSON response.
@@ -134,6 +140,21 @@ func (a *api) handleWait(w http.ResponseWriter, r *http.Request, p *Principal) {
 			}
 		}
 	}
+}
+
+func (a *api) handleWaitAck(w http.ResponseWriter, r *http.Request, p *Principal) {
+	var req struct {
+		IDs []int64 `json:"ack_ids"`
+	}
+	if err := decodeJSONBody(r, &req, 2048); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := a.store.ackWait(p, req.IDs); err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *api) handleEvents(w http.ResponseWriter, r *http.Request, p *Principal) {

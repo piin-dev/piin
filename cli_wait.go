@@ -272,6 +272,7 @@ func runWaitWithContext(parentCtx context.Context, args []string) error {
 		}
 
 		q := url.Values{}
+		q.Set("ack", "manual")
 		if *timeoutSec > 0 {
 			rem := int(time.Until(deadline).Seconds())
 			if rem < 1 {
@@ -364,10 +365,17 @@ func runWaitWithContext(parentCtx context.Context, args []string) error {
 			continue
 		}
 		timedOut := res.TimedOut || len(res.Messages) == 0
-		if *execMode {
-			if timedOut {
-				continue
+		if timedOut {
+			if cf.asJSON {
+				if err := printRawJSON(trimmed); err != nil {
+					return err
+				}
+			} else {
+				fmt.Println("No new messages (timed out).")
 			}
+			return exitCodeError{code: 124}
+		}
+		if *execMode {
 			extraEnv := waitEventEnv(res.Messages)
 			retryDelay := waitExecRetryBase
 			for ctx.Err() == nil {
@@ -385,26 +393,45 @@ func runWaitWithContext(parentCtx context.Context, args []string) error {
 					}
 				}
 			}
-			continue
-		}
-		if cf.asJSON {
-			if err := printRawJSON(trimmed); err != nil {
+		} else if cf.asJSON {
+			// The receipt is internal to the CLI. Preserve the public wait output.
+			out := res
+			out.AckIDs = nil
+			if err := printJSONValue(out); err != nil {
 				return err
 			}
-			if timedOut {
-				return exitCodeError{code: 124}
+		} else {
+			for _, m := range res.Messages {
+				if _, err := fmt.Printf("[#%s] ", m.Room); err != nil {
+					return err
+				}
+				if err := printMessageLine(m); err != nil {
+					return err
+				}
 			}
+		}
+
+		// An older server already advanced its cursor and sends no receipt.
+		// After a successful callback, retry only the acknowledgement.
+		for len(res.AckIDs) > 0 && ctx.Err() == nil {
+			ackCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			status, raw, err := cli.doJSONWithContext(ackCtx, http.MethodPost, "/api/wait/ack", map[string][]int64{"ack_ids": res.AckIDs})
+			cancel()
+			if err == nil && status == http.StatusNoContent {
+				break
+			}
+			if err == nil {
+				err = parseAPIError(status, raw)
+			}
+			if !*execMode || (status >= 400 && status < 500 && status != http.StatusTooManyRequests) {
+				return fmt.Errorf("confirm wait delivery: %w", err)
+			}
+			fmt.Fprintf(os.Stderr, "[Piin] Could not confirm wait delivery (%v); retrying acknowledgement\n", err)
+			sleepBackoff()
+		}
+		if !*execMode {
 			return nil
 		}
-		if timedOut {
-			fmt.Println("No new messages (timed out).")
-			return exitCodeError{code: 124}
-		}
-		for _, m := range res.Messages {
-			fmt.Printf("[#%s] ", m.Room)
-			printMessageLine(m)
-		}
-		return nil
 	}
 }
 

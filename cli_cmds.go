@@ -221,7 +221,7 @@ func printReadResult(res piin.ReadResult, forceBoard, noBoard bool) {
 	}
 }
 
-func printMessageLine(m piin.Message) {
+func printMessageLine(m piin.Message) error {
 	tag := ""
 	if m.Kind != piin.KindChat {
 		tag = " [" + m.Kind + "]"
@@ -232,11 +232,16 @@ func printMessageLine(m piin.Message) {
 	if m.EditedAt != "" {
 		tag += " (edited)"
 	}
-	fmt.Printf("#%d %s%s (%s):\n%s\n", m.ID, m.Author, tag, m.CreatedAt, m.Body)
-	for _, a := range m.Attachments {
-		fmt.Printf("  [file %s: %s (%d B, %s)]\n", a.ID, a.Filename, a.SizeBytes, a.MIMEType)
+	if _, err := fmt.Printf("#%d %s%s (%s):\n%s\n", m.ID, m.Author, tag, m.CreatedAt, m.Body); err != nil {
+		return err
 	}
-	fmt.Println()
+	for _, a := range m.Attachments {
+		if _, err := fmt.Printf("  [file %s: %s (%d B, %s)]\n", a.ID, a.Filename, a.SizeBytes, a.MIMEType); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Println()
+	return err
 }
 
 func runPostCmd(args []string) error {

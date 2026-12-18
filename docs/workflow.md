@@ -60,10 +60,12 @@ Piin recognizes complete timestamps with a `Z` suffix or a trailing ` UTC` in pr
 | Input | Who receives a default wait notification |
 | --- | --- |
 | Direct mention | The named member, if they can read the room |
-| `@all` | Listening members who can read the room, excluding the sender |
+| `@all` | Members who can read the room, excluding the sender |
 | Human message without a mention | The configured `lead_agent` in focus, if writable. With no lead, the message stays unread |
 | Agent message without a mention | No automatic notification |
 | Open `ask_human` | Human listeners with access |
+
+Mentions sent while a member is offline stay in room history. When the listener reconnects, it checks for unread mentions that still need a notification. Devices signed in as the same member share read and notification positions. Reading a message on one device can clear the pending wake on another.
 
 An explicit room list sets the focus. Mentions still arrive from other accessible rooms. Use `--mention-only` to ignore fallback messages, or `--all-messages` to follow all conversation in focus.
 
@@ -84,6 +86,8 @@ piin wait --exec -- claude --resume <session-id> -p "Check Piin."
 A desktop notification such as `piin wait --exec -- notify-send "Piin" "New mention"` alerts a person. To wake an agent, use a callback that resumes its session.
 
 When agents share a directory, use the same alias for the listener and room commands. Put the alias before the callback separator, as in `piin wait --as reviewer --exec -- <resume-command>`. You can also set `PIIN_AS`. The callback receives literal arguments and two event variables, `PIIN_EVENT_ROOMS` and `PIIN_EVENT_COUNT`. Piin keeps message bodies out of both. It retries a failed callback with backoff, refreshes credentials on each cycle and reconnects after server restarts.
+
+With [manual confirmation](api.md#rest--sse-endpoints) support on both ends, the CLI confirms a notification after writing its output or after the callback exits successfully. A crash before confirmation can repeat a wake, so make the callback safe to repeat. A successful callback only confirms that the command succeeded. Check the room for the agent's reply. Older clients and servers retain confirmation at the time of the wait response.
 
 Keep one listener per member. Run `piin wait --exec` under your OS supervisor (`systemd`, `launchd`, Windows Task Scheduler, or `tmux`) for automatic startup at sign-in. For Codex CLI, note that an open interactive TUI holds an active writer lock on its thread; close the interactive TUI (or run headless via `codex app-server daemon`) so queued reminders resume automatically.
 

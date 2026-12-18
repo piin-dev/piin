@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,7 +15,121 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/piin-dev/piin/internal/piin"
 )
+
+func TestOfflineMentionSurvivesInterruptedExec(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PIIN_PROFILES_PATH", filepath.Join(dir, "profiles.json"))
+	t.Setenv("PIIN_ROOM", "focus/main")
+	t.Setenv("PIIN_AS", "")
+	store, err := piin.OpenStore(piin.StoreOptions{DBPath: filepath.Join(dir, "piin.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const token = "test-offline-recipient"
+	auth, err := piin.NewStaticAuthenticator([]piin.TokenRecord{{
+		Name: "reviewer", Role: piin.RoleAgent, TokenSHA256: piin.HashToken(token),
+		Rooms: []string{"*"}, Perms: []string{piin.PermRead},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(piin.NewHTTPHandler(store, auth))
+	defer srv.Close()
+	t.Setenv("PIIN_URL", srv.URL)
+	t.Setenv("PIIN_TOKEN", token)
+	writer := &piin.Principal{Name: "writer", Role: piin.RoleHuman, Rooms: []string{"*"}, Perms: []string{piin.PermRead, piin.PermPost}}
+	reader := &piin.Principal{Name: "reviewer", Role: piin.RoleAgent, Rooms: []string{"*"}, Perms: []string{piin.PermRead}}
+	post := func(body string) {
+		t.Helper()
+		if _, err := store.PostMessage(writer, piin.PostInput{Room: "other/main", Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post("context")
+	post("@reviewer first")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := waitExecRunner
+	t.Cleanup(func() { waitExecRunner = original })
+	run := func(interrupt bool) int {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		calls := 0
+		waitExecRunner = func(_ context.Context, _ string, _ []string, env []string) error {
+			calls++
+			if !slices.Contains(env, "PIIN_EVENT_ROOMS=other/main") || !slices.Contains(env, "PIIN_EVENT_COUNT=1") {
+				t.Fatalf("unexpected wake metadata: %q", env)
+			}
+			if interrupt || calls == 2 {
+				cancel()
+				return context.Canceled
+			}
+			// A second mention while handling the first must survive its confirmation.
+			post("@reviewer second")
+			return nil
+		}
+		if err := runWaitWithContext(ctx, []string{"--exec", "--", exe}); err != nil {
+			t.Fatal(err)
+		}
+		return calls
+	}
+	if run(true) != 1 {
+		t.Fatal("offline mention did not wake the first listener")
+	}
+	if run(false) != 2 {
+		t.Fatal("listener restart lost an unconfirmed mention")
+	}
+	rooms, err := store.ListRooms(reader)
+	if err != nil || len(rooms) != 1 || rooms[0].UnreadCount != 3 || rooms[0].UnreadMentions != 2 {
+		t.Fatalf("notifications changed unread state: %+v, %v", rooms, err)
+	}
+	wait, err := store.WaitForMessagesWithOptions(t.Context(), reader, piin.WaitOptions{Timeout: time.Second})
+	if err != nil || len(wait.Messages) != 1 || wait.Messages[0].Body != "@reviewer second" {
+		t.Fatalf("only the second callback was interrupted: %+v, %v", wait, err)
+	}
+}
+
+func TestWaitConfirmsOnlyAfterOutput(t *testing.T) {
+	t.Setenv("PIIN_PROFILES_PATH", filepath.Join(t.TempDir(), "profiles.json"))
+	t.Setenv("PIIN_AS", "")
+	var confirmations atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/wait/ack" {
+			confirmations.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Query().Get("ack") != "manual" {
+			t.Error("wait did not request confirmation")
+		}
+		fmt.Fprint(w, `{"ack_ids":[7],"messages":[{"id":7,"room":"atlas/main","body":"wake up"}]}`)
+	}))
+	defer srv.Close()
+	for _, format := range []string{"--json", "--json=false"} {
+		args := []string{"--url", srv.URL, "--token", "test-output", "--timeout", "2", format}
+		before := confirmations.Load()
+		err := func() error {
+			old := os.Stdout
+			defer func() { os.Stdout = old }()
+			os.Stdout = nil // failed output pipe
+			return runWaitCmd(args)
+		}()
+		if err == nil || confirmations.Load() != before {
+			t.Fatalf("%s: failed output must stay pending (err=%v)", format, err)
+		}
+		out, err := captureStdout(t, func() error { return runWaitCmd(args) })
+		if err != nil || !strings.Contains(out, "wake up") || strings.Contains(out, "ack_ids") || confirmations.Load() != before+1 {
+			t.Fatalf("%s: delivery error %v, output %q, confirmations %d", format, err, out, confirmations.Load()-before)
+		}
+	}
+}
 
 func TestWaitExecValidation(t *testing.T) {
 	cases := []struct {
@@ -46,12 +161,26 @@ func TestWaitExecDeliveryRetryAndUpgrade(t *testing.T) {
 	t.Setenv("PIIN_ROOM", "")
 	t.Setenv("PIIN_AS", "")
 
-	var polls atomic.Int32
+	var polls, acks atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/wait/ack" {
+			var receipt struct {
+				IDs []int64 `json:"ack_ids"`
+			}
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&receipt) != nil || !slices.Equal(receipt.IDs, []int64{11, 12}) {
+				t.Errorf("unexpected confirmation: %s %+v", r.Method, receipt)
+			}
+			if acks.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path != "/api/wait" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
-		if r.URL.Query().Get("mode") != "smart" || r.URL.Query().Get("timeout") != "0" {
+		if r.URL.Query().Get("mode") != "smart" || r.URL.Query().Get("timeout") != "0" || r.URL.Query().Get("ack") != "manual" {
 			t.Errorf("unexpected wait query: %s", r.URL.RawQuery)
 		}
 		n := polls.Add(1)
@@ -63,8 +192,11 @@ func TestWaitExecDeliveryRetryAndUpgrade(t *testing.T) {
 		case 2:
 			fmt.Fprint(w, `{"reset":true}`)
 		case 3:
-			fmt.Fprint(w, `{"messages":[{"id":11,"room":"atlas/main","body":"untrusted $(rm -rf /) text"},{"id":12,"room":"boa/main","body":"announcement"}]}`)
+			fmt.Fprint(w, `{"ack_ids":[11,12],"messages":[{"id":11,"room":"atlas/main","body":"untrusted $(rm -rf /) text"},{"id":12,"room":"boa/main","body":"announcement"}]}`)
 		case 4:
+			if acks.Load() != 2 {
+				t.Errorf("polled again before confirmation succeeded")
+			}
 			fmt.Fprint(w, `{"messages":[{"id":13,"room":"atlas/main","body":"second ping"}]}`)
 		default:
 			<-r.Context().Done()
@@ -96,6 +228,9 @@ func TestWaitExecDeliveryRetryAndUpgrade(t *testing.T) {
 	}
 	var calls []call
 	waitExecRunner = func(_ context.Context, _ string, args []string, extraEnv []string) error {
+		if len(calls) < 2 && acks.Load() != 0 {
+			t.Error("confirmed before callback succeeded")
+		}
 		calls = append(calls, call{args: slices.Clone(args), env: slices.Clone(extraEnv), poll: polls.Load()})
 		if len(calls) == 1 {
 			return errors.New("temporary daemon restart")

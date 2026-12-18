@@ -607,29 +607,31 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 	// `wait` scans forward from MAX(last_read_id, last_notified_id) and advances ONLY `last_notified_id`.
 	// `last_read_id` is owned exclusively by explicit `read` / `mark-read` so dropped wait stdout never hides unread history.
 	checkUnread := func() (WaitResult, bool, error) {
-		msgs, scannedMax, completedScan, err := s.fetchUnreadForWait(ctx, p, focusRooms, mode)
+		msgs, scannedMax, err := s.fetchUnreadForWait(ctx, p, focusRooms, mode)
 		if err != nil {
 			return WaitResult{}, false, err
 		}
-		if len(msgs) == 0 {
-			if completedScan && len(scannedMax) > 0 {
-				_ = s.advanceNotifiedByRoom(p.Name, scannedMax)
-			}
-			return WaitResult{}, false, nil
-		}
-		notified := make(map[string]int64, len(scannedMax)+len(msgs))
-		for room, id := range scannedMax {
-			if id > notified[room] {
-				notified[room] = id
-			}
+		res := WaitResult{Messages: msgs}
+		if scannedMax == nil {
+			scannedMax = make(map[string]int64)
 		}
 		for _, m := range msgs {
-			if m.ID > notified[m.Room] {
-				notified[m.Room] = m.ID
+			scannedMax[m.Room] = max(scannedMax[m.Room], m.ID)
+		}
+		// A lost HTTP response or an interrupted callback must leave the wake
+		// available on reconnect. Only silent rooms can advance immediately.
+		if opts.ManualAck {
+			for _, m := range msgs {
+				if id, ok := scannedMax[m.Room]; ok {
+					res.AckIDs = append(res.AckIDs, id)
+					delete(scannedMax, m.Room)
+				}
 			}
 		}
-		_ = s.advanceNotifiedByRoom(p.Name, notified)
-		return WaitResult{TimedOut: false, Messages: msgs}, true, nil
+		if err := s.advanceNotifiedByRoom(p.Name, scannedMax); err != nil {
+			return WaitResult{}, false, err
+		}
+		return res, len(msgs) > 0, nil
 	}
 
 	if res, ok, err := checkUnread(); err != nil {
@@ -667,26 +669,60 @@ func (s *Store) WaitForMessagesWithOptions(ctx context.Context, p *Principal, op
 			if ev.Type == "message" && ev.Message != nil {
 				isReadOnly := !p.HasRoomPerm(ev.Message.Room, PermPost)
 				if messageMatchesWait(*ev.Message, ev.RoomLead, isReadOnly, inFocus(ev.Message.Room), p, mode) {
-					delivered := []Message{*ev.Message}
-					_ = s.advanceNotifiedForMessages(p.Name, delivered)
-					return WaitResult{TimedOut: false, Messages: delivered}, nil
+					// Commit order is authoritative even when concurrent publishers
+					// signal in a different order. Use the same path as reconnects.
+					if res, ok, err := checkUnread(); err != nil || ok {
+						return res, err
+					}
 				}
 			}
 		}
 	}
 }
 
-func (s *Store) advanceNotifiedForMessages(principal string, msgs []Message) error {
-	if len(msgs) == 0 {
-		return nil
+// ackWait resolves IDs against the caller's current access. Missing, deleted or
+// inaccessible IDs cannot move a cursor. Repeating a confirmation is safe.
+func (s *Store) ackWait(p *Principal, ids []int64) error {
+	if !p.HasPerm(PermRead) {
+		return ErrForbidden
 	}
-	maxByRoom := make(map[string]int64)
-	for _, m := range msgs {
-		if m.ID > maxByRoom[m.Room] {
-			maxByRoom[m.Room] = m.ID
+	if len(ids) == 0 || len(ids) > maxWaitMessages {
+		return fmt.Errorf("%w: expected 1 to %d notification IDs", ErrInvalidInput, maxWaitMessages)
+	}
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("%w: invalid notification ID", ErrInvalidInput)
 		}
+		args = append(args, id)
 	}
-	return s.advanceNotifiedByRoom(principal, maxByRoom)
+	allowed, err := s.allowedActiveRooms(p, nil)
+	if err != nil || len(allowed) == 0 {
+		return err
+	}
+	for _, room := range allowed {
+		args = append(args, room)
+	}
+	query := fmt.Sprintf(`SELECT room, MAX(id) FROM messages WHERE id IN (%s) AND room IN (%s) GROUP BY room`,
+		sqlInPlaceholders(len(ids)), sqlInPlaceholders(len(allowed)))
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	maxByRoom := make(map[string]int64)
+	for rows.Next() {
+		var room string
+		var id int64
+		if err := rows.Scan(&room, &id); err != nil {
+			return err
+		}
+		maxByRoom[room] = id
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return s.advanceNotifiedByRoom(p.Name, maxByRoom)
 }
 
 func (s *Store) advanceNotifiedByRoom(principal string, maxByRoom map[string]int64) error {
@@ -714,47 +750,53 @@ func (s *Store) advanceNotifiedByRoom(principal string, maxByRoom map[string]int
 // All modes (smart | mention | all) share the same notification frontier MAX(last_read_id, last_notified_id):
 // switching from smart to all continues forward from the current notification frontier without replaying
 // already-evaluated messages; reading unread history always uses ReadRoom (strictly from last_read_id).
-func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, focusRooms []string, mode string) ([]Message, map[string]int64, bool, error) {
+func (s *Store) fetchUnreadForWait(ctx context.Context, p *Principal, focusRooms []string, mode string) ([]Message, map[string]int64, error) {
 	allowed, err := s.allowedActiveRooms(p, nil)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	if len(allowed) == 0 {
-		return nil, nil, true, nil
+		return nil, nil, nil
 	}
 
 	ph := sqlInPlaceholders(len(allowed))
-	if mode == WaitModeAll && len(focusRooms) == 0 {
-		args := make([]any, 0, len(allowed)+2)
-		args = append(args, p.Name)
-		for _, r := range allowed {
-			args = append(args, r)
-		}
-		args = append(args, p.Name)
-		query := fmt.Sprintf(selectMessages+`
+	args := make([]any, 1, len(allowed)+3)
+	args[0] = p.Name
+	for _, room := range allowed {
+		args = append(args, room)
+	}
+	base := fmt.Sprintf(selectMessages+`
 LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
-WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0)) AND m.author != ?
-ORDER BY m.id ASC
-LIMIT 50
-`, ph)
-		rows, err := s.db.QueryContext(ctx, query, args...)
+WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0))`, ph)
+	if mode == WaitModeAll && len(focusRooms) == 0 {
+		rows, err := s.db.QueryContext(ctx, base+" AND m.author != ? ORDER BY m.id LIMIT ?", append(args, p.Name, maxWaitMessages)...)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		defer rows.Close()
 		msgs, err := s.scanMessages(rows, p)
-		return msgs, nil, len(msgs) < 50, err
+		return msgs, nil, err
 	}
 
-	roomLeads := make(map[string]string, len(allowed))
-	if lRows, err := s.db.QueryContext(ctx, `SELECT name, lead_agent FROM rooms WHERE archived_at = ''`); err == nil {
+	var roomLeads map[string]string
+	if mode == WaitModeSmart {
+		// A failed lead lookup must not turn a pending wake into silent history.
+		lRows, err := s.db.QueryContext(ctx, "SELECT name, lead_agent FROM rooms WHERE name IN ("+ph+")", args[1:]...)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer lRows.Close()
+		roomLeads = make(map[string]string, len(allowed))
 		for lRows.Next() {
 			var rn, rl string
-			if lRows.Scan(&rn, &rl) == nil {
-				roomLeads[rn] = rl
+			if err := lRows.Scan(&rn, &rl); err != nil {
+				return nil, nil, err
 			}
+			roomLeads[rn] = rl
 		}
-		_ = lRows.Close()
+		if err := lRows.Err(); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	inFocus := func(room string) bool {
@@ -765,35 +807,18 @@ LIMIT 50
 	scannedMax := make(map[string]int64)
 	var matched []Message
 	var afterID int64
-	completedScan := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
-		args := make([]any, 0, len(allowed)+2)
-		args = append(args, p.Name)
-		for _, r := range allowed {
-			args = append(args, r)
-		}
-		args = append(args, afterID)
-		query := fmt.Sprintf(selectMessages+`
-LEFT JOIN cursors c ON c.room = m.room AND c.principal = ?
-WHERE m.room IN (%s) AND m.id > MAX(COALESCE(c.last_read_id, 0), COALESCE(c.last_notified_id, 0)) AND m.id > ?
-ORDER BY m.id ASC
-LIMIT %d
-`, ph, scanBatchSize)
-		rows, err := s.db.QueryContext(ctx, query, args...)
+		rows, err := s.db.QueryContext(ctx, base+" AND m.id > ? ORDER BY m.id LIMIT ?", append(args, afterID, scanBatchSize)...)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		batch, err := s.scanMessages(rows, p)
 		_ = rows.Close()
 		if err != nil {
-			return nil, nil, false, err
-		}
-		if len(batch) == 0 {
-			completedScan = true
-			break
+			return nil, nil, err
 		}
 		for _, m := range batch {
 			afterID = m.ID
@@ -803,15 +828,13 @@ LIMIT %d
 			isReadOnly := !p.HasRoomPerm(m.Room, PermPost)
 			if messageMatchesWait(m, roomLeads[m.Room], isReadOnly, inFocus(m.Room), p, mode) {
 				matched = append(matched, m)
-				if len(matched) >= 50 {
-					return matched, scannedMax, false, nil
+				if len(matched) >= maxWaitMessages {
+					return matched, scannedMax, nil
 				}
 			}
 		}
 		if len(batch) < scanBatchSize {
-			completedScan = true
-			break
+			return matched, scannedMax, nil
 		}
 	}
-	return matched, scannedMax, completedScan, nil
 }

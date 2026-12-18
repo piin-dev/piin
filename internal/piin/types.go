@@ -34,6 +34,7 @@ const (
 	DefaultRetainAttachDays = 14                // auto-expire binary blobs after 14 days (text stays forever)
 	MaxReadLimit            = 200
 	DefaultReadLim          = 50
+	maxWaitMessages         = 50
 	PresenceTTL             = 10 * time.Minute
 )
 
@@ -280,10 +281,11 @@ type Subscription struct {
 //   - @<self>, @all, and (for humans) ask_human ALWAYS wake across all accessible rooms.
 //   - Rooms/Scope sets optional focus room(s) for unmentioned human messages (smart) or all messages (all).
 type WaitOptions struct {
-	Rooms   []string      // optional focus room addresses or "<project>/*" patterns
-	Scope   string        // optional default focus room to expand to project siblings (<project>/*)
-	Mode    string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
-	Timeout time.Duration // 0 = wait indefinitely until match or ctx cancellation
+	Rooms     []string      // optional focus room addresses or "<project>/*" patterns
+	Scope     string        // optional default focus room to expand to project siblings (<project>/*)
+	Mode      string        // WaitModeSmart (default) | WaitModeMention | WaitModeAll
+	Timeout   time.Duration // 0 = wait indefinitely until match or ctx cancellation
+	ManualAck bool          // leave matching rooms pending until the caller confirms delivery
 }
 
 // WaitResult is returned by WaitForMessages / WaitForMessagesWithOptions.
@@ -291,6 +293,7 @@ type WaitResult struct {
 	TimedOut bool      `json:"timed_out"`
 	Reset    bool      `json:"reset,omitempty"`
 	Messages []Message `json:"messages"`
+	AckIDs   []int64   `json:"ack_ids,omitempty"` // one notification boundary per matching room
 }
 
 // RoomUpsertInput holds optional fields for creating or updating a room.
