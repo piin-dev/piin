@@ -508,7 +508,6 @@
     font-family: var(--mono); font-size: var(--fs-micro); color: var(--muted); font-variant-numeric: tabular-nums;
     transition: background var(--t-fast), color var(--t-fast);
   }
-  .msg-row:hover .msg-id-btn, .msg-id-btn:focus-visible { opacity: 1; }
   .msg-id-btn:hover { background: var(--surface-2); color: var(--accent-ink); }
   .msg-edited { font-size: var(--fs-micro); color: var(--muted); font-style: italic; }
   .msg-tools { flex: none; color: var(--muted); opacity: 0; }
@@ -518,6 +517,7 @@
   .msg-author { overflow-wrap: anywhere; }
   .grouped .msg-grid { grid-template-columns: var(--avatar) minmax(0, 1fr) auto; }
   .msg-shortcuts { display: flex; align-self: start; flex: none; }
+  .msg-shortcuts .msg-id-btn { align-self: center; margin-inline-end: auto; }
   #msgToolsPopover { inset: auto; }
   #msgToolsPopover .pop-item { min-height: 39px; align-items: center; }
   .msg-edit-box {
@@ -538,7 +538,7 @@
   @media (pointer: coarse), (max-width: 680px) {
     .grouped .msg-grid { grid-template-columns: var(--avatar) minmax(0, 1fr); row-gap: 0; }
     .grouped .msg-grid:has(.msg-shortcuts) .msg-gutter { grid-column: 1; grid-row: 1; align-self: center; padding-top: 0; }
-    .grouped .msg-grid:has(.msg-shortcuts) .msg-shortcuts { grid-column: 2; grid-row: 1; justify-self: end; }
+    .grouped .msg-grid:has(.msg-shortcuts) .msg-shortcuts { grid-column: 2; grid-row: 1; }
     .grouped .msg-grid:has(.msg-shortcuts) > :nth-child(2) { grid-column: 2; grid-row: 2; }
     /* Center the full hit area over the fixed avatar column without moving text. */
     .msg-gutter:has(.avatar-btn) { padding-top: 0; }
@@ -555,7 +555,7 @@
     .msg-gutter { grid-column: 1; grid-row: 1; align-self: start; padding-top: 0; }
     .msg-head { grid-column: 2; grid-row: 1; min-width: 0; }
     .msg-grid > :nth-child(2) > :not(.msg-head) { grid-column: 1 / -1; min-width: 0; }
-    .grouped .msg-gutter { align-self: center; justify-content: flex-start; }
+    .grouped .msg-grid { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--pair-gap); }
     .grouped .msg-grid:has(.msg-shortcuts) > :nth-child(2),
     .grouped .msg-grid > :nth-child(2) { display: block; grid-column: 1 / -1; grid-row: 2; min-width: 0; }
   }

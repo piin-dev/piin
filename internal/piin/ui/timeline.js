@@ -620,8 +620,12 @@ export function renderMessageHTML(m, prev, animate) {
     : '';
 
   const replyLabel = (english ? 'Reply to ' : '回复 ') + (m.author === state.me?.name ? '' : '@' + m.author + ' ') + '#' + m.id;
+  const idLabel = (canPost ? (english ? 'Quote message' : '引用消息') : (english ? 'Copy link' : '复制消息链接')) + ' #' + m.id;
+  const idButton = `<button type="button" class="msg-id-btn" data-action="${canPost ? 'ref-msg' : 'copy-link'}" data-id="${m.id}"
+    aria-label="${idLabel}" title="${idLabel}">#${m.id}</button>`;
   const tools = isEditing ? '' : `
     <div class="msg-shortcuts">
+      ${grouped ? idButton : ''}
       ${canPost ? `<button type="button" class="icon-btn icon-btn-sm msg-tools" data-action="reply-msg" data-id="${m.id}"
         aria-label="${esc(replyLabel)}" title="${esc(replyLabel)}">${icon('reply')}</button>` : ''}
       <button type="button" class="icon-btn icon-btn-sm msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
@@ -662,7 +666,7 @@ export function renderMessageHTML(m, prev, animate) {
               ${badge}
               <span class="inline-row">
                 <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
-                <button type="button" class="msg-id-btn" data-action="${canPost ? 'ref-msg' : 'copy-link'}" data-id="${m.id}" title="${canPost ? (english ? 'Quote message' : '引用消息') : (english ? 'Copy link' : '复制消息链接')} #${m.id}">#${m.id}</button>
+                ${idButton}
               </span>
               ${editedHTML}
             </div>

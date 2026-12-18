@@ -77,7 +77,25 @@ function inspect(area) {
       check('touch shortcuts squeeze the text', close(first.right, follow.right) && tools.bottom <= follow.top + 1);
       target('.msg-gutter .avatar-btn', 'avatar');
     }
-    target('.msg-id-btn', 'hit-inline');
+    for (const row of document.querySelectorAll('#timelineCol [data-msg-id]')) {
+      const id = row.querySelector('.msg-id-btn');
+      const key = row.dataset.msgId;
+      check('one ID for #' + key, row.querySelectorAll('.msg-id-btn').length === 1 &&
+        id.dataset.id === key && id.textContent === '#' + key);
+      if (!id) continue;
+      const hit = id.getBoundingClientRect();
+      const min = px(touch ? 'target' : 'hit-inline');
+      check('visible ID target #' + key, hit.width >= min && hit.height >= min &&
+        getComputedStyle(id).visibility === 'visible' && Number(getComputedStyle(id).opacity) > 0);
+      if (row.classList.contains('grouped')) {
+        const reply = row.querySelector('.msg-tools').getBoundingClientRect();
+        check('follow-up ID clear of actions', hit.right <= reply.left + 1);
+        if (touch) {
+          const time = row.querySelector('.gutter-time').getBoundingClientRect();
+          check('follow-up time and ID aligned', time.right <= hit.left && close(time.top + time.height / 2, hit.top + hit.height / 2));
+        }
+      }
+    }
     for (const id of document.querySelectorAll('.msg-head .msg-id-btn')) {
       const time = id.closest('.msg-head').querySelector('.msg-time').getBoundingClientRect();
       const text = document.createRange();
@@ -799,6 +817,10 @@ async function checkOutbox(page, room) {
   await visible('Queued follow-up');
   await page.waitForSelector('#outbox:empty', { state: 'attached' });
   assert.equal(await page.inputValue('#msgInput'), later);
+  const follow = page.locator('#timelineCol .msg-row.grouped').filter({ hasText: 'Queued follow-up' });
+  const followId = await follow.getAttribute('data-msg-id');
+  const number = follow.locator('.msg-id-btn');
+  assert.equal(await number.innerText(), '#' + followId);
 
   await page.evaluate(() => {
     const real = window.fetch.bind(window);
@@ -855,6 +877,10 @@ async function checkOutbox(page, room) {
   await visible('Newer than the snapshot');
   assert.ok(await page.evaluate(() => { window.releaseRefresh(); return window.refreshDone; }));
   assert.equal(await page.locator('#timelineCol').getByText('Newer than the snapshot', { exact: true }).count(), 1);
+  // The same follow-up still quotes its own ID after reload and a full refresh.
+  await number.click();
+  assert.equal((await page.inputValue('#msgInput')).trim(), '#' + followId);
+  await page.fill('#msgInput', '');
 }
 
 async function checkResolveRollback(page, id) {
@@ -1224,6 +1250,14 @@ async function main() {
     assert.equal(await boardPage.locator(`[data-msg-id="${original.id}"]`).count(), 0);
     await boardPage.click(`#boardReadView [data-ref-id="${first.id}"]`);
     await boardPage.waitForSelector(`[data-msg-id="${first.id}"].flash`);
+    const followNumber = boardPage.locator('#timelineCol .msg-row.grouped .msg-id-btn').first();
+    assert.equal(await followNumber.getAttribute('data-action'), 'copy-link');
+    const followId = await followNumber.getAttribute('data-id');
+    await boardPage.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedLink = text; } } });
+    });
+    await followNumber.click();
+    assert.equal(await boardPage.evaluate(() => window.copiedLink), origin + '/#room/' + targetRoom + '/' + followId);
     await boardPage.click('#quickSwitchBtn');
     await boardPage.click('#qsRoom');
     await boardPage.fill('#qsInput', 'Subsequent message');

@@ -178,6 +178,7 @@
             <div class="msg-gutter"><time class="gutter-time">10:25</time></div>
             <div><div class="md"><span class="mention mention-me">@Kai</span> <span data-en="Can you check the keyboard shortcuts?">你能帮我检查一下键盘快捷键吗？</span></div></div>
             <div class="msg-shortcuts" aria-hidden="true">
+              <button type="button" class="msg-id-btn">#2</button>
               <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
               <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
             </div>
@@ -268,12 +269,12 @@ const sections = [
      'Align the composer with both message edges. Keep wide-screen gutters between 16 and 36px, then 12px below 900px. Leave 12px around the avatar on wide screens; at 680px and below, stack the header above a full-width body flush with the 12px inner edge.',
      '.msg-row .msg-grid .composer-wrap .composer-box'],
     ['连续消息与回复','Follow-ups and reply tools','space-1 space-3 hit-sm target',
-     '换作者时留 12px，连续消息仅隔 2px，用距离表达归属。桌面预留右侧工具位；触屏或 680px 及以下把时间与操作移到正文上方，避免两个 44px 按钮挤压正文。680px 及以下所有正文与图表统一满宽，消除跳宽。',
-     'Allow 12px before a new author and 2px within a group to show continuity. Reserve tool space on desktop; on touch or at 680px and below, move time and actions above the text so two 44px targets never squeeze it. At 680px and below every body and media block shares the same full inner width.',
-     '.msg-row.grouped .msg-gutter .msg-shortcuts .msg-tools'],
+     '换作者时留 12px，连续消息仅隔 2px。每条消息保留可点击的编号。桌面把后续编号放在右侧回复按钮前，避免在头像列挤压长编号。触屏或 680px 及以下，编号紧跟时间，操作靠右，正文独占下一行。',
+     'Allow 12px before a new author and 2px within a group. Keep every message number visible. On desktop, put follow-up numbers before Reply so long IDs fit outside the avatar column. On touch or at 680px and below, place the ID after the time, with actions on the right and the text below.',
+     '.msg-row.grouped .msg-gutter .msg-id-btn .msg-shortcuts .msg-tools'],
     ['时间与消息编号','Time and message ID','pair-gap space-1 hit-inline',
-     '时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
-     'Keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
+     '组首的时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
+     'In the first message, keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
      '.msg-time .msg-id-btn .inline-row'],
     ['行内与组间距','Inline and group spacing','space-1 pair-gap space-2 space-3',
      '4px 把说明贴近字段。6px 把图标和文字、同组操作连成一组。8px 分隔弹窗里的两个选择。12px 隔开下一组字段。父容器用 gap 排列同级项，子项不再叠加外边距。',
