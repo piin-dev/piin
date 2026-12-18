@@ -126,7 +126,7 @@ Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin co
 | `piin token list` | List principals, roles, room ACL globs, permissions and device IDs |
 | `piin token revoke-device --name <h> --device <id>` | Revoke only the specified device |
 | `piin token revoke --name <h>` | Revoke a principal immediately (refuses to remove the last admin or last remaining token) |
-| `piin stats` | Print room/message/open-question counts, attachment quota usage, and SQLite DB/WAL sizes |
+| `piin stats [--max-storage-mb N]` | Print room, message and open-question counts, attachment usage and SQLite DB/WAL sizes. An explicit flag or `PIIN_MAX_STORAGE_MB` supplies a local quota reference. See `GET /api/overview` for the running server's limit. |
 | `piin prune [--attachments-older-than 14d] [--older-than 90d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove orphan attachments, expire aged binary blobs on disk while keeping message text searchable, and optionally prune old messages (always preserves open `ask_human`) |
 | `piin update [--check]` | Check for a newer release, or download, SHA-256 verify, and atomically replace the Piin binary |
 

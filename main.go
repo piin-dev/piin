@@ -81,8 +81,11 @@ Server commands:
   piin token <create|list|rotate|revoke|revoke-device|grant> [--data ./data] ...
       Manage Bearer tokens safely (enforces last-admin guard; hot-reloads in a running server).
 
-  piin stats [--data ./data]  |  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--dry-run] [--vacuum]
-      Inspect storage usage or reclaim orphan/expired attachments and old messages.
+  piin stats [--data ./data] [--max-storage-mb N]
+      Inspect local storage usage. See Overview for the running server's attachment limit.
+
+  piin prune [--data ./data] [--attachments-older-than 14d] [--older-than 90d] [--dry-run] [--vacuum]
+      Expire old attachments with --attachments-older-than. Use --older-than to delete old messages.
 
   piin update [--check]
       Check for a newer release, or download, verify SHA-256, and atomically replace the Piin binary.

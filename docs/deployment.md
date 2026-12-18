@@ -386,10 +386,16 @@ Piin enforces storage bounds automatically and provides explicit cleanup tools:
 - **Automatic orphan GC**: Background sweeper deletes unreferenced attachments older than `24h` every `6h`.
 - **SQLite WAL cap**: `PRAGMA journal_size_limit = 67108864` (64 MiB) plus `wal_checkpoint(TRUNCATE)` on graceful shutdown.
 
-Inspect or reclaim space anytime:
+To raise the shared attachment limit to 4 GiB, check free space on the data volume, set `PIIN_MAX_STORAGE_MB=4096` in the service environment and restart Piin. If the startup command includes `--max-storage-mb`, change that argument instead. It takes precedence. The single-file limit and retention policy are independent.
+
+Check the active limit in Overview or `GET /api/overview` (`storage.max_storage_bytes`). The server reads its quota at startup. `piin stats` measures local usage and shows a quota reference only when its own flags or environment supply one.
+
 ```bash
 # Check room/message counts, attachment usage, DB & WAL size
 piin stats --data ./data
+
+# Preview attachment expiry while keeping message text
+piin prune --data ./data --attachments-older-than 14d --dry-run
 
 # Preview pruning messages older than 90 days (preserves open ask_human & whiteboards!)
 piin prune --data ./data --older-than 90d --dry-run

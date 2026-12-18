@@ -209,15 +209,14 @@ func runToken(args []string) error {
 func runStats(args []string) error {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	dataDir := fs.String("data", envOr("PIIN_DATA", "./data"), "data directory")
-	maxStorageMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 512), "storage quota reference in MiB")
+	quotaMB := fs.Int("max-storage-mb", envIntOr("PIIN_MAX_STORAGE_MB", 0), "optional local quota reference in MiB (see Overview for the live limit)")
 	if err := parseFlagsFlexible(fs, args); err != nil {
 		return err
 	}
 
 	store, err := piin.OpenStore(piin.StoreOptions{
-		DBPath:          filepath.Join(*dataDir, "piin.db"),
-		FilesDir:        filepath.Join(*dataDir, "files"),
-		MaxStorageBytes: int64(*maxStorageMB) * 1024 * 1024,
+		DBPath:   filepath.Join(*dataDir, "piin.db"),
+		FilesDir: filepath.Join(*dataDir, "files"),
 	})
 	if err != nil {
 		return err
@@ -231,7 +230,10 @@ func runStats(args []string) error {
 	fmt.Printf("Piin storage stats (%s):\n", *dataDir)
 	fmt.Printf("  Rooms:        %d active (%d archived)\n", st.Rooms, st.ArchivedRooms)
 	fmt.Printf("  Messages:     %d (%d open ask_human)\n", st.Messages, st.OpenQuestions)
-	fmt.Printf("  Attachments:  %d active, %d expired (%.2f MiB / %.0f MiB quota)\n", st.Attachments, st.ExpiredAttachments, float64(st.AttachmentBytes)/(1024*1024), float64(st.MaxStorageBytes)/(1024*1024))
+	fmt.Printf("  Attachments:  %d active, %d expired (%.2f MiB)\n", st.Attachments, st.ExpiredAttachments, float64(st.AttachmentBytes)/(1024*1024))
+	if *quotaMB > 0 {
+		fmt.Printf("  Local quota reference: %d MiB\n", *quotaMB)
+	}
 	fmt.Printf("  SQLite DB:    %.2f MiB (WAL: %.2f MiB)\n", float64(st.DBBytes)/(1024*1024), float64(st.WALBytes)/(1024*1024))
 	return nil
 }
