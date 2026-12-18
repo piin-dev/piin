@@ -57,7 +57,7 @@ Every Bearer token maps to one `Principal` defined in `tokens.json` (stored stri
 | `DELETE /api/admin/tokens/{name}/devices/{device_id}` | *(admin)* Remove one device. Removing the current device returns `400 cannot_revoke_current_device`. Removing the last sign-in method returns `409 last_credential`. |
 | `DELETE /api/admin/tokens/{name}` | *(admin)* Revoke the member and all credentials immediately (refuses self-revocation or removal of the last admin) |
 | `POST /api/admin/update/check` | *(admin)* Check GitHub Releases immediately and report `can_self_update` & `command_hint` |
-| `POST /api/admin/update` | *(admin)* Download, SHA-256 verify, atomically replace binary, and trigger graceful in-place restart (native writable binary only) |
+| `POST /api/admin/update` | *(admin)* Download the binary, verify its SHA-256 digest, install it and trigger a graceful restart (native writable binary only) |
 
 ### Retrying a post
 
@@ -129,7 +129,7 @@ Beyond `piin setup`, `piin init`, and `piin serve`, Piin ships built-in admin co
 | `piin token revoke --name <h>` | Revoke a principal immediately (refuses to remove the last admin or last remaining token) |
 | `piin stats [--max-storage-mb N]` | Print room, message and open-question counts, attachment usage and SQLite DB/WAL sizes. An explicit flag or `PIIN_MAX_STORAGE_MB` supplies a local quota reference. See `GET /api/overview` for the running server's limit. |
 | `piin prune [--attachments-older-than 14d] [--older-than 90d] [--orphan-age 24h] [--dry-run] [--vacuum]` | Remove orphan attachments, expire aged binary blobs on disk while keeping message text searchable, and optionally prune old messages (always preserves open `ask_human`) |
-| `piin update [--check]` | Check for a newer release, or download, SHA-256 verify, and atomically replace the Piin binary |
+| `piin update [--check]` | Check for a newer release, or download, verify SHA-256 and [replace the Piin binary in place](deployment.md#updating-piin) |
 
 ---
 

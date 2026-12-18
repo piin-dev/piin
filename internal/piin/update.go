@@ -374,7 +374,7 @@ type SelfUpdateOptions struct {
 }
 
 // SelfUpdate checks for a newer release and, unless CheckOnly is true, downloads the matching
-// binary, verifies its SHA-256 digest against checksums.txt, and atomically replaces the executable.
+// binary, verifies its SHA-256 digest against checksums.txt, and installs it in place.
 func SelfUpdate(ctx context.Context, opts SelfUpdateOptions) (*UpdateInfo, bool, error) {
 	if opts.CurrentVersion == "" {
 		opts.CurrentVersion = ServerVersion
@@ -504,25 +504,48 @@ func SelfUpdate(ctx context.Context, opts SelfUpdateOptions) (*UpdateInfo, bool,
 
 	// 3. Replace executable safely (Windows requires renaming the running .exe aside first).
 	if opts.GOOS == "windows" {
-		oldPath := exePath + ".old"
-		_ = os.Remove(oldPath)
-		if err := os.Rename(exePath, oldPath); err != nil {
-			return info, true, fmt.Errorf("move current binary aside: %w", err)
+		if err := installWindowsBinary(exePath, tmpPath, opts.Out); err != nil {
+			return info, true, err
 		}
-		if err := os.Rename(tmpPath, exePath); err != nil {
-			_ = os.Rename(oldPath, exePath)
-			return info, true, fmt.Errorf("install new binary: %w", err)
-		}
-		cleanup = false
-		_ = os.Remove(oldPath) // best-effort; OS cleans up or next update removes it
-	} else {
-		if err := os.Rename(tmpPath, exePath); err != nil {
-			return info, true, fmt.Errorf("replace %s: %w", exePath, err)
-		}
-		cleanup = false
+	} else if err := os.Rename(tmpPath, exePath); err != nil {
+		return info, true, fmt.Errorf("replace %s: %w", exePath, err)
 	}
+	cleanup = false
 
 	fmt.Fprintf(opts.Out, "Updated Piin v%s -> v%s (%s)\n", current, latest, exePath)
-	fmt.Fprintf(opts.Out, "SHA-256 verified (%s). Restart any running `piin serve` process to apply.\n", actualSum[:12])
+	fmt.Fprintf(opts.Out, "SHA-256 verified (%s). Restart running `piin serve` and `piin wait --exec` processes to apply.\n", actualSum[:12])
 	return info, true, nil
+}
+
+func installWindowsBinary(exePath, tmpPath string, out io.Writer) error {
+	oldPath := exePath + ".old"
+	if err := os.Rename(exePath, oldPath); err != nil {
+		// A listener from a previous update may still be running from .old.
+		// Reserve a sibling for this update without touching the busy backup.
+		if _, statErr := os.Lstat(oldPath); statErr != nil {
+			return fmt.Errorf("move current binary aside: %w", err)
+		}
+		backup, err := os.CreateTemp(filepath.Dir(exePath), filepath.Base(exePath)+".old.*")
+		if err != nil {
+			return fmt.Errorf("reserve backup for %s: %w", exePath, err)
+		}
+		oldPath = backup.Name()
+		if err = backup.Close(); err == nil {
+			err = os.Rename(exePath, oldPath)
+		}
+		if err != nil {
+			_ = os.Remove(oldPath) // Only the empty reservation.
+			return fmt.Errorf("move current binary aside: %w", err)
+		}
+	}
+	if err := os.Rename(tmpPath, exePath); err != nil {
+		if restoreErr := os.Rename(oldPath, exePath); restoreErr != nil {
+			return fmt.Errorf("install new binary: %w (restore from %s failed: %w)", err, oldPath, restoreErr)
+		}
+		return fmt.Errorf("install new binary: %w", err)
+	}
+	if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(out, "Previous binary remains at %s. Remove it after older processes exit.\n", oldPath)
+	}
+	return nil
 }

@@ -88,7 +88,7 @@ Server commands:
       Expire old attachments with --attachments-older-than. Use --older-than to delete old messages.
 
   piin update [--check]
-      Check for a newer release, or download, verify SHA-256, and atomically replace the Piin binary.
+      Check for a newer release, or download, verify SHA-256, and replace the Piin binary in place.
 
 Client commands (multi-project directory-scoped profiles in ~/.piin/profiles.json):
   piin guide

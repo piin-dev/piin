@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,8 +47,8 @@ func TestSelfUpdateVerifiesChecksumAndReplacesBinary(t *testing.T) {
 		case "/releases/latest":
 			http.Redirect(w, r, "/releases/tag/v0.9.0", http.StatusFound)
 		case "/releases/download/v0.9.0/checksums.txt":
-			_, _ = w.Write([]byte(goodHex + "  piin_linux_amd64\n"))
-		case "/releases/download/v0.9.0/piin_linux_amd64":
+			_, _ = w.Write([]byte(goodHex + "  piin_linux_amd64\n" + goodHex + "  piin_windows_amd64.exe\n"))
+		case "/releases/download/v0.9.0/piin_linux_amd64", "/releases/download/v0.9.0/piin_windows_amd64.exe":
 			if tampered {
 				_, _ = w.Write([]byte("CORRUPTED"))
 				return
@@ -117,6 +118,76 @@ func TestSelfUpdateVerifiesChecksumAndReplacesBinary(t *testing.T) {
 	gotNew, _ := os.ReadFile(exe)
 	if string(gotNew) != string(newPayload) {
 		t.Fatalf("expected updated binary %q, got %q", string(newPayload), string(gotNew))
+	}
+
+	t.Run("Windows backup in use", func(t *testing.T) {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "piin.exe")
+		if err := os.WriteFile(exe, []byte("current"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := exe + ".old"
+		keep := old
+		if runtime.GOOS != "windows" {
+			// Unix can replace an open file. Occupy the same path with a directory.
+			if err := os.Mkdir(old, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			keep = filepath.Join(old, "in-use")
+		}
+		if err := os.WriteFile(keep, []byte("still running"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		locked, err := os.Open(keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer locked.Close()
+		_, updated, err := SelfUpdate(t.Context(), SelfUpdateOptions{
+			CurrentVersion: "0.2.1", ReleasesBase: srv.URL + "/releases", ExecutablePath: exe,
+			GOOS: "windows", GOARCH: "amd64", Client: srv.Client(),
+		})
+		if err != nil || !updated {
+			t.Fatalf("update with busy .old: %v", err)
+		}
+		if got, err := os.ReadFile(exe); err != nil || !bytes.Equal(got, newPayload) {
+			t.Fatalf("new executable: %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(keep); err != nil || string(got) != "still running" {
+			t.Fatalf("busy backup changed: %q, %v", got, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+			t.Fatalf("unexpected update leftovers: %v, %v", entries, err)
+		}
+	})
+}
+
+func TestWindowsUpdateRestoresExecutableOnInstallFailure(t *testing.T) {
+	for _, name := range []string{"standard backup", "busy backup"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			exe := filepath.Join(dir, "piin.exe")
+			if err := os.WriteFile(exe, []byte("current"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			wantEntries := 1
+			if name == "busy backup" {
+				if err := os.Mkdir(exe+".old", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				wantEntries++
+			}
+			err := installWindowsBinary(exe, filepath.Join(dir, "missing-download"), &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), "install new binary") {
+				t.Fatalf("expected install failure, got %v", err)
+			}
+			if got, err := os.ReadFile(exe); err != nil || string(got) != "current" {
+				t.Fatalf("previous executable not restored: %q, %v", got, err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != wantEntries {
+				t.Fatalf("unexpected files after rollback: %v, %v", entries, err)
+			}
+		})
 	}
 }
 

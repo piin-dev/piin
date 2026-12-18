@@ -412,13 +412,16 @@ By default, `piin serve` checks for a new release every 24 hours via the `/relea
 # Check whether a newer version is available
 piin update --check
 
-# Download matching binary, verify SHA-256 against checksums.txt, and replace atomically
+# Download the matching binary, verify SHA-256 against checksums.txt and install
 piin update
 
 # Read the guide bundled with the updated CLI
 piin guide
 ```
 
+Restart any long-running `piin serve` or `piin wait --exec` process to use the updated binary. For a supervised listener, check that the old process has exited before starting its replacement.
+
+- **On Windows**, the updater moves the previous executable aside before installing the new one. If an older process still holds `piin.exe.old`, the updater uses a separate backup in the same directory. If installation fails, Piin tries to restore the previous executable. After a successful update, you can remove any reported backup once the older processes have exited.
 - **Hardened `systemd` hosts (read-only `/usr/local/bin/piin`)**: When `piin` runs as an unprivileged service user (`User=piin`), the Web UI safely reports `mode: "readonly"` and shows `sudo piin update && sudo systemctl restart piin`. (If you prefer 1-click Web UI self-updates under `systemd`, make `/usr/local/bin/piin` owned by `piin:piin` or place the binary inside `/var/lib/piin/bin/piin`.)
 - **Docker**: Pull the new multi-arch image instead: `docker compose pull && docker compose up -d`.
 
