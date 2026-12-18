@@ -625,7 +625,6 @@ export function renderMessageHTML(m, prev, animate) {
     aria-label="${idLabel}" title="${idLabel}">#${m.id}</button>`;
   const tools = isEditing ? '' : `
     <div class="msg-shortcuts">
-      ${grouped ? idButton : ''}
       ${canPost ? `<button type="button" class="icon-btn icon-btn-sm msg-tools" data-action="reply-msg" data-id="${m.id}"
         aria-label="${esc(replyLabel)}" title="${esc(replyLabel)}">${icon('reply')}</button>` : ''}
       <button type="button" class="icon-btn icon-btn-sm msg-tools" data-tools-for="${m.id}" popovertarget="msgToolsPopover"
@@ -634,35 +633,22 @@ export function renderMessageHTML(m, prev, animate) {
       </button>
     </div>`;
 
-  if (grouped) {
-    return `
-      <article class="${cls}" data-msg-id="${m.id}">
-        <div class="msg-grid">
-          <div class="msg-gutter"><time class="gutter-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time></div>
-          <div>
-            ${bodyHTML}
-            ${editedHTML}
-            ${attHTML}
-          </div>
-          ${tools}
-        </div>
-      </article>
-    `;
-  }
+  const avatar = grouped ? '' : `
+    <div class="msg-gutter">
+      <button type="button" class="avatar-btn" data-action="mention-author" data-author="${esc(m.author)}" ${canPost ? '' : 'disabled'}
+              aria-label="${canPost ? (english ? 'Mention ' : '提及 ') : ''}@${esc(m.author)}" title="@${esc(m.author)}">
+        ${renderAvatarHTML(m.author, m.author_role || '')}
+      </button>
+    </div>`;
 
   return `
     <article class="${cls}" data-msg-id="${m.id}">
       <div class="msg-grid">
-        <div class="msg-gutter">
-          <button type="button" class="avatar-btn" data-action="mention-author" data-author="${esc(m.author)}" ${canPost ? '' : 'disabled'}
-                  aria-label="${canPost ? (english ? 'Mention ' : '提及 ') : ''}@${esc(m.author)}" title="@${esc(m.author)}">
-            ${renderAvatarHTML(m.author, m.author_role || '')}
-          </button>
-        </div>
-        <div>
+        ${avatar}
+        <div class="msg-content">
           <div class="msg-head">
             <div class="msg-author-row">
-              <span class="msg-author">${esc(m.author)}</span>
+              ${grouped ? '' : `<span class="msg-author">${esc(m.author)}</span>`}
               ${badge}
               <span class="inline-row">
                 <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>

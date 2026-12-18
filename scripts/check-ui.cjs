@@ -63,7 +63,7 @@ function inspect(area) {
           close(rect('.msg-row.kind-chat .msg-author').left - message.left, 2 * px('message-inset') + px('avatar'))
         : close(first.left, rect('.msg-row.kind-chat .msg-author').left)
     );
-    check('grouped text alignment', close(first.left, follow.left));
+    check('grouped text alignment', close(first.left, follow.left) && close(first.right, follow.right));
     if (narrow) {
       check('narrow symmetric message width', close(message.right - first.right, px('message-inset')));
       for (const el of document.querySelectorAll('.msg-row .md')) {
@@ -72,11 +72,7 @@ function inspect(area) {
         check('narrow uniform body edges', close(b.left, first.left) && close(b.right, first.right));
       }
     }
-    if (touch) {
-      const tools = rect('.msg-row.grouped .msg-shortcuts');
-      check('touch shortcuts squeeze the text', close(first.right, follow.right) && tools.bottom <= follow.top + 1);
-      target('.msg-gutter .avatar-btn', 'avatar');
-    }
+    if (touch) target('.msg-gutter .avatar-btn', 'avatar');
     for (const row of document.querySelectorAll('#timelineCol [data-msg-id]')) {
       const id = row.querySelector('.msg-id-btn');
       const key = row.dataset.msgId;
@@ -87,23 +83,22 @@ function inspect(area) {
       const min = px(touch ? 'target' : 'hit-inline');
       check('visible ID target #' + key, hit.width >= min && hit.height >= min &&
         getComputedStyle(id).visibility === 'visible' && Number(getComputedStyle(id).opacity) > 0);
-      if (row.classList.contains('grouped')) {
-        const reply = row.querySelector('.msg-tools').getBoundingClientRect();
-        check('follow-up ID clear of actions', hit.right <= reply.left + 1);
-        if (touch) {
-          const time = row.querySelector('.gutter-time').getBoundingClientRect();
-          check('follow-up time and ID aligned', time.right <= hit.left && close(time.top + time.height / 2, hit.top + hit.height / 2));
-        }
-      }
-    }
-    for (const id of document.querySelectorAll('.msg-head .msg-id-btn')) {
-      const time = id.closest('.msg-head').querySelector('.msg-time').getBoundingClientRect();
+      const stamp = row.querySelector('.msg-head .msg-time');
+      check('message ID beside timestamp', stamp && id.previousElementSibling === stamp);
+      if (!stamp) continue;
+      const time = stamp.getBoundingClientRect();
       const text = document.createRange();
       text.selectNodeContents(id);
       const label = text.getBoundingClientRect();
-      const hit = id.getBoundingClientRect();
       check('time and message ID wrap separately', close(time.top + time.height / 2, hit.top + hit.height / 2));
       check('message ID text gap', close(label.left - time.right, px('pair-gap') + px('space-1')));
+      if (row.classList.contains('grouped')) {
+        const tools = row.querySelector('.msg-shortcuts').getBoundingClientRect();
+        check('follow-up metadata on the left', close(time.left, first.left) &&
+          !row.querySelector('.avatar-btn, .msg-author'));
+        check('follow-up actions clear of ID and body', hit.right <= tools.left && close(tools.right, first.right) &&
+          tools.bottom <= row.querySelector('.md').getBoundingClientRect().top + 1);
+      }
     }
     target('.msg-tools', 'hit-sm');
     target('[data-action="ask-more"]', 'hit-sm');

@@ -37,7 +37,7 @@
   .drawing .composer-box { margin-top:var(--space-3) }
   .drawing .composer-foot { margin:0 }
   .draft-example { font-size:var(--fs-ui); color:var(--muted) }
-  .drawing .msg-tools, .drawing .gutter-time { opacity:1 }
+  .drawing .msg-tools { opacity:1 }
   #guides:checked ~ .specimen .drawing::before, #guides:checked ~ .specimen .drawing::after,
   #guides:checked ~ .specimen::after { content:""; position:absolute; pointer-events:none; inset:0; z-index:1 }
   #guides:checked ~ .specimen .drawing::before { border-inline:var(--rule) dashed var(--accent-ink) }
@@ -158,7 +158,7 @@
         <article class="msg-row kind-chat">
           <div class="msg-grid">
             <div class="msg-gutter"><span class="avatar-btn"><span class="avatar">AL</span></span></div>
-            <div>
+            <div class="msg-content">
               <div class="msg-head">
                 <div class="msg-author-row">
                   <span class="msg-author">Alex</span>
@@ -175,12 +175,17 @@
         </article>
         <article class="msg-row grouped kind-chat mentions-me">
           <div class="msg-grid">
-            <div class="msg-gutter"><time class="gutter-time">10:25</time></div>
-            <div><div class="md"><span class="mention mention-me">@Kai</span> <span data-en="Can you check the keyboard shortcuts?">你能帮我检查一下键盘快捷键吗？</span></div></div>
-            <div class="msg-shortcuts" aria-hidden="true">
-              <button type="button" class="msg-id-btn">#2</button>
-              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
-              <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
+            <div class="msg-content">
+              <div class="msg-head">
+                <div class="msg-author-row">
+                  <span class="inline-row"><time class="msg-time">10:25</time><button type="button" class="msg-id-btn">#2</button></span>
+                </div>
+                <div class="msg-shortcuts" aria-hidden="true">
+                  <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
+                  <span class="icon-btn icon-btn-sm msg-tools"><svg class="i i-sm" aria-hidden="true"><use href="#i-dots"/></svg></span>
+                </div>
+              </div>
+              <div class="md"><span class="mention mention-me">@Kai</span> <span data-en="Can you check the keyboard shortcuts?">你能帮我检查一下键盘快捷键吗？</span></div>
             </div>
           </div>
         </article>
@@ -269,12 +274,12 @@ const sections = [
      'Align the composer with both message edges. Keep wide-screen gutters between 16 and 36px, then 12px below 900px. Leave 12px around the avatar on wide screens; at 680px and below, stack the header above a full-width body flush with the 12px inner edge.',
      '.msg-row .msg-grid .composer-wrap .composer-box'],
     ['连续消息与回复','Follow-ups and reply tools','space-1 space-3 hit-sm target',
-     '换作者时留 12px，连续消息仅隔 2px。每条消息保留可点击的编号。桌面把后续编号放在右侧回复按钮前，避免在头像列挤压长编号。触屏或 680px 及以下，编号紧跟时间，操作靠右，正文独占下一行。',
-     'Allow 12px before a new author and 2px within a group. Keep every message number visible. On desktop, put follow-up numbers before Reply so long IDs fit outside the avatar column. On touch or at 680px and below, place the ID after the time, with actions on the right and the text below.',
+     '换作者时留 12px，组内间距为 2px。连续消息只在组首显示头像和作者。每条消息左侧都能看到时间和编号，右侧留给回复和菜单，正文独占下一行。',
+     'Allow 12px before a new author and 2px within a group. Show the avatar and author once. Keep the time and ID on the left of every message, with Reply and the menu on the right. The body uses the full line below.',
      '.msg-row.grouped .msg-gutter .msg-id-btn .msg-shortcuts .msg-tools'],
     ['时间与消息编号','Time and message ID','pair-gap space-1 hit-inline',
-     '组首的时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
-     'In the first message, keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
+     '时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
+     'Keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
      '.msg-time .msg-id-btn .inline-row'],
     ['行内与组间距','Inline and group spacing','space-1 pair-gap space-2 space-3',
      '4px 把说明贴近字段。6px 把图标和文字、同组操作连成一组。8px 分隔弹窗里的两个选择。12px 隔开下一组字段。父容器用 gap 排列同级项，子项不再叠加外边距。',
@@ -498,15 +503,11 @@ function measure() {
     : pick(
         '内边距 ' + pad + ' + 头像 ' + avatar + ' + 列距 ' + gap + ' = 正文缩进 ' + start + 'px',
         'Padding ' + pad + ' + avatar ' + avatar + ' + gap ' + gap + ' = text inset ' + start + 'px');
-  const stacked = getComputedStyle(document.querySelector('.drawing .grouped .msg-shortcuts')).gridRowStart === '1';
   byId('strategy').textContent = narrow
     ? pick('680px 及以下把头部与操作放在首行，首条、连续消息、表格与图片统一从 12px 内沿满宽起笔，左右对称且不再跳宽。',
       'At 680px and below, headers and actions sit on row 1 while every body—first messages, follow-ups, tables and images—starts full width at the shared 12px inset with no width jumps.')
-    : stacked
-      ? pick('当前布局把连续消息的时间和操作放在正文上方。两个触控按钮不再占用正文宽度，前后两条文字的左右边缘都对齐。',
-        'Here the time and actions sit above the follow-up. Both lines share their left and right edges, leaving the full text width clear of the two touch targets.')
-      : pick('当前布局把连续消息的操作放在右侧。正文仍从作者名下方起笔，右侧留出操作空间，悬停时文字不会重新换行。',
-        'Here follow-up actions sit to the right. Text starts under the author, and the reserved strip prevents reflow when tools appear on hover.');
+    : pick('连续消息的时间从正文左沿起笔，编号紧跟时间。操作靠右，前后两条正文的左右边缘都对齐。',
+      'Follow-up timestamps start at the left edge of the text, with the ID beside them. Actions stay on the right. Both messages share the same text width.');
   byId('mode').textContent = touch.matches ? pick('触控或窄屏','Touch or narrow') : pick('鼠标或触控板','Mouse or trackpad');
   inspectControl(selected);
   if (byId('example').open) {
