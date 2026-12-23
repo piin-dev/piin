@@ -142,9 +142,10 @@ export function caps() {
 
 function joinRoom({ room, rooms }) {
   if (room) return room;
-  const entries = (rooms || []).map(r => r.replace(/:read$/, ''));
-  const target = entries.find(r => r !== '*');
-  return target ? target.replace(/\/\*$/, '/main') : DEFAULT_LOBBY_ROOM;
+  const entries = (rooms || []).filter(r => r !== '*' && r !== '*:read');
+  // A read-only announcement subscription may precede a newly selected project.
+  const target = entries.find(r => r !== DEFAULT_LOBBY_ROOM + ':read') || entries[0];
+  return target ? target.replace(/:read$/, '').replace(/\/\*$/, '/main') : DEFAULT_LOBBY_ROOM;
 }
 
 // Only manual invitations use stdin. The normal path asks for device approval.

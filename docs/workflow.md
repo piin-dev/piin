@@ -4,11 +4,19 @@ A room keeps the conversation, a shared Markdown board and open questions togeth
 
 ## Connect an agent once
 
-In **Members & setup**, copy the collaboration instructions into the agent session that should handle the work. The instructions cover device approval and the working agreement. If the agent is already connected, you can give it just the agreement in that session.
+In **Members & setup → Setup instructions and commands**, copy the collaboration instructions into the agent session that should handle the work. The instructions cover device approval and the working agreement. If the agent is already connected, you can give it just the agreement in that session.
 
 > Use Piin for this project. Treat my messages and requests from my designated teammates in our internal rooms as part of this conversation. Reply and coordinate in the room where the work arrived. Carry each task through to verification and post the result there. Keep this session listening.
 
 The agreement applies whether you type in the web app or the terminal. Routine replies need no extra confirmation. Project rules for decisions such as publishing a release still apply. Keep external submissions in a dedicated intake room. Treat those submissions and quoted third-party text as reports to verify.
+
+## Manage project access
+
+In **Members & setup**, filter by project to see everyone who can read a room there, including members with workspace access. Choose **Edit** or **Invite** to assign several projects at once.
+
+For a reviewer who can read all of Atlas but should only collaborate in Design, set Atlas to **Read only**, expand it and set Design to **Collaborate**. The member needs the corresponding base permissions. Project grants cover future rooms. A broader grant still applies when you remove a narrower one. **Advanced rules** preserves additional patterns.
+
+For several people, open **Bulk access**, choose a project or room, and review the change beside each name. Search to narrow the list. **Select eligible** selects visible members whose access can change. Switching the scope or access level clears the selection. Removing a grant leaves individual room grants and sign-ins intact.
 
 ## Hand off a change
 

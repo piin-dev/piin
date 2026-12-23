@@ -354,14 +354,7 @@ function showLogin(errMsg = '') {
   $('tokenInput').focus();
 }
 
-async function enterApp(me) {
-  if (state.me && (state.me.name !== me.name || state.me.device_id !== me.device_id)) resetWorkspace();
-  state.me = me;
-  await refreshRooms();
-  if (!state.token || state.me !== me) return;
-  loadDrafts();
-  $('loginView').hidden = true;
-  $('appView').hidden = false;
+function renderAccount(me) {
   $('meAvatar').innerHTML = renderAvatarInner(me.name, me.role || '');
   $('meAvatar').style.background = colorFor(me.name, me.role || '');
   $('meName').textContent = me.name;
@@ -370,7 +363,22 @@ async function enterApp(me) {
   const isAdmin = caps().admin;
   $('meCheckUpdateBtn').hidden = !isAdmin;
   if ($('meVersionLabel')) $('meVersionLabel').textContent = me.server_version ? `Piin v${me.server_version}` : 'Piin';
-  renderUpdateBanner(me.update || null);
+  if (!isAdmin) {
+    if ($('membersDlg').open) $('membersDlg').close();
+    resetJoinReview();
+  }
+  renderUpdateBanner(isAdmin ? me.update : null);
+}
+
+async function enterApp(me) {
+  if (state.me && (state.me.name !== me.name || state.me.device_id !== me.device_id)) resetWorkspace();
+  state.me = me;
+  await refreshRooms();
+  if (!state.token || state.me !== me) return;
+  loadDrafts();
+  $('loginView').hidden = true;
+  $('appView').hidden = false;
+  renderAccount(me);
   syncDesktopPanelPref();
   startSSE();
 
@@ -410,6 +418,8 @@ const sharedHooks = {
   queueMessage,
   changeQuestion,
   openMembersDialog,
+  renderAccount,
+  refreshRooms,
   catchUpOpenRoom,
   scheduleMarkRead,
   startSSE,
@@ -675,8 +685,7 @@ window.addEventListener('beforeunload', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushDrafts();
   if (!document.hidden && state.token && state.me) {
-    refreshRooms().catch(() => {});
-    if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false);
+    refreshRooms().then(() => catchUpOpenRoom(false)).catch(() => {});
   }
 });
 async function handleHistoryNav() {

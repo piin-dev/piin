@@ -111,6 +111,11 @@ func TestAdminTokensAPIAndRoomMembersACL(t *testing.T) {
 	if resp, _ := doReq(http.MethodGet, "/api/rooms/boa/main/messages?latest=1", aliceTok, nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected alice to access #boa/main after ACL update without re-issuing token, got %d", resp.StatusCode)
 	}
+	resp, current := doReq(http.MethodGet, "/api/rooms", aliceTok, nil)
+	perms, _ := current["my_perms"].([]any)
+	if resp.StatusCode != http.StatusOK || !slices.Equal(perms, []any{"read", "post"}) {
+		t.Fatalf("room refresh should return Alice's updated permissions, got %v", perms)
+	}
 
 	// 5. Lockout guard: cannot remove admin from the last admin (owner) or revoke self.
 	if resp, _ := doReq(http.MethodPatch, "/api/admin/tokens/owner", ownerTok, map[string]any{"perms": []string{"read", "post"}}); resp.StatusCode != http.StatusBadRequest {
@@ -344,7 +349,9 @@ func TestMultiDeviceCredentialsRotateIndependenceRevokeAndLegacyRoundTrip(t *tes
 	if st != http.StatusOK || soloRotHdr.Get("Cache-Control") != "no-store" {
 		t.Fatalf("solo rotate failed or missing no-store: %d cc=%q %s", st, soloRotHdr.Get("Cache-Control"), soloRotRaw)
 	}
-	var soloRot struct{ Token string `json:"token"` }
+	var soloRot struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(soloRotRaw, &soloRot)
 	if st, _, _ := doReq(http.MethodGet, "/api/me", soloTok, nil); st != http.StatusOK {
 		t.Fatalf("solo device must remain valid after generating manual token, got %d", st)

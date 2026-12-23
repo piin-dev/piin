@@ -48,6 +48,7 @@ func (a *api) handleListRooms(w http.ResponseWriter, r *http.Request, p *Princip
 	resp := map[string]any{
 		"server_version": ServerVersion,
 		"me_role":        p.Role,
+		"my_perms":       p.Perms,
 		"my_rooms":       p.Rooms,
 		"rooms":          rooms,
 	}

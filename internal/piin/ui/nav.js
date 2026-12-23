@@ -75,32 +75,26 @@ function projectDisplayLabel(slugKey, roomsInGroup) {
   return slugKey;
 }
 
-export function renderProjectPresets() {
-  const active = (state.rooms || []).filter(r => !r.archived_at);
-  const byName = new Map(active.map(r => [r.name, r]));
-  const projMap = new Map(); // slug -> display label
-  for (const r of active) {
+function groupProjects(rooms) {
+  const byName = new Map(rooms.map(r => [r.name, r]));
+  const groups = new Map();
+  for (const r of rooms) {
     const key = projectGroupKey(r, byName);
-    if (!key) continue;
-    if (!projMap.has(key)) projMap.set(key, []);
-    projMap.get(key).push(r);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
   }
-  const projectEntries = Array.from(projMap.entries())
-    .map(([slug, list]) => ({ slug, label: projectDisplayLabel(slug, list) }))
-    .sort((a, b) => {
-      if (a.slug === DEFAULT_PROJECT_SLUG) return -1;
-      if (b.slug === DEFAULT_PROJECT_SLUG) return 1;
-      return a.label.localeCompare(b.label);
-    });
+  return groups;
+}
 
-  const projSel = $('inviteProjectSelect');
-  if (projSel && document.activeElement !== projSel) {
-    const cur = projSel.value;
-    const html = `<option value="">${english ? 'Choose rooms manually' : '手动填写房间范围'}</option>` +
-      projectEntries.map(p => `<option value="${esc(p.slug)}">${esc(p.label)} (${esc(p.slug)}/*)</option>`).join('') + `<option value="*">${english ? 'All projects (*)' : '所有项目（*）'}</option>`;
-    setHTMLIfChanged(projSel, html);
-    if (cur) projSel.value = cur;
-  }
+export function activeProjects() {
+  return [...groupProjects(state.rooms.filter(r => !r.archived_at))]
+    .filter(([slug]) => slug)
+    .map(([slug, list]) => ({
+      slug, label: projectDisplayLabel(slug, list),
+      rooms: list.map(r => r.name).sort((a, b) => Number(isMainRoom(b)) - Number(isMainRoom(a)) || a.localeCompare(b))
+    }))
+    .sort((a, b) => Number(b.slug === DEFAULT_PROJECT_SLUG) - Number(a.slug === DEFAULT_PROJECT_SLUG)
+      || a.label.localeCompare(b.label));
 }
 
 export function renderNav() {
@@ -131,7 +125,6 @@ export function renderNav() {
 
   const activeRooms = (state.rooms || []).filter(r => !r.archived_at);
   const archivedRooms = (state.rooms || []).filter(r => Boolean(r.archived_at));
-  const byName = new Map(activeRooms.map(r => [r.name, r]));
 
   const orderSectionRooms = (list, projSlugKey) => {
     const rank = (r) => {
@@ -189,12 +182,7 @@ export function renderNav() {
     if (activeRooms.length === 0) {
       roomsHTML = `<div class="nav-empty">${english ? 'No active rooms.' : '暂时没有活跃房间。'}</div>`;
     } else {
-      const groups = new Map();
-      for (const r of activeRooms) {
-        const key = projectGroupKey(r, byName) || '';
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(r);
-      }
+      const groups = groupProjects(activeRooms);
       const keys = Array.from(groups.keys()).sort((a, b) => {
         if (a === DEFAULT_PROJECT_SLUG) return -1;
         if (b === DEFAULT_PROJECT_SLUG) return 1;
@@ -257,7 +245,6 @@ export function renderNav() {
     }
   }
   setHTMLIfChanged($('roomsList'), roomsHTML);
-  renderProjectPresets();
 }
 
 // --- Unified Single-Box Quick Switcher & Cross-Room Search (Ctrl/Cmd+K) ---

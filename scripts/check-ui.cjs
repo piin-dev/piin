@@ -14,7 +14,7 @@ function inspect(area) {
   const css = (sel) => document.querySelector(sel);
   const errors = [];
   const selectors = {
-    grant: '#membersDlg .dlg-inner,#grantRoomForm,.grant-bar,.grant-checks',
+    grant: '#membersDlg .dlg-inner,#grantRoomForm,.grant-bar,.grant-checks,.grant-member,#grantRoomForm .dlg-foot',
     login: '.login-card,.login-wrap,.login-brand',
     room: '.stage-head,#timeline,#composerWrap,.msg-grid,.msg-actions,.panel-head,.room-panel,.board-section,.nav-scroll,#navRail',
     long: '.stage-head,#timeline,#composerWrap,.msg-grid,.msg-actions,.panel-head',
@@ -27,7 +27,7 @@ function inspect(area) {
     edit: '.board-edit,.board-edit-foot,#boardEditView,.board-section',
     search: '#quickSwitchDlg .dlg-inner,.qs-list,.qs-item',
     members: '#membersDlg .dlg-inner,.connect-strip,.members-admin-head,.members-toolbar,.member-group,.token-row,.token-row-actions,.member-devices',
-    invite: '#membersDlg .dlg-inner,.token-form-grid,.token-row',
+    invite: '#membersDlg .dlg-inner,#tokenForm .token-form-grid,.scope-row,.access-heading,#tokenForm .dlg-foot',
   };
   const check = (issue, ok) => {
     if (!ok) errors.push(issue);
@@ -48,6 +48,20 @@ function inspect(area) {
     check('overflow ' + (el.id || el.classList[0]), el.scrollWidth <= el.clientWidth + 1);
   }
   check('page scroll', document.documentElement.scrollWidth <= innerWidth + 1);
+  if (area === 'invite' || area === 'grant') {
+    const form = area === 'invite' ? '#tokenForm' : '#grantRoomForm';
+    const save = rect(form + ' [type=submit]');
+    const scroll = rect(form + ' .access-scroll');
+    check('access save always reachable', save.top >= scroll.bottom && save.bottom <= innerHeight);
+    check('access form has room to scroll', scroll.height >= px('hit'));
+    target(form + ' [type=submit]', 'hit');
+    if (area === 'invite') {
+      target('.scope-level', 'hit');
+      target('button.scope-name', 'hit');
+      check('scope choices line up', [...document.querySelectorAll('.scope-level')]
+        .filter(el => el.offsetWidth).every(el => close(el.getBoundingClientRect().right, rect('.scope-level').right)));
+    }
+  }
   if (area === 'room') {
     // Wide screens keep the 52px avatar rail; at 680px and below every body uses the full symmetric inner width.
     const narrow = matchMedia('(max-width: 680px)').matches;
@@ -970,6 +984,154 @@ async function checkUnreadMentions(browser, origin, { owner, post, request, outp
   }
 }
 
+async function checkProjectAccess(browser, page, origin, request, memberToken, output) {
+  const scope = name => page.locator(`[data-scope="${name}"]`);
+  const box = name => page.locator(`#grantMembersChecks input[value="${name}"]`);
+  const rules = async () => (await page.inputValue('#tokRoomsInput')).split(', ').filter(Boolean).sort();
+  const member = async name => (await request('/api/admin/tokens')).tokens.find(m => m.name === name);
+  const change = async name => {
+    await page.click(`[data-tok-edit="${name}"]`);
+    await page.waitForSelector('#tokenForm');
+  };
+  const save = async () => {
+    await page.click('#saveTokenBtn');
+    await page.waitForSelector('#membersHome');
+    await page.waitForSelector('#grantRoomToggleBtn:enabled');
+  };
+  await page.click('#closeIssuedBtn');
+  await change('orbit');
+  assert.equal(await scope('*').inputValue(), 'write');
+  assert.equal(await scope('atlas/*').isDisabled(), true);
+  await scope('*').selectOption('');
+  await page.click('#saveTokenBtn');
+  await page.waitForSelector('#tokenFormErr');
+  await scope('*').selectOption('read');
+  await scope('atlas/*').selectOption('write');
+  assert.deepEqual(await rules(), ['*:read', 'atlas/*']);
+  await page.click('#cancelTokenFormBtn');
+  assert.deepEqual((await member('orbit')).rooms, ['*']);
+  await page.selectOption('#memberProjectFilter', 'studio');
+  assert.ok(await page.isVisible('[data-tok-edit="owner"]'), 'global grant included');
+  assert.equal(await page.locator('[data-tok-edit="bot-post-only"]').count(), 0);
+  await page.click('#newTokenToggleBtn');
+  assert.deepEqual(await rules(), ['boa/main:read','studio/*']);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#membersHome');
+  await page.selectOption('#memberProjectFilter', '');
+
+  // A second session sees scope and permission changes via SSE, without signing in again.
+  const peer = await browser.newPage({ viewport: { width: 1130, height: 780 } });
+  const errors = [];
+  peer.on('pageerror', e => errors.push(e.message));
+  peer.on('console', m => { if (m.type() === 'error') errors.push([m.location().url, m.text().slice(0, 120)]); });
+  await peer.goto(origin + '/?lang=en#room/atlas/main');
+  await peer.fill('#tokenInput', memberToken);
+  await peer.click('#loginSubmitBtn');
+  await peer.waitForSelector('#msgInput:not([readonly])');
+  await peer.click('#membersFooterBtn');
+  assert.equal(await peer.isVisible('#membersAdminSection'), false);
+  await peer.keyboard.press('Escape');
+
+  await change('bot-post-only');
+  await page.selectOption('#tokAccessSelect', 'read');
+  await save();
+  await peer.waitForSelector('#msgInput[readonly]', {timeout:9000});
+  await peer.evaluate(async () => {
+    const {state} = await import('/assets/state.js');
+    if (state.me.perms.join() !== 'read') throw Error('Base permissions were not refreshed');
+  });
+  await change('bot-post-only');
+  await page.selectOption('#tokAccessSelect', 'custom');
+  await page.check('input[name="tokPerm"][value="post"]');
+  await scope('studio/*').selectOption('read');
+  await page.fill('#accessSearch', 'review');
+  await scope('studio/review').selectOption('write');
+  await page.fill('#accessSearch', '');
+  assert.equal(await scope('studio/review').inputValue(), 'write');
+  await page.click('#accessAdvanced > summary');
+  const selected = await rules();
+  assert.deepEqual(selected, ['atlas/*','boa/main:read','studio/*:read','studio/review']);
+  await page.fill('#tokRoomsInput', [...selected, 'legacy-*'].join(', '));
+  await scope('atlas/*').selectOption('read');
+  assert.ok((await rules()).includes('legacy-*'));
+  if (output) await page.screenshot({path:path.join(output, 'project-access.png')});
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = (url, opts) => {
+      if (opts?.method !== 'PATCH') return real(url, opts);
+      window.fetch = real;
+      return Promise.reject(new Error('Simulated offline save'));
+    };
+  });
+  await page.click('#saveTokenBtn');
+  await page.waitForSelector('#tokenFormErr');
+  assert.equal(await scope('studio/review').inputValue(), 'write');
+  assert.deepEqual((await member('bot-post-only')).perms, ['read']);
+  await save();
+  const updated = await member('bot-post-only');
+  assert.deepEqual(updated.rooms.slice().sort(), ['atlas/*:read','boa/main:read','legacy-*','studio/*:read','studio/review']);
+  assert.deepEqual(updated.perms, ['read','post']);
+  await peer.waitForSelector('#msgInput[readonly]', {timeout:9000});
+  await peer.waitForSelector('[data-room="studio/review"]');
+  const rooms = (await request('/api/rooms', null, memberToken)).rooms;
+  assert.equal(rooms.find(r => r.name === 'studio/main').read_only, true);
+  assert.equal(Boolean(rooms.find(r => r.name === 'studio/review').read_only), false);
+  const postTo = name => fetch(origin + '/api/rooms/' + name + '/messages', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + memberToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: 'Room grant check' }),
+  });
+  assert.equal((await postTo('studio/main')).status, 403);
+  assert.equal((await postTo('studio/review')).status, 201);
+  await peer.click('.room-btn[data-room="studio/review"]');
+  await peer.waitForSelector('#msgInput:not([readonly])');
+  await peer.click('.room-btn[data-room="atlas/main"]');
+  await peer.waitForSelector('#msgInput[readonly]');
+
+  await change('bot-post-only');
+  await scope('atlas/*').selectOption('');
+  await save();
+  await peer.waitForFunction(() => !document.querySelector('[data-room="atlas/main"]') &&
+    location.hash !== '#room/atlas/main', null, {timeout:9000});
+  assert.deepEqual(errors, []);
+  await peer.close();
+
+  // The batch endpoint edits one explicit grant. A higher grant still applies.
+  await page.selectOption('#memberProjectFilter', 'studio');
+  await page.click('#grantRoomToggleBtn');
+  assert.equal(await page.inputValue('#grantScopeSelect'), 'studio/*');
+  assert.ok(await box('owner').isDisabled());
+  assert.ok(await box('bot-post-only').isDisabled());
+  await page.fill('#grantSearch', 'bot-board-only');
+  await page.click('#grantSelectAllBtn');
+  assert.ok(await box('bot-board-only').isChecked());
+  assert.equal(await page.locator('#grantMembersChecks input:checked').count(), 1);
+  await page.fill('#grantSearch', '');
+  await page.selectOption('#grantScopeSelect', 'atlas/main');
+  assert.equal(await page.locator('#grantMembersChecks input:checked').count(), 0);
+  assert.ok(await box('bot-board-only').isDisabled(), 'project already grants the room');
+  await page.selectOption('#grantScopeSelect', 'studio/*');
+  await box('bot-board-only').check();
+  await box('new-agent').check();
+  if (output) await page.screenshot({path:path.join(output, 'bulk-access.png')});
+  await page.click('#saveGrantBtn');
+  await page.waitForSelector('#membersHome');
+  assert.ok((await member('bot-board-only')).rooms.includes('studio/*:read'));
+  assert.ok((await member('new-agent')).rooms.includes('studio/*:read'));
+
+  await page.click('#grantRoomToggleBtn');
+  await page.selectOption('#grantModeSelect','revoke');
+  await box('new-agent').check();
+  await page.click('#saveGrantBtn');
+  await page.click('#confirmCancelBtn');
+  assert.ok(await box('new-agent').isChecked());
+  await page.click('#saveGrantBtn');
+  await page.click('#confirmOkBtn');
+  await page.waitForSelector('#membersHome');
+  assert.deepEqual((await member('new-agent')).rooms, ['atlas/*','boa/main:read']);
+  assert.equal(await page.locator('[data-tok-edit="new-agent"]').count(), 0);
+  console.log('Project filter, mixed room access, live revocation and scoped bulk grants passed.');
+}
+
 async function main() {
   const exe = path.resolve(process.argv[2]);
   assert.ok(fs.statSync(exe).isFile(), 'Pass the path to a freshly built Piin executable');
@@ -1168,12 +1330,14 @@ async function main() {
       await page.setViewportSize({ width: 320, height: 640 });
       await shot('members');
       await click('#newTokenToggleBtn');
+      await click('[data-project="atlas"]');
       await examine('invite', [
         [320, 640],
         [390, 844],
         [600, 760],
         [1280, 800],
       ]);
+      await click('#cancelTokenFormBtn');
       await click('#grantRoomToggleBtn');
       await examine('grant', [
         [320, 640],
@@ -1184,6 +1348,7 @@ async function main() {
         [1280, 800],
       ]);
       if (lang === 'en') for (const s of await page.evaluate(checkEnglish)) fail('Untranslated UI ' + s, key);
+      await click('#cancelGrantFormBtn');
       await page.keyboard.press('Escape');
       await click('#quickSwitchBtn');
       await examine('search', [
@@ -1272,6 +1437,8 @@ async function main() {
     await boardPage.close();
     console.log('Read-only board, cross-room rejection and deep reference passed.');
 
+    await create('studio/main');
+    await create('studio/review');
     // Member grouping, search, and honest permission preservation (post-only, board-only, :read + wildcard, admin).
     const postOnlyRes = await request('/api/admin/tokens', {
       name: 'bot-post-only', role: 'agent', rooms: ['atlas/main', 'boa/main:read'], perms: ['read', 'post']
@@ -1317,7 +1484,11 @@ async function main() {
     };
     await roundTripAccess('collab');
     assert.equal(await memPage.isChecked('input[name="tokPerm"][value="board"]'), false);
-    await memPage.fill('#tokRoomsInput', 'atlas/*, boa/main:read');
+    await memPage.selectOption('[data-scope="atlas/*"]', 'write');
+    await memPage.click('[data-project="atlas"]');
+    await memPage.selectOption('[data-scope="atlas/main"]', '');
+    assert.equal(await memPage.isDisabled('[data-scope="atlas/main"]'), true, 'project membership covers this room');
+    assert.deepEqual((await memPage.inputValue('#tokRoomsInput')).split(', ').sort(), ['atlas/*', 'boa/main:read']);
     await memPage.click('#saveTokenBtn');
     await memPage.waitForSelector('#tokenForm', { state: 'hidden' });
     // Editing board-only member without changing perms must preserve ['read', 'board'] verbatim (no silent post escalation).
@@ -1344,21 +1515,21 @@ async function main() {
       body: JSON.stringify({ body: 'escalated', kind: 'chat' })
     });
     assert.equal(boardPostRes.status, 403, 'board-only member must still be denied chat post after edit');
-    // Verify new invite defaults to collaborator (read+post+board) and Admin toggle works independently.
-    await memPage.click('#newTokenToggleBtn');
-    assert.equal(await memPage.inputValue('#tokAccessSelect'), 'collab');
-    assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), false);
-    assert.equal(await memPage.isChecked('#tokAdminCheck'), false);
-
     // Both invitation paths should resume the session and send replies to the originating room.
     await memPage.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
     });
+    await memPage.click('#connectHelp > summary');
     await memPage.click('#copyJoinPromptBtn');
     const deviceGuide = await memPage.evaluate(() => window.copied);
     assert.ok(deviceGuide.includes('piin join ' + origin + ' --project atlas'));
+    // New invite defaults to the active project plus read-only announcements.
+    await memPage.click('#newTokenToggleBtn');
+    assert.equal(await memPage.inputValue('#tokAccessSelect'), 'collab');
+    assert.equal(await memPage.isVisible('#tokCustomPermsWrap'), false);
+    assert.equal(await memPage.isChecked('#tokAdminCheck'), false);
     await memPage.fill('#tokNameInput', 'new-agent');
-    await memPage.fill('#tokRoomsInput', 'atlas/*');
+    assert.equal(await memPage.inputValue('#tokRoomsInput'), 'atlas/*, boa/main:read');
     await memPage.click('#saveTokenBtn');
     await memPage.click('#copyIssuedPromptBtn');
     const manualGuide = await memPage.evaluate(() => window.copied);
@@ -1370,6 +1541,7 @@ async function main() {
       assert.ok(guide.includes(`piin wait${alias} --exec --`));
       assert.ok(guide.includes('same room') && guide.includes('Check Piin.'));
     }
+    await checkProjectAccess(browser, memPage, origin, request, postOnlyRes.token, output);
     await memPage.close();
     console.log('Member grouping, search, and legacy permission preservation passed.');
     await checkUnreadMentions(browser, origin, { owner: token, post, request, output });

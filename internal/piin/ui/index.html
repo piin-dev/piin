@@ -529,114 +529,127 @@
       </button>
     </div>
 
-    <!-- Quick Connect Strip (visible to all users) -->
-    <div class="connect-strip">
-      <div class="connect-strip-top">
-        <span>服务器：<code id="detectedServerUrl" class="mono-accent"></code></span>
-        <div class="connect-strip-actions">
-          <button id="copyJoinPromptBtn" type="button" class="btn btn-sm">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制协作说明</span>
-          </button>
-          <button id="copyCfgBtn" type="button" class="btn btn-sm btn-primary">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制终端命令</span>
-          </button>
+    <div id="membersHome">
+      <details id="connectHelp" class="connect-strip">
+        <summary>接入说明与命令</summary>
+        <div class="connect-strip-top">
+          <span>服务器：<code id="detectedServerUrl" class="mono-accent"></code></span>
+          <div class="connect-strip-actions">
+            <button id="copyJoinPromptBtn" type="button" class="btn btn-sm">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span>复制协作说明</span>
+            </button>
+            <button id="copyCfgBtn" type="button" class="btn btn-sm btn-primary">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span>复制终端命令</span>
+            </button>
+          </div>
         </div>
-      </div>
-      <p class="field-hint">在新设备上运行命令，核对终端和网页上的设备码。管理员可选择已有成员登录，也可以新建成员。</p>
-      <div id="cfgCli" class="code-block mt-0 mb-0"></div>
-      <details class="connect-more">
-        <summary>查看协作说明和 Tailscale 命令</summary>
-        <div id="joinPromptBox" class="code-block code-wrap"></div>
-        <div id="tsCmd" class="code-block mb-0"></div>
+        <p class="field-hint">在新设备上运行命令，核对终端和网页上的设备码。管理员可选择已有成员登录，也可以新建成员。</p>
+        <div id="cfgCli" class="code-block mt-0 mb-0"></div>
+        <details class="connect-more">
+          <summary>查看协作说明和 Tailscale 命令</summary>
+          <div id="joinPromptBox" class="code-block code-wrap"></div>
+          <div id="tsCmd" class="code-block mb-0"></div>
+        </details>
       </details>
+
+      <!-- Admin Token & ACL Section -->
+      <div id="membersAdminSection" hidden>
+        <div class="members-admin-head">
+          <button type="button" class="btn btn-sm" id="joinHistory" aria-haspopup="dialog">设备接入申请</button>
+          <div class="inline-row">
+            <button id="grantRoomToggleBtn" type="button" class="btn btn-sm">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
+              <span>批量授权</span>
+            </button>
+            <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-user-plus"/></svg>
+              <span>邀请成员</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="issuedTokenBox" class="issued-box" hidden>
+          <div class="issued-head">
+            <strong id="issuedTokenTitle"></strong>
+            <button id="closeIssuedBtn" type="button" class="icon-btn icon-btn-xs" aria-label="关闭并清除令牌">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
+            </button>
+          </div>
+          <div id="issuedTokenValue" class="issued-val"></div>
+          <div class="issued-actions">
+            <button id="copyIssuedPromptBtn" type="button" class="btn btn-sm">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span>复制协作说明</span>
+            </button>
+            <button id="copyIssuedTokBtn" type="button" class="btn btn-sm btn-primary">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span>复制令牌</span>
+            </button>
+            <button id="copyIssuedCliBtn" type="button" class="btn btn-sm">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
+              <span>复制手动登录命令</span>
+            </button>
+          </div>
+          <div class="issued-note">关闭后无法再次查看。接入新设备可直接使用设备码。需要新的手动令牌时，请选择「重新生成令牌」。</div>
+        </div>
+
+        <div id="membersToolbar" class="members-toolbar">
+          <input id="memberSearchInput" class="input member-search" type="search"
+                 placeholder="搜索成员" aria-label="搜索成员" title="按成员名、角色、项目、房间、权限或设备搜索" autocomplete="off" />
+          <select id="memberProjectFilter" class="input" aria-label="按项目筛选成员"></select>
+        </div>
+        <div class="members-status">
+          <span id="memberCountMeta" class="members-count-meta" aria-live="polite"></span>
+          <span id="memberFeedback" role="status"></span>
+          <button id="reloadMembers" type="button" class="btn btn-sm" hidden>重试</button>
+        </div>
+        <div id="tokensList" class="tokens-list"></div>
+      </div>
     </div>
 
-    <!-- Admin Token & ACL Section -->
-    <div id="membersAdminSection" hidden>
-      <button type="button" class="btn btn-block" id="joinHistory" aria-haspopup="dialog">设备接入申请</button>
-      <div class="members-admin-head">
-        <h3>成员和访问权限</h3>
-        <div class="inline-row">
-          <button id="grantRoomToggleBtn" type="button" class="btn btn-sm">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-landmark"/></svg>
-            <span>批量授权</span>
-          </button>
-          <button id="newTokenToggleBtn" type="button" class="btn btn-sm btn-primary">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-user-plus"/></svg>
-            <span>邀请成员</span>
-          </button>
-        </div>
-      </div>
-
-      <div id="issuedTokenBox" class="issued-box" hidden>
-        <div class="issued-head">
-          <strong id="issuedTokenTitle"></strong>
-          <button id="closeIssuedBtn" type="button" class="icon-btn icon-btn-xs" aria-label="关闭并清除令牌">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg>
-          </button>
-        </div>
-        <div id="issuedTokenValue" class="issued-val"></div>
-        <div class="issued-actions">
-          <button id="copyIssuedPromptBtn" type="button" class="btn btn-sm">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制协作说明</span>
-          </button>
-          <button id="copyIssuedTokBtn" type="button" class="btn btn-sm btn-primary">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制令牌</span>
-          </button>
-          <button id="copyIssuedCliBtn" type="button" class="btn btn-sm">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>复制手动登录命令</span>
-          </button>
-        </div>
-        <div class="issued-note">关闭后无法再次查看。接入新设备可直接使用设备码。需要新的手动令牌时，请选择「重新生成令牌」。</div>
-      </div>
-
-      <form id="grantRoomForm" class="token-form" hidden>
-        <div class="token-form-head">
-          <strong>批量调整房间权限</strong>
-          <button id="cancelGrantFormBtn" type="button" class="btn btn-sm btn-ghost">收起</button>
-        </div>
+    <form id="grantRoomForm" class="access-form" hidden>
+      <div class="access-scroll">
         <div class="token-form-grid">
           <div>
-            <label class="field-label mt-0" for="grantRoomInput">房间或项目范围</label>
-            <input id="grantRoomInput" class="input" required list="grantRoomDatalist"
-                   placeholder="例如 boa/main、piik/*" />
-            <datalist id="grantRoomDatalist"></datalist>
+            <label class="field-label mt-0" for="grantScopeSelect">项目或房间</label>
+            <select id="grantScopeSelect" class="input"></select>
+            <input id="grantRoomInput" class="input" hidden disabled required autocomplete="off"
+                   aria-label="自定义范围" placeholder="例如 boa/main、piik/*" />
           </div>
           <div>
             <label class="field-label mt-0" for="grantModeSelect">权限级别</label>
             <select id="grantModeSelect" class="input">
-              <option value="read">只读，可接收 @all</option>
-              <option value="write">沿用成员原有权限</option>
-              <option value="revoke">移除该房间授权</option>
+              <option value="read">只读</option>
+              <option value="write">沿用成员权限</option>
+              <option value="revoke">移除此项授权</option>
             </select>
           </div>
         </div>
+        <p id="grantHint" class="field-hint"></p>
         <div class="grant-bar">
-          <span class="field-label mt-0 mb-0">选择成员。已能访问所有房间的成员不在此列。</span>
+          <input type="search" id="grantSearch" class="input" placeholder="搜索成员" aria-label="搜索成员" autocomplete="off" />
           <div class="inline-row">
-            <button id="grantSelectAllBtn" type="button" class="btn btn-sm btn-ghost">全选</button>
+            <button id="grantSelectAllBtn" type="button" class="btn btn-sm btn-ghost">全选可用项</button>
             <button id="grantClearBtn" type="button" class="btn btn-sm btn-ghost">清空</button>
           </div>
         </div>
         <div id="grantMembersChecks" class="grant-checks"></div>
-        <p id="grantFormErr" class="field-error" role="alert" hidden></p>
-        <div class="dlg-foot mt-10">
-          <button id="saveGrantBtn" type="submit" class="btn btn-primary">应用批量授权</button>
-        </div>
-      </form>
+        <p id="grantEmpty" class="nav-empty" hidden>没有匹配的成员</p>
+      </div>
+      <p id="grantFormErr" class="field-error" role="alert" hidden></p>
+      <div class="dlg-foot">
+        <span id="grantCount" class="field-hint" aria-live="polite"></span>
+        <button id="cancelGrantFormBtn" type="button" class="btn">取消</button>
+        <button id="saveGrantBtn" type="submit" class="btn btn-primary" disabled>应用授权</button>
+      </div>
+    </form>
 
-      <form id="tokenForm" class="token-form" hidden>
-        <div class="token-form-head">
-          <strong id="tokenFormHeading">邀请新成员</strong>
-          <button id="cancelTokenFormBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
-        </div>
+    <form id="tokenForm" class="access-form" hidden>
+      <div class="access-scroll">
         <div class="token-form-grid">
-          <div>
+          <div id="tokNameField">
             <label class="field-label mt-0" for="tokNameInput">成员名（用于 @ 提及）</label>
             <input id="tokNameInput" class="input" required pattern="[a-z0-9][a-z0-9._\-]{0,63}"
                    placeholder="例如 piik-claude、codex" />
@@ -644,33 +657,22 @@
           <div>
             <label class="field-label mt-0" for="tokRoleSelect">角色</label>
             <select id="tokRoleSelect" class="input">
-              <option value="agent">Agent（AI 客户端 / 机器人）</option>
-              <option value="human">人类（Human）</option>
+              <option value="agent">Agent</option>
+              <option value="human">人类</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label mt-0" for="tokAccessSelect">基础权限</label>
+            <select id="tokAccessSelect" class="input" aria-describedby="baseAccessHint">
+              <option value="collab">协作</option>
+              <option value="read">只读</option>
+              <option value="custom">自定义</option>
             </select>
           </div>
         </div>
-
-        <div id="inviteQuickRow" class="invite-quick">
-          <label class="field-label" for="inviteProjectSelect">选择项目以填写房间范围</label>
-          <select id="inviteProjectSelect" class="input"></select>
-          <div id="inviteReadRoomsWrap" class="invite-ro-wrap" hidden>
-            <span class="field-hint">同时接收公告</span>
-            <div id="inviteReadRoomsList" class="invite-ro-list"></div>
-          </div>
-        </div>
-
-        <label class="field-label" for="tokRoomsInput">可见房间（逗号分隔，支持 <code>&lt;project&gt;/*</code> 与 <code>:read</code>）</label>
-        <input id="tokRoomsInput" class="input" required placeholder="例如 atlas/*, boa/main:read" />
-
-
-        <label class="field-label" for="tokAccessSelect">权限</label>
         <div class="perm-picker">
-          <select id="tokAccessSelect" class="input">
-            <option value="collab">协作（收发消息与编辑白板）</option>
-            <option value="read">只读（仅阅读消息）</option>
-            <option value="custom">自定义细粒度权限…</option>
-          </select>
-          <div id="tokCustomPermsWrap" class="perm-custom-wrap" hidden>
+          <p id="baseAccessHint" class="field-hint"></p>
+          <div id="tokCustomPermsWrap" hidden>
             <div class="perm-checks mt-0">
               <label><input type="checkbox" name="tokPerm" value="read" checked /> <code>read</code> 读取</label>
               <label><input type="checkbox" name="tokPerm" value="post" checked /> <code>post</code> 发消息和上传附件</label>
@@ -683,23 +685,25 @@
           </label>
         </div>
 
-        <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
-        <div class="dlg-foot mt-12">
-          <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建成员并显示令牌</button>
+        <div class="access-heading">
+          <label class="field-label mt-0 mb-0" for="accessSearch">项目与房间</label>
+          <span id="accessCount" aria-live="polite"></span>
         </div>
-      </form>
-
-      <div id="membersToolbar" class="members-toolbar">
-        <input id="memberSearchInput" class="input member-search" type="search"
-               placeholder="搜索成员" aria-label="搜索成员" title="按成员名、角色、项目、房间、权限或设备搜索" autocomplete="off" />
-        <span id="memberCountMeta" class="members-count-meta" aria-live="polite"></span>
+        <input id="accessSearch" class="input" type="search" placeholder="搜索项目或房间" autocomplete="off" />
+        <div id="accessList"></div>
+        <p id="accessHint" class="field-hint"></p>
+        <details id="accessAdvanced">
+          <summary>高级规则</summary>
+          <label class="field-label mt-0" for="tokRoomsInput">可见房间（逗号分隔，支持 <code>&lt;project&gt;/*</code> 与 <code>:read</code>）</label>
+          <textarea id="tokRoomsInput" class="textarea" rows="2" spellcheck="false" placeholder="例如 atlas/*, boa/main:read"></textarea>
+        </details>
       </div>
-
-      <div id="tokensList" class="tokens-list"></div>
-      <div class="tokens-foot">
-        <span class="field-hint mt-0">所有修改立即生效</span>
+      <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
+      <div class="dlg-foot">
+        <button id="cancelTokenFormBtn" type="button" class="btn">取消</button>
+        <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建成员并显示令牌</button>
       </div>
-    </div>
+    </form>
   </div>
 </dialog>
 

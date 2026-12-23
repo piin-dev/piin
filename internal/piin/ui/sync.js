@@ -12,7 +12,7 @@ import { ingestLiveMessage, patchMessageNode, removeMessageNode, renderTimelineF
 import { renderOverview } from './overview.js';
 import { renderRoomPanel, showBoardConflict } from './panel.js';
 import { renderNav } from './nav.js';
-import { syncComposerAccess } from './composer.js';
+import { restoreRoomDraft, syncComposerAccess } from './composer.js';
 import { confirmSend } from './outbox.js';
 import { acknowledgeRead, isFreshMention, observeMentions, readTarget, resetUnread, syncUnread } from './unread.js';
 
@@ -30,20 +30,53 @@ export function setConnUI(live) {
   $('offlineBanner').hidden = live;
 }
 
-export async function refreshRooms() {
+export async function refreshRooms(force = false) {
   const account = state.me;
-  if (!account || roomsInFlight === account) return;
-  roomsInFlight = account;
+  if (!account || (!force && roomsInFlight?.account === account)) return;
+  const request = {account};
+  roomsInFlight = request;
+  const seq = state.navSeq;
   try {
     const data = await api('/api/rooms?include_archived=1&include=open_questions');
-    if (account !== state.me) return;
+    if (account !== state.me || request !== roomsInFlight) return;
+    if (data.my_rooms) account.rooms = data.my_rooms;
+    if (data.my_perms && (data.me_role !== account.role || data.my_perms.join() !== account.perms.join())) {
+      account.role = data.me_role;
+      account.perms = data.my_perms;
+      hooks.renderAccount(account);
+      invalidate('panel');
+    }
     setRoomsData(data.rooms || [], data.open_questions || []);
+    if (state.currentRoom && seq === state.navSeq && !state.rooms.some(r => r.name === state.currentRoom)) {
+      leaveRemovedRoom(state.currentRoom);
+      return;
+    }
     if (state.view === 'overview') {
       await refreshOverview();
     }
   } finally {
-    if (roomsInFlight === account) roomsInFlight = null;
+    if (roomsInFlight === request) roomsInFlight = null;
   }
+}
+
+function leaveRemovedRoom(room) {
+  removeRoomFromState(room);
+  if (room !== state.currentRoom) return;
+  resetUnread();
+  ++state.navSeq;
+  state.currentRoom = state.roomDetail = state.overview = null;
+  state.messages = [];
+  state.roomMembers = [];
+  state.askMessages = null;
+  state.roomCanPost = state.roomCanBoard = state.boardEditing = state.boardDirty = false;
+  state.editingMsgId = 0;
+  state.editingDraftText = '';
+  restoreRoomDraft(null);
+  $('timelineCol').replaceChildren();
+  $('boardReadView').replaceChildren();
+  $('overviewView').replaceChildren();
+  if (state.rooms.length) hooks.selectRoom(state.rooms[0].name, {replace:true});
+  else hooks.selectOverview({replace:true});
 }
 
 export async function refreshOverview() {
@@ -156,8 +189,8 @@ export function startSSE() {
         setConnUI(true);
         backoff = 1200;
         markRoomSnapshotsStale();
-        refreshRooms().catch(() => {});
-        if (state.view === 'room' && state.currentRoom) catchUpOpenRoom(false).catch(() => {});
+        // On reconnect an ACL update may have removed the open room.
+        refreshRooms(true).then(() => catchUpOpenRoom(false)).catch(() => {});
 
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -188,6 +221,9 @@ export function startSSE() {
       } catch (err) {
         if (ctrl.signal.aborted) return;
       }
+      // The server closes this stream on a grant change. Recheck access
+      // before acknowledging the previous room on the next catch-up.
+      clearTimeout(state.markReadTimer);
       setConnUI(false);
       await new Promise(r => setTimeout(r, backoff));
       backoff = Math.min(backoff * 1.7, 15000);
@@ -267,18 +303,7 @@ function handleSSEChunk(chunk) {
   }
 
   if (ev.type === 'room_deleted' && ev.room) {
-    const wasCurrent = state.view === 'room' && ev.room === state.currentRoom;
-    removeRoomFromState(ev.room);
-    if (wasCurrent) {
-      resetUnread();
-      state.currentRoom = null;
-      state.roomDetail = null;
-      state.messages = [];
-      state.boardEditing = false;
-      state.boardDirty = false;
-      if (state.rooms.length > 0) hooks.selectRoom?.(state.rooms[0].name);
-      else hooks.selectOverview?.();
-    }
+    leaveRemovedRoom(ev.room);
     return;
   }
 

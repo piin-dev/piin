@@ -3,14 +3,17 @@ import { english } from './language.js';
 // and Server Update check / 1-click self-update.
 
 import {
-  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME, state, caps, splitRoom,
+  $, TOKEN_KEY, DEFAULT_LOBBY_ROOM, DEFAULT_PROJECT_SLUG, state, caps, splitRoom,
   buildCliCommand, buildJoinPrompt, api, toast
 } from './state.js';
 import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
 import { confirmDialog } from './dialogs.js';
+import { activeProjects } from './nav.js';
+import { basePermissions, grantTarget, projectChoices, roomRules, startAccess, startGrant, wireAccess } from './access.js';
 
 let hooks = {};
 let memberSession = 0;
+let memberLoad = 0;
 const collapsedMemberGroups = new Set();
 
 function classifyPerms(perms) {
@@ -48,25 +51,17 @@ function formatPermSummary(perms) {
 function syncAccessUI(mode) {
   // Presets are applied on save. Keep the current custom selection across mode changes.
   $('tokCustomPermsWrap').hidden = mode !== 'custom';
-}
-
-function buildProjectLabelMap() {
-  const map = new Map([[DEFAULT_PROJECT_SLUG, DEFAULT_PROJECT_NAME]]);
-  for (const r of (state.rooms || [])) {
-    const sp = splitRoom(r.name);
-    if (!sp) continue;
-    const label = (r.project || '').trim();
-    if (label && (r.name.endsWith('/main') || !map.has(sp.project))) {
-      map.set(sp.project, label);
-    }
-  }
-  return map;
+  const hint = $('baseAccessHint');
+  hint.hidden = mode === 'custom';
+  hint.textContent = mode === 'custom' ? '' : mode === 'read'
+    ? (english ? 'All selected rooms are read-only.' : '基础权限为只读时，所有已选房间都只能阅读。')
+    : (english ? 'Collaborators can post, upload files and edit boards.' : '协作成员可以发消息、上传附件和编辑白板。');
 }
 
 function memberGroupInfo(member, projectLabels) {
   const rooms = member.rooms || [];
   if (rooms.some(r => r === '*' || r === '*:read')) {
-    return { key: '__global__', label: english ? 'Workspace (*)' : '全局（*）', rank: 0 };
+    return { key: '__global__', label: english ? 'Workspace' : '全局', rank: 0 };
   }
   const writable = new Set();
   const readOnly = new Set();
@@ -214,7 +209,8 @@ export function renderTokensList() {
   }
   const expanded = new Set([...el.querySelectorAll('details[data-devices][open]')].map(d => d.dataset.devices));
   const query = ($('memberSearchInput')?.value || '').trim().toLowerCase();
-  const projectLabels = buildProjectLabelMap();
+  const selectedProject = $('memberProjectFilter').value;
+  const projectLabels = new Map(activeProjects().map(p => [p.slug, p.label]));
   const myName = state.me?.name || '';
 
   const enriched = list.map(t => {
@@ -225,6 +221,7 @@ export function renderTokensList() {
       t.role || '',
       t.role === 'human' ? '人类' : '',
       group.label,
+      ...(t.rooms || []).map(r => projectLabels.get(splitRoom(r)?.project)),
       ...(t.rooms || []),
       ...(t.perms || []),
       perm.text,
@@ -233,9 +230,11 @@ export function renderTokensList() {
     return { member: t, group, perm, haystack };
   });
 
-  const filtered = query ? enriched.filter(x => x.haystack.includes(query)) : enriched;
+  const filtered = enriched.filter(({member, haystack}) =>
+    haystack.includes(query) && (!selectedProject ||
+      member.accessible_rooms?.some(name => splitRoom(name)?.project === selectedProject)));
   if (metaEl) {
-    metaEl.textContent = query
+    metaEl.textContent = query || selectedProject
       ? (english ? `${filtered.length} of ${list.length}` : `${filtered.length} / ${list.length} 名成员`)
       : (english ? `${list.length} members` : `共 ${list.length} 名成员`);
   }
@@ -260,11 +259,12 @@ export function renderTokensList() {
     const issueLabel = t.has_primary_token === false ? (english ? 'Generate token' : '生成令牌') : (english ? 'Regenerate token' : '重新生成令牌');
     const roleLabel = t.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
     const roomsHTML = (t.rooms || []).map(r => {
-      if (r.endsWith(':read')) {
-        const base = r.slice(0, -5);
-        return `<span class="token-tag token-tag-ro">${esc(base)}<em>${english ? 'Read only' : '只读'}</em></span>`;
-      }
-      return `<span class="token-tag">${esc(r)}</span>`;
+      const base = r.replace(/:read$/, '');
+      const project = base.endsWith('/*') && splitRoom(base)?.project;
+      const label = base === '*' ? (english ? 'All projects' : '所有项目')
+        : project ? (projectLabels.get(project) || project) : base;
+      const ro = r.endsWith(':read');
+      return `<span class="token-tag${ro ? ' token-tag-ro' : ''}" title="${esc(r)}">${esc(label)}${ro ? `<em>${english ? 'Read only' : '只读'}</em>` : ''}</span>`;
     }).join('');
     return `
       <div class="token-row">
@@ -302,7 +302,7 @@ export function renderTokensList() {
 
   el.innerHTML = sortedGroups.map(g => {
     g.items.sort((a, b) => (rankMember(a) - rankMember(b)) || a.member.name.localeCompare(b.member.name));
-    const isOpen = query ? true : !collapsedMemberGroups.has(g.key);
+    const isOpen = Boolean(query || selectedProject) || !collapsedMemberGroups.has(g.key);
     return `
       <details class="member-group" data-member-group="${esc(g.key)}" ${isOpen ? 'open' : ''}>
         <summary class="member-group-head">
@@ -339,96 +339,77 @@ function renderIssuedTokenBox() {
   box.scrollIntoView({block:'nearest'});
 }
 
-export function renderGrantMembersList() {
-  const wrap = $('grantMembersChecks');
-  const dl = $('grantRoomDatalist');
-  if (dl) {
-    const opts = new Set((state.rooms || []).map(r => r.name));
-    opts.add(DEFAULT_LOBBY_ROOM);
-    dl.innerHTML = Array.from(opts).map(n => `<option value="${esc(n)}"></option>`).join('');
-  }
-  if (!wrap) return;
-  const targetRoom = ($('grantRoomInput')?.value || '').trim().toLowerCase();
-  const prevChecked = new Set(Array.from(wrap.querySelectorAll('input[name="grantPrincipal"]:checked')).map(c => c.value));
-  const list = (state.adminTokens || []).filter(t => !(t.rooms || []).includes('*'));
-  if (list.length === 0) {
-    wrap.innerHTML = `<div class="grant-empty">${english ? 'Every member already has global <code>*</code> access; no per-room grant needed.' : '当前所有成员均拥有全局 <code>*</code> 权限，无需按房批量授权。'}</div>`;
-    return;
-  }
-  const describeCur = (rooms) => {
-    if (!targetRoom) return '';
-    if (rooms.includes(`${targetRoom}:read`)) return english ? 'Read' : '只读';
-    if (rooms.includes(targetRoom)) return english ? 'Write' : '读写';
-    return '';
-  };
-  wrap.innerHTML = list.map(t => {
-    const cur = describeCur(t.rooms || []);
-    const checked = prevChecked.has(t.name) ? 'checked' : '';
-    return `
-      <label class="grant-member-chip">
-        <span class="grant-member-left">
-          <input type="checkbox" name="grantPrincipal" value="${esc(t.name)}" ${checked} />
-          <span class="grant-member-name" title="${esc(t.name)}">${esc(t.name)}</span>
-        </span>
-        ${cur ? `<span class="grant-member-cur">${esc(cur)}</span>` : ''}
-      </label>
-    `;
-  }).join('');
+let returnTo;
+function showAccessForm(form, title) {
+  returnTo = document.activeElement;
+  $('memberFeedback').textContent = '';
+  $('membersHome').hidden = true;
+  $('membersTitle').textContent = title;
+  form.hidden = false;
+  saving(form, false);
+  form.querySelector('.access-scroll').scrollTop = 0;
+  form.querySelector('.field-error').hidden = true;
 }
 
-function renderInviteBroadcastRooms() {
-  const wrap = $('inviteReadRoomsWrap');
-  if (!wrap) return;
-  const hasLobby = (state.rooms || []).some(r => r.name === DEFAULT_LOBBY_ROOM && !r.archived_at);
-  if (!hasLobby) {
-    wrap.hidden = true;
-    return;
-  }
-  wrap.hidden = false;
-  $('inviteReadRoomsList').innerHTML = `
-    <label class="invite-ro-chip"><input type="checkbox" name="inviteRoRoom" value="${esc(DEFAULT_LOBBY_ROOM)}" checked /> <span>${esc(DEFAULT_LOBBY_ROOM)}:read</span></label>
-  `;
+function saving(form, busy) {
+  form.inert = busy;
+  form.setAttribute('aria-busy', String(busy));
+  const save = form.querySelector('[type="submit"]');
+  if (busy) save.insertAdjacentHTML('afterbegin', icon('spinner', 'spin'));
+  else save.querySelector('svg')?.remove();
 }
 
-function applyInviteProjectChoice() {
-  const sel = $('inviteProjectSelect');
-  if (!sel) return;
-  const v = sel.value;
-  $('inviteReadRoomsWrap').hidden = !v || v === '*' || v === 'boa' || !$('inviteReadRoomsList').childElementCount;
-  if (!v) return;
-  const base = v === '*' ? ['*'] : [`${v}/*`];
-  const extraRead = Array.from(document.querySelectorAll('input[name="inviteRoRoom"]:checked'))
-    .map(cb => `${cb.value}:read`)
-    .filter(x => !base.includes('*') && !base.includes(x) && !(v && x.startsWith(`${v}/`)));
-  $('tokRoomsInput').value = [...base, ...extraRead].join(', ');
+function accessError(err) {
+  if (english) return err.message;
+  if (err.message.includes('at least one admin principal')) return '至少保留一名可以管理工作区的管理员。';
+  if (err.message.includes('no remaining rooms')) return '不能移除成员的最后一项授权。请先给该成员选择其他房间。';
+  if (err.message.includes('already exists')) return '成员名已存在，请换一个名字或编辑已有成员。';
+  if (err.message.includes('invalid room')) return '请检查项目名、房间名和只读后缀。';
+  if (!err.status) return '保存失败，请检查网络连接后重试。';
+  return err.message;
 }
 
-export function openTokenForm(existing = null) {
-  state.tokenEditName = existing ? existing.name : null;
-  $('grantRoomForm').hidden = true;
-  $('tokenForm').hidden = false;
-  $('tokenFormErr').hidden = true;
-  $('tokenFormHeading').textContent = existing ? `${english ? 'Access' : '编辑成员权限'} · ${existing.name}` : (english ? 'Invite a member' : '邀请新成员');
-  $('saveTokenBtn').textContent = existing ? (english ? 'Save' : '保存权限修改') : (english ? 'Create and show token' : '创建成员并显示令牌');
-  $('tokNameInput').value = existing ? existing.name : '';
-  $('tokNameInput').disabled = Boolean(existing);
-  $('tokRoleSelect').value = existing ? existing.role : 'agent';
-  $('tokRoomsInput').value = existing ? (existing.rooms || ['*']).join(', ') : '';
-  const pickerRow = $('inviteQuickRow');
-  if (pickerRow) pickerRow.hidden = Boolean(existing);
-  if (!existing) {
-    renderInviteBroadcastRooms();
-    $('inviteProjectSelect').value = splitRoom(state.currentRoom)?.project || '';
-    applyInviteProjectChoice();
+async function refreshAccess(selfChanged) {
+  const session = memberSession;
+  if (selfChanged) {
+    try {
+      await hooks.refreshRooms(true);
+    } catch {
+      if (session !== memberSession) return;
+      $('memberFeedback').textContent = english ? 'Saved. Sync to refresh your access.' : '已保存，请同步以刷新自己的权限。';
+      return;
+    }
   }
-  const permInfo = classifyPerms(existing ? (existing.perms || []) : ['read', 'post', 'board']);
-  $('tokAccessSelect').value = permInfo.mode;
-  $('tokAdminCheck').checked = permInfo.isAdmin;
-  document.querySelectorAll('input[name="tokPerm"]').forEach(cb => {
-    cb.checked = permInfo.set.has(cb.value);
-  });
-  syncAccessUI(permInfo.mode);
-  (existing ? $('tokRoomsInput') : $('tokNameInput')).focus();
+  if (session === memberSession && state.currentRoom) hooks.catchUpOpenRoom?.(false);
+}
+
+function closeAccessForm() {
+  $('membersTitle').textContent = english ? 'Members & setup' : '成员与接入';
+  $('tokenForm').hidden = $('grantRoomForm').hidden = true;
+  $('membersHome').hidden = false;
+  state.tokenEditName = null;
+  if ($('membersDlg').open) {
+    (returnTo?.isConnected ? returnTo : $('memberSearchInput')).focus({preventScroll:true});
+  }
+  returnTo = null;
+}
+
+function openTokenForm(existing = null) {
+  if (!caps().admin) return;
+  state.tokenEditName = existing?.name || null;
+  showAccessForm($('tokenForm'), existing ? (english ? 'Edit access' : '编辑权限') + ' · @' + existing.name
+    : (english ? 'Invite a member' : '邀请新成员'));
+  $('saveTokenBtn').textContent = existing ? (english ? 'Save' : '保存权限') : (english ? 'Create and show token' : '创建并显示令牌');
+  $('tokNameInput').value = existing?.name || '';
+  $('tokNameField').hidden = $('tokNameInput').disabled = !!existing;
+  $('tokRoleSelect').value = existing?.role || 'agent';
+  const info = classifyPerms(existing ? existing.perms : ['read','post','board']);
+  $('tokAccessSelect').value = info.mode;
+  $('tokAdminCheck').checked = info.isAdmin;
+  document.querySelectorAll('input[name="tokPerm"]').forEach(cb => { cb.checked = info.set.has(cb.value); });
+  syncAccessUI(info.mode);
+  startAccess(existing);
+  (existing ? $('tokRoleSelect') : $('tokNameInput')).focus({preventScroll:true});
 }
 
 export async function openMembersDialog(startCreate = false) {
@@ -440,17 +421,18 @@ export async function openMembersDialog(startCreate = false) {
   $('tsCmd').textContent = `tailscale serve --bg ${location.port || '8765'}`;
 
   const isAdmin = caps().admin;
+  const session = ++memberSession;
+  closeAccessForm();
+  $('connectHelp').open = !isAdmin;
   $('membersAdminSection').hidden = !isAdmin;
   if (isAdmin) {
-    memberSession++;
     clearIssuedToken();
-    $('tokenForm').hidden = true;
-    $('grantRoomForm').hidden = true;
+    $('memberFeedback').textContent = '';
   }
   if (!$('membersDlg').open) $('membersDlg').showModal();
   if (isAdmin) {
     await loadAdminTokens();
-    if (startCreate) openTokenForm(null);
+    if (startCreate && session === memberSession && $('membersDlg').open) openTokenForm();
   }
 }
 
@@ -461,14 +443,28 @@ export async function fetchAdminTokens() {
 
 export async function loadAdminTokens() {
   const session = memberSession;
+  const load = ++memberLoad;
+  const current = () => session === memberSession && load === memberLoad && $('membersDlg').open;
+  const retry = $('reloadMembers');
+  retry.hidden = true;
+  $('grantRoomToggleBtn').disabled = true;
+  $('tokensList').inert = true;
+  if (!state.adminTokens.length) $('memberCountMeta').textContent = english ? 'Loading members…' : '正在加载成员…';
   try {
     const members = await fetchAdminTokens();
-    if (session !== memberSession || !$('membersDlg').open) return;
+    if (!current()) return;
     state.adminTokens = members;
+    projectChoices();
     renderTokensList();
-    renderGrantMembersList();
+    $('tokensList').inert = false;
+    $('grantRoomToggleBtn').disabled = !members.length;
   } catch (err) {
-    toast(english ? `Failed to load members: ${err.message}` : `加载成员列表失败：${err.message}`);
+    if (!current()) return;
+    state.adminTokens = [];
+    $('tokensList').replaceChildren();
+    $('membersToolbar').hidden = true;
+    $('memberCountMeta').textContent = english ? 'Could not refresh members.' : '成员列表刷新失败。';
+    retry.hidden = false;
   }
 }
 
@@ -550,6 +546,7 @@ async function applySelfUpdate() {
 function wireAdmin() {
   $('membersDlg').addEventListener('close', () => {
     memberSession++;
+    closeAccessForm();
     clearIssuedToken();
     state.adminTokens = [];
     collapsedMemberGroups.clear();
@@ -557,12 +554,20 @@ function wireAdmin() {
     if ($('memberCountMeta')) $('memberCountMeta').textContent = '';
     $('tokensList').replaceChildren();
     $('grantMembersChecks').replaceChildren();
+    $('accessList').replaceChildren();
+    $('memberProjectFilter').replaceChildren();
+    $('grantScopeSelect').replaceChildren();
+    $('memberFeedback').textContent = '';
+    $('tokenForm').reset();
+    $('grantRoomForm').reset();
+    $('accessCount').textContent = $('accessHint').textContent = '';
+    $('grantFormErr').textContent = $('tokenFormErr').textContent = '';
   });
   $('memberSearchInput')?.addEventListener('input', renderTokensList);
   $('tokensList')?.addEventListener('toggle', (e) => {
     const groupEl = e.target;
     if (!(groupEl instanceof HTMLDetailsElement) || !groupEl.dataset.memberGroup) return;
-    if (($('memberSearchInput')?.value || '').trim()) return;
+    if ($('memberSearchInput').value.trim() || $('memberProjectFilter').value) return;
     if (groupEl.open) collapsedMemberGroups.delete(groupEl.dataset.memberGroup);
     else collapsedMemberGroups.add(groupEl.dataset.memberGroup);
   }, true);
@@ -580,124 +585,111 @@ function wireAdmin() {
     toast(ok ? (english ? 'Run the copied command on the new device.' : '已复制命令，请在新设备上运行。') : (english ? 'Copy failed' : '复制失败，请手动复制'));
   });
 
-  $('newTokenToggleBtn').addEventListener('click', () => openTokenForm(null));
+  wireAccess();
+  $('memberProjectFilter').addEventListener('change', renderTokensList);
+  $('reloadMembers').onclick = loadAdminTokens;
+  $('newTokenToggleBtn').addEventListener('click', () => openTokenForm());
   $('grantRoomToggleBtn').addEventListener('click', () => {
-    $('tokenForm').hidden = true;
-    const form = $('grantRoomForm');
-    form.hidden = !form.hidden;
-    $('grantFormErr').hidden = true;
-    if (!form.hidden) {
-      if (!$('grantRoomInput').value) $('grantRoomInput').value = state.currentRoom || DEFAULT_LOBBY_ROOM;
-      renderGrantMembersList();
-      $('grantRoomInput').focus();
-    }
+    if (!caps().admin) return;
+    showAccessForm($('grantRoomForm'), english ? 'Bulk access' : '批量授权');
+    startGrant();
+    $('grantScopeSelect').focus({preventScroll:true});
   });
-  $('cancelGrantFormBtn').addEventListener('click', () => { $('grantRoomForm').hidden = true; });
-  $('grantRoomInput').addEventListener('input', renderGrantMembersList);
-  $('grantSelectAllBtn')?.addEventListener('click', () => {
-    $('grantMembersChecks').querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; });
-  });
-  $('grantClearBtn').addEventListener('click', () => {
-    $('grantMembersChecks').querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
-  });
-
-  $('inviteProjectSelect')?.addEventListener('change', applyInviteProjectChoice);
-  $('inviteReadRoomsList')?.addEventListener('change', applyInviteProjectChoice);
-
-  $('grantRoomForm').addEventListener('submit', async (e) => {
+  $('membersDlg').addEventListener('cancel', e => {
+    if (!$('membersHome').hidden) return;
     e.preventDefault();
+    if (!$('membersDlg').querySelector('.access-form:not([hidden])[inert]')) closeAccessForm();
+  });
+  $('cancelGrantFormBtn').onclick = $('cancelTokenFormBtn').onclick = closeAccessForm;
+  $('closeIssuedBtn').addEventListener('click', clearIssuedToken);
+
+  $('grantRoomForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const room = grantTarget(), mode = $('grantModeSelect').value;
+    const principals = [...form.querySelectorAll('[name="grantPrincipal"]:enabled:checked')].map(cb => cb.value);
+    if (form.inert || !principals.length || !room) return;
+    const session = memberSession;
+    if (mode === 'revoke') {
+      const ok = await confirmDialog({
+        title: english ? 'Remove this grant?' : '移除此项授权？',
+        body: room + ' · ' + principals.map(name => '@' + name).join(', '),
+        confirmText: english ? 'Remove' : '移除授权', danger:true
+      });
+      if (!ok || session !== memberSession || form.hidden) return;
+    }
     const errEl = $('grantFormErr');
     errEl.hidden = true;
-    const room = $('grantRoomInput').value.trim().toLowerCase();
-    const mode = $('grantModeSelect').value;
-    const principals = Array.from($('grantMembersChecks').querySelectorAll('input[name="grantPrincipal"]:checked')).map(cb => cb.value);
-    if (principals.length === 0) {
-      errEl.textContent = english ? 'Select at least one member.' : '请至少勾选一个成员';
-      errEl.hidden = false;
-      return;
-    }
-    const btn = $('saveGrantBtn');
-    btn.disabled = true;
+    saving(form, true);
     try {
-      const res = await api('/api/admin/tokens/grant-room', { method: 'POST', json: { room, mode, principals } });
-      state.adminTokens = res.tokens || state.adminTokens;
+      const res = await api('/api/admin/tokens/grant-room', {method:'POST', json:{room, mode, principals}});
+      if (session !== memberSession || !$('membersDlg').open) return;
+      state.adminTokens = res.tokens;
       renderTokensList();
-      renderGrantMembersList();
-      if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
-      const modeText = english
-        ? (mode === 'read' ? 'read only' : (mode === 'write' ? 'read/write' : 'removed'))
-        : (mode === 'read' ? '只读' : (mode === 'write' ? '读写' : '移除'));
-      toast(english ? `Updated ${room} (${modeText}) for ${res.updated} member(s)` : `已为 ${res.updated} 个成员应用 ${room}（${modeText}）授权`);
+      closeAccessForm();
+      $('memberFeedback').textContent = english ? `Updated ${res.updated} member${res.updated === 1 ? '' : 's'}` : `已更新 ${res.updated} 位成员`;
+      await refreshAccess(principals.includes(state.me.name));
     } catch (err) {
-      errEl.textContent = err.message;
+      if (session !== memberSession) return;
+      errEl.textContent = accessError(err);
       errEl.hidden = false;
     } finally {
-      btn.disabled = false;
+      if (session === memberSession) saving(form, false);
     }
   });
 
-  $('cancelTokenFormBtn').addEventListener('click', () => {
-    $('tokenForm').hidden = true;
-    state.tokenEditName = null;
-  });
-  $('closeIssuedBtn').addEventListener('click', clearIssuedToken);
-  $('tokRoomsInput').addEventListener('input', () => {
-    $('inviteProjectSelect').value = '';
-    $('inviteReadRoomsWrap').hidden = true;
-  });
-
-  $('tokenForm').addEventListener('submit', async (e) => {
+  $('tokenForm').addEventListener('submit', async e => {
     e.preventDefault();
+    const form = e.currentTarget;
+    if (form.inert) return;
     const errEl = $('tokenFormErr');
     errEl.hidden = true;
     const name = $('tokNameInput').value.trim().toLowerCase();
     const role = $('tokRoleSelect').value;
-    const rooms = $('tokRoomsInput').value.split(',').map(s => s.trim()).filter(Boolean);
-    const accessMode = $('tokAccessSelect').value;
-    const basePerms = accessMode === 'collab'
-      ? ['read', 'post', 'board']
-      : accessMode === 'read'
-        ? ['read']
-        : Array.from(document.querySelectorAll('input[name="tokPerm"]:checked')).map(cb => cb.value);
-    const perms = $('tokAdminCheck').checked ? [...basePerms, 'admin'] : basePerms;
-    if (rooms.length === 0) {
-      errEl.textContent = english ? 'Rooms cannot be empty (e.g. * or atlas/*).' : '可见房间不能为空（例如 * 或 piik/*）';
-      errEl.hidden = false;
-      return;
-    }
-    if (perms.length === 0) {
-      errEl.textContent = english ? 'Select at least one permission.' : '请至少勾选一项权限';
+    const rooms = roomRules();
+    const perms = basePermissions();
+    if ($('tokAdminCheck').checked) perms.push('admin');
+    if (rooms.length === 0 || perms.length === 0) {
+      errEl.textContent = !rooms.length
+        ? (english ? 'Choose at least one project or room.' : '请至少选择一个项目或房间。')
+        : (english ? 'Select at least one permission.' : '请至少勾选一项权限。');
       errEl.hidden = false;
       return;
     }
     const session = memberSession;
-    const btn = $('saveTokenBtn');
-    btn.disabled = true;
+    const edit = state.tokenEditName;
+    saving(form, true);
     try {
-      if (state.tokenEditName) {
-        await api(`/api/admin/tokens/${encodeURIComponent(state.tokenEditName)}`, {
-          method: 'PATCH',
-          json: { role, rooms, perms }
-        });
-        toast(english ? `Updated access for @${state.tokenEditName}` : `已更新 ${state.tokenEditName} 的权限`);
-      } else {
-        const res = await api('/api/admin/tokens', {
-          method: 'POST',
-          json: { name, role, rooms, perms }
-        });
+      if (edit) {
+        const previous = state.adminTokens.find(t => t.name === edit);
+        const changes = {};
+        if (role !== previous.role) changes.role = role;
+        if (rooms.join() !== previous.rooms.join()) changes.rooms = rooms;
+        if (perms.length !== previous.perms.length || perms.some(p => !previous.perms.includes(p))) changes.perms = perms;
+        if (!Object.keys(changes).length) {
+          closeAccessForm();
+          return;
+        }
+        await api(`/api/admin/tokens/${encodeURIComponent(edit)}`, {method:'PATCH', json:changes});
         if (session !== memberSession || !$('membersDlg').open) return;
+        closeAccessForm();
+        $('memberFeedback').textContent = english ? `Saved @${edit}` : `已保存 @${edit}`;
+      } else {
+        const res = await api('/api/admin/tokens', {method:'POST', json:{name, role, rooms, perms}});
+        if (session !== memberSession || !$('membersDlg').open) return;
+        closeAccessForm();
         state.issuedToken = res;
         renderIssuedTokenBox();
       }
-      $('tokenForm').hidden = true;
-      state.tokenEditName = null;
+      await refreshAccess(edit === state.me.name);
+      if (session !== memberSession || !$('membersDlg').open || !caps().admin) return;
       await loadAdminTokens();
-      if (state.currentRoom) hooks.catchUpOpenRoom?.(false);
     } catch (err) {
-      errEl.textContent = err.message;
+      if (session !== memberSession) return;
+      errEl.textContent = accessError(err);
       errEl.hidden = false;
     } finally {
-      btn.disabled = false;
+      if (session === memberSession) saving(form, false);
     }
   });
 
