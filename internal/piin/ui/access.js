@@ -48,6 +48,31 @@ function baseLabel(perms) {
   return readOnly;
 }
 
+export const memberQuery = value => value.trim().replace(/^[@＠]/, '').toLowerCase();
+
+// A grant and its effect are different. Use the same projection for the
+// member list, the draft and the batch preview, including partial base perms.
+function level(rules, room, perms) {
+  if (!perms.includes('read')) return '';
+  const own = direct(rules, room), parent = inherited(rules, room);
+  if (own === 'write' || parent === 'write') return baseLabel(perms);
+  return own || parent ? readOnly : '';
+}
+
+export function projectAccess(rooms, rules, perms) {
+  if (rules.some(customGlob)) return text('含高级规则', 'Custom rules apply');
+  const levels = rooms.map(room => level(rules, room, perms)).filter(Boolean);
+  const total = rooms.length, count = levels.length;
+  if (!count) return none;
+  const read = levels.filter(l => l === readOnly).length;
+  const coverage = count === total ? text(`${total} 个房间`, `${total} room${total === 1 ? '' : 's'}`)
+    : text(`${count} / ${total} 个房间`, `${count} of ${total} rooms`);
+  if (!read || read === count) return `${coverage} · ${levels[0]}`;
+  const label = baseLabel(perms);
+  const mixed = text(`${label} ${count - read} 间 · 只读 ${read} 间`, `${label} in ${count - read} · Read only in ${read}`);
+  return count === total ? mixed : `${coverage} · ${mixed}`;
+}
+
 export function basePermissions() {
   const mode = $('tokAccessSelect').value;
   if (mode === 'collab') return ['read','post','board'];
@@ -71,7 +96,7 @@ export function startAccess(existing) {
   if (slug && slug !== DEFAULT_PROJECT_SLUG && state.rooms.some(r => r.name === DEFAULT_LOBBY_ROOM && !r.archived_at)) {
     defaults.push(DEFAULT_LOBBY_ROOM + ':read');
   }
-  $('tokRoomsInput').value = (existing ? existing.rooms : defaults).join(', ');
+  $('tokRoomsInput').defaultValue = $('tokRoomsInput').value = (existing ? existing.rooms : defaults).join(', ');
   $('accessSearch').value = '';
   $('accessAdvanced').open = !!existing?.rooms.some(customGlob);
   $('accessList').replaceChildren();
@@ -87,9 +112,14 @@ function renderAccess() {
   const permissions = basePermissions();
   const label = baseLabel(permissions);
   const projects = activeProjects();
+  const first = $('memberProjectFilter').value;
+  if (first) {
+    projects.sort((a,b) => Number(b.slug === first) - Number(a.slug === first));
+    if (!list.childElementCount) expanded.add(first);
+  }
   const visible = new Set(['*']);
   let count = 0, total = 0;
-  const control = (scope, title, partial = false) => {
+  const control = (scope, title, partial = false, filtered = false) => {
     const own = direct(rules, scope), parent = inherited(rules, scope);
     const covered = parent === 'write';
     const fallback = parent ? text('继承', 'Inherit')
@@ -97,67 +127,72 @@ function renderAccess() {
       : advanced ? text('未单独设置', 'No rule') : none;
     const choice = (mode, name, disabled = false) =>
       `<option value="${mode}"${mode === own ? ' selected' : ''}${disabled && mode !== own ? ' disabled' : ''}>${name}</option>`;
-    return `<select class="input scope-level" aria-label="${esc(title)}" data-scope="${esc(scope)}" data-mode="${own}"
+    const caption = filtered ? text('整个项目的默认权限', 'Entire project default')
+      : partial ? text('项目默认权限', 'Project default') : '';
+    const select = `<select class="input scope-level" aria-label="${esc(title)}${caption ? ' · ' + caption : ''}" data-scope="${esc(scope)}" data-mode="${own}"
       ${covered && !own ? 'disabled' : ''}>
       ${choice('', fallback)}
-      ${choice('read', readOnly, !!parent)}
+      ${choice('read', covered && own === 'read' ? text('只读（被覆盖）', 'Overridden') : readOnly, !!parent)}
       ${choice('write', label === readOnly ? text('沿用基础', 'Use base') : label, covered)}
     </select>`;
+    return caption ? `<label class="scope-default">${caption}${select}</label>` : select;
   };
   const rows = projects.map(({slug, label: name, rooms}, i) => {
     const scope = slug + '/*';
     visible.add(scope);
-    let selected = 0, explicit = 0;
+    let explicit = 0;
     for (const room of rooms) {
       visible.add(room);
       if (direct(rules, room)) explicit++;
-      if (direct(rules, room) || inherited(rules, room)) selected++;
+      if (level(rules, room, permissions)) count++;
     }
     total += rooms.length;
-    count += selected;
     const match = !query || name.toLowerCase().includes(query) || slug.includes(query);
     const filtered = match ? rooms : rooms.filter(room => room.includes(query));
     if (!filtered.length) return '';
-    const open = expanded.has(slug) || (!!query && !match);
-    const details = explicit
-      ? text(`单独授权 ${explicit} 个房间`, `${explicit} individual grant${explicit > 1 ? 's' : ''}`)
-      : text(`${rooms.length} 个房间`, `${rooms.length} room${rooms.length > 1 ? 's' : ''}`);
-    const hint = target => {
-      const parent = inherited(rules, target);
-      if (!parent) return '';
-      if (parent === 'read' && direct(rules, target) === 'write') return text('上级只读', 'Inherits read access');
-      const access = parent === 'write' ? label : readOnly;
-      return text(`实际权限 · ${access}`, `Effective · ${access}`);
-    };
-    const projectHint = hint(scope) || details;
+    const open = expanded.has(slug) || !match;
+    const summary = projectAccess(rooms, rules, permissions);
+    const projectHint = summary !== none ? summary : text(`${rooms.length} 个房间`,
+      `${rooms.length} room${rooms.length === 1 ? '' : 's'}`);
     return `<div class="scope-project">
       <div class="scope-row">
         <button type="button" class="scope-name" aria-expanded="${open}" aria-controls="scopeRooms${i}" data-project="${esc(slug)}">
           ${icon('chevron','i-sm')}<span>${esc(name)}<small>${slug !== name.toLowerCase() ? esc(slug) + ' · ' : ''}${projectHint}</small></span>
         </button>
-        ${control(scope, name + ' (' + scope + ')', explicit > 0)}
+        ${control(scope, name + ' (' + scope + ')', explicit > 0, !match)}
       </div>
       <div id="scopeRooms${i}" class="scope-rooms" ${open ? '' : 'hidden'}>
         ${filtered.map(room => {
-          const roomHint = hint(room);
+          const parent = inherited(rules, room);
+          const actual = level(rules, room, permissions);
+          const roomHint = advanced || !parent || !actual ? '' : direct(rules, room)
+            ? text('实际权限 · ', 'Effective · ') + actual
+            : (direct(rules, scope) === parent ? text('来自项目 · ', 'Project · ') : text('来自全局 · ', 'Workspace · ')) + actual;
           return `<label class="scope-row">
             <span class="scope-name">${icon('hash','i-sm')}<span>${esc(splitRoom(room).slug)}${roomHint ? `<small>${roomHint}</small>` : ''}</span></span>
             ${control(room, room)}
           </label>`;
         }).join('')}
+        ${explicit && match ? `<button type="button" class="btn btn-sm btn-ghost clear-project" data-clear-project="${esc(slug)}">${text(
+          '清除项目和以上房间的授权', 'Clear project and listed room grants')}</button>` : ''}
       </div>
     </div>`;
   }).join('');
   const global = direct(rules, '*');
   const globalHint = global === 'write' ? text('先选「按项目设置」可缩小范围', 'Choose By project to limit access')
-    : text('包括以后新建的项目', 'Includes future projects');
+    : global ? text('新项目也可读取', 'Includes future projects')
+    : text('逐个选择项目或房间', 'Choose projects or rooms below');
   list.innerHTML = (query && !global ? '' : `<label class="scope-row scope-global">
     <span class="scope-name">${icon('globe')}<span>${all}<small>${globalHint}</small></span></span>
     ${control('*', all)}
   </label>`) + (rows || `<div class="nav-empty">${text('没有匹配的项目或房间', 'No matching projects or rooms')}</div>`);
   const extra = rules.filter(r => !visible.has(pattern(r)));
+  const initial = state.adminTokens.find(m => m.name === state.tokenEditName);
+  const before = initial?.accessible_rooms?.filter(room => visible.has(room)).length;
+  const diff = before != null && count !== before ? `${before} → ` : '';
+  $('resetAccess').hidden = $('tokRoomsInput').value === $('tokRoomsInput').defaultValue;
   $('accessCount').textContent = advanced ? text('含高级规则', 'Custom rules apply') : permissions.includes('read')
-    ? text(`已选 ${count} / ${total} 个房间`, `${count} of ${total} rooms`)
+    ? text(`可访问 ${diff}${count} / ${total} 个房间`, `${diff}${count} of ${total} rooms`)
     : text('尚未开启读取权限', 'Read permission is off');
   $('accessHint').textContent = advanced
     ? text('这里只显示标准授权。高级通配规则也会生效。', 'Only standard grants are shown above. Custom wildcards also apply.')
@@ -186,79 +221,103 @@ export function startGrant() {
   $('grantRoomInput').value = '';
   $('grantModeSelect').value = 'read';
   $('grantSearch').value = '';
+  $('grantMembersChecks').replaceChildren();
   renderGrantMembers();
 }
 
-function grantChange(member, scope, mode) {
-  const rules = member.rooms;
-  const advanced = rules.some(customGlob);
+function grantChange(member, scope, mode, project) {
+  const { rooms: rules, perms } = member;
+  if (!perms.includes('read')) return {before: text('未开启读取权限', 'Read permission is off'), reason: text('单独编辑', 'Edit member')};
   const parent = inherited(rules, scope), own = direct(rules, scope);
-  const label = baseLabel(member.perms);
-  if (!member.perms.includes('read')) return {before: text('未开启读取权限', 'Read permission is off'), reason: text('单独编辑', 'Edit member')};
-  const project = scope.endsWith('/*');
-  const partial = project && rules.some(r => r.startsWith(scope.slice(0, -1)) && pattern(r) !== scope);
-  const hasWrite = project && rules.some(r => r.startsWith(scope.slice(0, -1)) && !r.endsWith(':read') && r !== scope);
-  const status = level => {
-    if (level === 'write' || parent === 'write') return label;
-    if (level || parent) return hasWrite && label !== readOnly ? text('部分只读', 'Mixed access') : readOnly;
-    if (advanced) return text('高级规则', 'Custom rules');
-    return partial ? text('部分房间', 'Some rooms') : none;
+  const next = mode === 'revoke' ? '' : mode;
+  const status = entries => {
+    if (entries.some(customGlob)) return text('含高级规则', 'Custom rules apply');
+    if (project) return projectAccess(project.rooms, entries, perms);
+    if (scope.endsWith('/*') && entries.some(r => r.startsWith(scope.slice(0,-1)) && pattern(r) !== scope)) {
+      return text('另有房间授权', 'Room grants apply');
+    }
+    return level(entries, scope, perms) || none;
   };
-  const before = status(own), next = mode === 'revoke' ? '' : mode;
+  const before = status(rules);
   if (own === next || (next && (parent === 'write' || (!own && next === parent)))) {
     return {before, reason: parent ? text('继承', 'Inherited') : text('无变化', 'Unchanged')};
   }
-  if (!next && !setRule(rules, scope, '').length) return {before, reason: text('唯一授权', 'Only grant')};
-  if (before === status(next)) {
-    if (!next) return {before, after: text('移除单独授权', 'Remove grant')};
-    return {before, reason: text('权限不变', 'Unchanged')};
-  }
-  return {before, after: status(next)};
+  const changed = setRule(rules, scope, next);
+  if (!changed.length) return {before, reason: text('唯一授权', 'Only grant')};
+  const after = status(changed);
+  if (after !== before) return {before, after};
+  // A rule can affect future rooms even when all active rooms already match.
+  if (!next) return {before, after: text('仅移除此项', 'Remove grant only')};
+  if (own && baseLabel(perms) === readOnly) return {before, reason: text('权限不变', 'Unchanged')};
+  const grant = next === 'read' ? readOnly : baseLabel(perms);
+  return {before, after: text('设置为' + grant, 'Set grant to ' + grant)};
 }
 
-function renderGrantMembers() {
+function renderGrantMembers(keepSelection = false) {
   const scope = grantTarget(), mode = $('grantModeSelect').value;
+  const list = $('grantMembersChecks');
+  const selected = new Set([...list.querySelectorAll('input:checked')].map(input => input.value));
   $('grantRoomInput').hidden = $('grantRoomInput').disabled = !!$('grantScopeSelect').value;
   $('grantFormErr').hidden = true;
   $('saveGrantBtn').classList.toggle('btn-danger', mode === 'revoke');
-  $('saveGrantBtn').textContent = mode === 'revoke' ? text('移除授权', 'Remove access') : text('应用授权', 'Apply changes');
+  $('saveGrantBtn').textContent = mode === 'revoke' ? text('移除授权', 'Remove grant') : text('应用授权', 'Apply changes');
   $('grantHint').textContent = scope.endsWith('/*')
     ? text('修改整个项目，含未来的新房间。已单独设置的房间规则会保留。', 'Applies to current and future rooms. Individual room grants remain in place.')
     : text('仅修改这个房间。项目和全局授权仍然生效。', 'Only this room changes. Project and workspace grants still apply.');
-  const members = state.adminTokens.map(member => ({member, ...grantChange(member, scope, mode)}));
+  const project = activeProjects().find(p => p.slug + '/*' === scope);
+  const members = state.adminTokens.map(member => ({member, ...grantChange(member, scope, mode, project)}));
   if (scope && members.length && members.every(m => m.reason)) {
     $('grantHint').textContent = text('没有可应用此变更的成员。要收窄继承的权限，请编辑成员的上级授权。',
       'No eligible members. To narrow inherited access, edit the broader grant on the member.');
   }
   members.sort((a,b) => Number(!!a.reason) - Number(!!b.reason) || a.member.name.localeCompare(b.member.name));
-  $('grantMembersChecks').innerHTML = members.map(({member, before, after, reason}) => {
+  list.innerHTML = members.map(({member, before, after, reason}) => {
     const name = esc(member.name);
+    const checked = keepSelection && !reason && selected.has(member.name);
     return `<label class="grant-member">
-      <input type="checkbox" name="grantPrincipal" value="${name}" ${!scope || reason ? 'disabled' : ''}>
+      <input type="checkbox" name="grantPrincipal" value="${name}" ${!scope || reason ? 'disabled' : checked ? 'checked' : ''}>
       ${renderAvatarHTML(member.name, member.role, 'avatar-sm')}
       <span class="grant-name">${name}</span>
-      <span class="grant-current">${before}${reason ? ` · ${reason}` : ` → <strong>${after}</strong>`}</span>
+      <span class="grant-current">${before}${reason ? ` · ${reason}` : `<span> → <strong>${after}</strong></span>`}</span>
     </label>`;
   }).join('');
-  filterGrants();
+  const removed = selected.size - filterGrants();
+  if (removed) $('grantCount').textContent += keepSelection
+    ? text(` · ${removed} 人不适用`, ` · ${removed} ineligible`)
+    : text(' · 已更换范围', ' · Scope changed');
 }
 
 function filterGrants() {
-  const query = $('grantSearch').value.trim().toLowerCase();
+  const query = memberQuery($('grantSearch').value);
   const boxes = [...$('grantMembersChecks').querySelectorAll('input')];
-  for (const box of boxes) box.closest('label').hidden = !box.value.includes(query);
+  for (const box of boxes) box.closest('label').hidden = !box.checked && !box.value.includes(query);
   const visible = boxes.filter(b => !b.closest('label').hidden);
   const count = boxes.filter(b => b.checked).length;
-  const hidden = count - visible.filter(b => b.checked).length;
-  $('grantCount').textContent = text(`已选 ${count} 人`, `${count} selected`) +
-    (hidden ? text(`（隐藏 ${hidden} 人）`, ` (${hidden} hidden)`) : '');
+  $('grantCount').textContent = text(`已选 ${count} 人`, `${count} selected`);
   $('grantSelectAllBtn').disabled = !visible.some(b => !b.disabled && !b.checked);
   $('grantClearBtn').disabled = $('saveGrantBtn').disabled = !count;
-  $('grantEmpty').hidden = visible.length > 0;
+  $('grantEmpty').hidden = visible.some(b => b.value.includes(query));
+  return count;
 }
 
 export function wireAccess() {
+  function updateRules(value, scope) {
+    $('tokRoomsInput').value = value;
+    $('tokenFormErr').hidden = true;
+    renderAccess();
+    const field = [...$('accessList').querySelectorAll('select')].find(s => s.dataset.scope === scope);
+    if (field && !field.disabled) field.focus({preventScroll:true});
+    else (field?.closest('.scope-project')?.querySelector('button') || $('accessSearch')).focus();
+  }
+  $('resetAccess').onclick = () => updateRules($('tokRoomsInput').defaultValue);
   $('accessList').addEventListener('click', e => {
+    const clear = e.target.closest('[data-clear-project]');
+    if (clear) {
+      const targets = new Set([...clear.closest('.scope-project').querySelectorAll('select')].map(s => s.dataset.scope));
+      const remaining = roomRules().filter(rule => !targets.has(pattern(rule)));
+      updateRules(remaining.join(', '), clear.dataset.clearProject + '/*');
+      return;
+    }
     const button = e.target.closest('[data-project]');
     if (!button) return;
     const group = $(button.getAttribute('aria-controls'));
@@ -269,16 +328,14 @@ export function wireAccess() {
   $('accessList').addEventListener('change', e => {
     const field = e.target;
     const scope = field.dataset.scope;
-    $('tokRoomsInput').value = setRule(roomRules(), scope, field.value).join(', ');
-    $('tokenFormErr').hidden = true;
-    renderAccess();
-    [...$('accessList').querySelectorAll('select')].find(s => s.dataset.scope === scope)?.focus({preventScroll:true});
+    updateRules(setRule(roomRules(), scope, field.value).join(', '), scope);
   });
   for (const id of ['accessSearch','tokRoomsInput']) $(id).addEventListener('input', renderAccess);
   $('tokAccessSelect').addEventListener('change', renderAccess);
   $('tokCustomPermsWrap').addEventListener('change', renderAccess);
-  for (const id of ['grantModeSelect','grantScopeSelect']) $(id).addEventListener('change', renderGrantMembers);
-  $('grantRoomInput').addEventListener('input', renderGrantMembers);
+  $('grantModeSelect').addEventListener('change', () => renderGrantMembers(true));
+  $('grantScopeSelect').addEventListener('change', () => renderGrantMembers());
+  $('grantRoomInput').addEventListener('input', () => renderGrantMembers());
   $('grantSearch').addEventListener('input', filterGrants);
   $('grantMembersChecks').addEventListener('change', filterGrants);
   const select = checked => {

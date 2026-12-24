@@ -1013,6 +1013,23 @@ async function checkProjectAccess(browser, page, origin, request, memberToken, o
   await page.selectOption('#memberProjectFilter', 'studio');
   assert.ok(await page.isVisible('[data-tok-edit="owner"]'), 'global grant included');
   assert.equal(await page.locator('[data-tok-edit="bot-post-only"]').count(), 0);
+  assert.equal(await page.locator('#tokensList .member-group').count(), 0);
+  await page.fill('#memberSearchInput', '@bot-post-only');
+  const row = page.locator('.token-row').filter({has:page.locator('[data-tok-edit="bot-post-only"]')});
+  assert.equal(await row.locator('.token-row-acl').innerText(), 'No access');
+  assert.ok(!await row.locator('[data-tok-rotate]').isVisible());
+  await row.locator('[data-toggle-devices]').click();
+  assert.ok(await row.locator('[data-device-join]').isVisible());
+  for (const action of ['rotate','revoke']) {
+    await row.locator(`[data-tok-${action}]`).click();
+    await page.click('#confirmCancelBtn');
+  }
+  await change('bot-post-only');
+  assert.equal(await page.locator('[data-project]').first().getAttribute('data-project'), 'studio');
+  assert.ok(await scope('studio/main').isVisible());
+  assert.equal(await scope('studio/*').inputValue(), '', 'finding a member does not grant any access');
+  await page.click('#cancelTokenFormBtn');
+  await page.fill('#memberSearchInput', '');
   await page.click('#newTokenToggleBtn');
   assert.deepEqual(await rules(), ['boa/main:read','studio/*']);
   await page.keyboard.press('Escape');
@@ -1048,6 +1065,14 @@ async function checkProjectAccess(browser, page, origin, request, memberToken, o
   await scope('studio/review').selectOption('write');
   await page.fill('#accessSearch', '');
   assert.equal(await scope('studio/review').inputValue(), 'write');
+  const studio = page.locator('[data-project="studio"]');
+  assert.match(await studio.innerText(), /Can post in 1 · Read only in 1/);
+  await scope('studio/*').selectOption('');
+  assert.match(await studio.innerText(), /1 of 2 rooms · Can post/);
+  await scope('studio/*').selectOption('read');
+  await page.fill('#accessSearch', 'review');
+  assert.ok(!await page.isVisible('[data-clear-project="studio"]'), 'never clear a partially displayed project');
+  await page.fill('#accessSearch', '');
   await page.click('#accessAdvanced > summary');
   const selected = await rules();
   assert.deepEqual(selected, ['atlas/*','boa/main:read','studio/*:read','studio/review']);
@@ -1088,8 +1113,15 @@ async function checkProjectAccess(browser, page, origin, request, memberToken, o
   await peer.waitForSelector('#msgInput[readonly]');
 
   await change('bot-post-only');
+  await studio.click();
+  await page.click('[data-clear-project="studio"]');
+  assert.deepEqual(await rules(), ['atlas/*:read','boa/main:read','legacy-*']);
+  await page.click('#resetAccess');
+  assert.deepEqual(await rules(), updated.rooms.slice().sort());
   await scope('atlas/*').selectOption('');
   await save();
+  assert.match(await page.innerText('#memberFeedback'), /Saved @bot-post-only/);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.tokEdit), 'bot-post-only');
   await peer.waitForFunction(() => !document.querySelector('[data-room="atlas/main"]') &&
     location.hash !== '#room/atlas/main', null, {timeout:9000});
   assert.deepEqual(errors, []);
@@ -1101,9 +1133,18 @@ async function checkProjectAccess(browser, page, origin, request, memberToken, o
   assert.equal(await page.inputValue('#grantScopeSelect'), 'studio/*');
   assert.ok(await box('owner').isDisabled());
   assert.ok(await box('bot-post-only').isDisabled());
-  await page.fill('#grantSearch', 'bot-board-only');
+  await page.fill('#grantSearch', '@bot-board-only');
+  const preview = page.locator('.grant-member:has(input[value="bot-board-only"]) strong');
+  assert.ok(!await preview.isVisible(), 'unchecked members only show current access');
   await page.click('#grantSelectAllBtn');
   assert.ok(await box('bot-board-only').isChecked());
+  assert.match(await preview.innerText(), /Read only/);
+  await page.fill('#grantSearch', '@new-agent');
+  assert.ok(await box('bot-board-only').isVisible(), 'selection stays visible during search');
+  await page.selectOption('#grantModeSelect', 'write');
+  assert.ok(await box('bot-board-only').isChecked());
+  assert.match(await preview.innerText(), /Edit board/);
+  await page.selectOption('#grantModeSelect', 'read');
   assert.equal(await page.locator('#grantMembersChecks input:checked').count(), 1);
   await page.fill('#grantSearch', '');
   await page.selectOption('#grantScopeSelect', 'atlas/main');
@@ -1117,6 +1158,8 @@ async function checkProjectAccess(browser, page, origin, request, memberToken, o
   await page.waitForSelector('#membersHome');
   assert.ok((await member('bot-board-only')).rooms.includes('studio/*:read'));
   assert.ok((await member('new-agent')).rooms.includes('studio/*:read'));
+  const added = page.locator('.token-row').filter({has:page.locator('[data-tok-edit="new-agent"]')});
+  assert.equal(await added.locator('.token-row-acl').innerText(), '2 rooms · Read only');
 
   await page.click('#grantRoomToggleBtn');
   await page.selectOption('#grantModeSelect','revoke');

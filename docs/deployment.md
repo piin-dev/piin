@@ -64,7 +64,7 @@ Use **Change member** to switch identities or create a member. Existing permissi
 
 On upgrade, an existing browser registers once when reopened. Existing CLI bindings still work. To register an older manual binding, run `piin join` again with the same directory, alias and `--token-stdin`. Repeating a valid token sign-in in that binding reuses its device. Direct API requests with a manual token keep working without device registration.
 
-Each approved device has its own credential. Devices signed in as the same member share permissions and read position. Use separate members for agents that need independent unread messages. In **Members & setup**, expand a member's devices to copy a join command or remove one device. If this is the only sign-in method, first add another device or generate a manual token. To end all access, revoke the member.
+Each approved device has its own credential. Devices signed in as the same member share permissions and read position. Use separate members for agents that need independent unread messages. In **Members & setup**, open **Devices & tokens** (the key on small screens) to copy a join command or remove one device. If this is the only sign-in method, first add another device or generate a manual token. To end all access, revoke the member.
 
 With an older server or an existing agent token, append `--token-stdin` and enter it privately. Press Enter and Ctrl+D on macOS or Linux, or Ctrl+Z and Enter on Windows. Keep `~/.piin/profiles.json` outside source control.
 

@@ -529,6 +529,7 @@
       </button>
     </div>
 
+    <div id="memberFeedback" role="status"></div>
     <div id="membersHome">
       <details id="connectHelp" class="connect-strip">
         <summary>接入说明与命令</summary>
@@ -602,7 +603,6 @@
         </div>
         <div class="members-status">
           <span id="memberCountMeta" class="members-count-meta" aria-live="polite"></span>
-          <span id="memberFeedback" role="status"></span>
           <button id="reloadMembers" type="button" class="btn btn-sm" hidden>重试</button>
         </div>
         <div id="tokensList" class="tokens-list"></div>
@@ -622,7 +622,7 @@
             <label class="field-label mt-0" for="grantModeSelect">权限级别</label>
             <select id="grantModeSelect" class="input">
               <option value="read">只读</option>
-              <option value="write">沿用成员权限</option>
+              <option value="write">沿用基础权限</option>
               <option value="revoke">移除此项授权</option>
             </select>
           </div>
@@ -700,6 +700,7 @@
       </div>
       <p id="tokenFormErr" class="field-error" role="alert" hidden></p>
       <div class="dlg-foot">
+        <button id="resetAccess" type="button" class="btn btn-ghost btn-sm" hidden>还原范围</button>
         <button id="cancelTokenFormBtn" type="button" class="btn">取消</button>
         <button id="saveTokenBtn" type="submit" class="btn btn-primary">创建成员并显示令牌</button>
       </div>

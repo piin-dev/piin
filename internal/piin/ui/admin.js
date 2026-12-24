@@ -9,7 +9,7 @@ import {
 import { esc, icon, renderAvatarHTML, copyText } from './markdown.js';
 import { confirmDialog } from './dialogs.js';
 import { activeProjects } from './nav.js';
-import { basePermissions, grantTarget, projectChoices, roomRules, startAccess, startGrant, wireAccess } from './access.js';
+import { basePermissions, grantTarget, memberQuery, projectAccess, projectChoices, roomRules, startAccess, startGrant, wireAccess } from './access.js';
 
 let hooks = {};
 let memberSession = 0;
@@ -54,7 +54,7 @@ function syncAccessUI(mode) {
   const hint = $('baseAccessHint');
   hint.hidden = mode === 'custom';
   hint.textContent = mode === 'custom' ? '' : mode === 'read'
-    ? (english ? 'All selected rooms are read-only.' : '基础权限为只读时，所有已选房间都只能阅读。')
+    ? (english ? 'All selected rooms are read-only. “Use base” follows later changes here.' : '已选房间当前都只读。选「沿用基础」的房间会随基础权限一起变化。')
     : (english ? 'Collaborators can post, upload files and edit boards.' : '协作成员可以发消息、上传附件和编辑白板。');
 }
 
@@ -121,13 +121,12 @@ export function renderUpdateBanner(upd) {
   banner.hidden = false;
 }
 
-function memberDevices(member) {
+function memberDevices(member, isSelf, open) {
   const devices = member.devices || [];
   const last = devices.length === 1 && !member.has_primary_token;
-  const count = devices.length ? (english ? `Devices (${devices.length})` : `设备（${devices.length}）`)
-    : (english ? 'Connect a device' : '接入新设备');
-  return `<details class="member-devices" data-devices="${esc(member.name)}">
-    <summary>${count}</summary>
+  const name = esc(member.name);
+  const issueLabel = member.has_primary_token === false ? (english ? 'Generate token' : '生成令牌') : (english ? 'Regenerate token' : '重新生成令牌');
+  return `<div class="member-devices" data-devices="${name}" id="devices-${name}" ${open ? '' : 'hidden'}>
     <div class="device-line">
       <span>${english ? 'Run on the new device to sign in as' : '在新设备上登录'} @${esc(member.name)}</span>
       <button type="button" class="btn btn-sm" data-device-join>${english ? 'Copy join command' : '复制接入命令'}</button>
@@ -152,7 +151,11 @@ function memberDevices(member) {
       </div>`;
     }).join('')}
     ${last ? `<p class="field-hint">${english ? 'To remove the last device, add another device or generate a manual token first.' : '这是唯一的登录方式。移除前请先接入另一台设备或生成手动令牌。'}</p>` : ''}
-  </details>`;
+    <div class="device-line">
+      <button type="button" class="btn btn-sm" data-tok-rotate="${name}">${icon('refresh', 'i-sm')}<span>${issueLabel}</span></button>
+      <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${name}" ${isSelf ? 'disabled' : ''}>${icon('trash', 'i-sm')}<span>${english ? 'Revoke member' : '吊销成员'}</span></button>
+    </div>
+  </div>`;
 }
 
 async function handleDeviceAction(e, details) {
@@ -207,58 +210,47 @@ export function renderTokensList() {
     el.innerHTML = `<div class="nav-empty">${english ? 'No members configured yet.' : '暂无成员。'}</div>`;
     return;
   }
-  const expanded = new Set([...el.querySelectorAll('details[data-devices][open]')].map(d => d.dataset.devices));
-  const query = ($('memberSearchInput')?.value || '').trim().toLowerCase();
-  const selectedProject = $('memberProjectFilter').value;
-  const projectLabels = new Map(activeProjects().map(p => [p.slug, p.label]));
+  const expanded = new Set([...el.querySelectorAll('[data-devices]:not([hidden])')].map(d => d.dataset.devices));
+  const query = memberQuery($('memberSearchInput').value);
+  const projects = activeProjects();
+  const project = projects.find(p => p.slug === $('memberProjectFilter').value);
+  const projectLabels = new Map(projects.map(p => [p.slug, p.label]));
   const myName = state.me?.name || '';
 
-  const enriched = list.map(t => {
+  const filtered = [], outside = [];
+  for (const t of list) {
     const group = memberGroupInfo(t, projectLabels);
-    const perm = formatPermSummary(t.perms || []);
-    const haystack = [
-      t.name,
-      t.role || '',
-      t.role === 'human' ? '人类' : '',
-      group.label,
-      ...(t.rooms || []).map(r => projectLabels.get(splitRoom(r)?.project)),
-      ...(t.rooms || []),
-      ...(t.perms || []),
-      perm.text,
-      ...(t.devices || []).map(d => d.label || '')
-    ].join(' ').toLowerCase();
-    return { member: t, group, perm, haystack };
-  });
-
-  const filtered = enriched.filter(({member, haystack}) =>
-    haystack.includes(query) && (!selectedProject ||
-      member.accessible_rooms?.some(name => splitRoom(name)?.project === selectedProject)));
+    const reachable = project && t.accessible_rooms?.filter(r => splitRoom(r)?.project === project.slug);
+    if (project && !reachable?.length) {
+      // A name search can also start a grant without leaving this project.
+      if (query && t.name.includes(query)) outside.push({member:t, perm:{text:english ? 'No access' : '未授权'}});
+      continue;
+    }
+    const perm = project ? {text: projectAccess(project.rooms, t.rooms, t.perms)} : formatPermSummary(t.perms || []);
+    const terms = project ? [project.label, ...reachable] :
+      [group.label, ...t.rooms.map(r => projectLabels.get(splitRoom(r)?.project)), ...t.rooms, ...t.perms];
+    const haystack = [t.name, t.role, t.role === 'human' ? '人类' : '', ...terms, perm.text,
+      ...(t.devices || []).map(d => d.label)].join(' ').toLowerCase();
+    if (haystack.includes(query)) filtered.push({member:t, group, perm});
+  }
   if (metaEl) {
-    metaEl.textContent = query || selectedProject
-      ? (english ? `${filtered.length} of ${list.length}` : `${filtered.length} / ${list.length} 名成员`)
+    metaEl.textContent = project
+      ? (query ? (english ? 'Matches · ' : '搜索结果 · ') : '') + (english ? `${filtered.length} with access` : `${filtered.length} 人可访问`)
+      : query ? (english ? `${filtered.length} of ${list.length}` : `${filtered.length} / ${list.length} 名成员`)
       : (english ? `${list.length} members` : `共 ${list.length} 名成员`);
   }
-  if (filtered.length === 0) {
+  if (!filtered.length && !outside.length) {
     el.innerHTML = `<div class="nav-empty">${english ? 'No matching members.' : '没有匹配的成员。'}</div>`;
     return;
   }
 
-  const groups = new Map();
-  for (const item of filtered) {
-    if (!groups.has(item.group.key)) {
-      groups.set(item.group.key, { ...item.group, items: [] });
-    }
-    groups.get(item.group.key).items.push(item);
-  }
-  const sortedGroups = Array.from(groups.values()).sort((a, b) =>
-    (a.rank - b.rank) || a.label.localeCompare(b.label)
-  );
-
-  const renderMemberRow = ({ member: t, perm }) => {
+  const renderMemberRow = ({ member: t, perm, group }) => {
     const isSelf = t.name === myName;
-    const issueLabel = t.has_primary_token === false ? (english ? 'Generate token' : '生成令牌') : (english ? 'Regenerate token' : '重新生成令牌');
+    const open = expanded.has(t.name);
+    const devices = english ? 'Devices & tokens' : '设备与令牌';
+    const access = group ? (english ? 'Edit access' : '编辑权限') : (english ? 'Set access' : '设置权限');
     const roleLabel = t.role === 'human' ? (english ? 'Human' : '人类') : 'Agent';
-    const roomsHTML = (t.rooms || []).map(r => {
+    const roomsHTML = project ? '' : (t.rooms || []).map(r => {
       const base = r.replace(/:read$/, '');
       const project = base.endsWith('/*') && splitRoom(base)?.project;
       const label = base === '*' ? (english ? 'All projects' : '所有项目')
@@ -274,20 +266,21 @@ export function renderTokensList() {
             <div class="token-row-name">
               <span>${esc(t.name)}</span>
               <span class="pill">${roleLabel}</span>
+              ${project && t.perms.includes('admin') ? `<span class="pill">${english ? 'Admin' : '管理员'}</span>` : ''}
               ${isSelf ? `<span class="pill pill-accent">${english ? 'You' : '当前登录'}</span>` : ''}
             </div>
             <div class="token-row-acl">
               ${roomsHTML}
-              <span class="token-perm-label${perm.custom ? ' token-perm-custom' : ''}">${esc(perm.text)}</span>
+              <span class="token-perm-label${perm.custom ? ' token-perm-custom' : ''}">${!project ? (english ? 'Base · ' : '基础 · ') : ''}${esc(perm.text)}</span>
+              ${project && group?.key === '__global__' ? (english ? 'Workspace' : '含全局授权') : ''}
             </div>
           </div>
         </div>
         <div class="token-row-actions">
-          <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}">${icon('edit', 'i-sm')}<span>${english ? 'Edit' : '编辑'}</span></button>
-          <button type="button" class="btn btn-sm" data-tok-rotate="${esc(t.name)}">${icon('refresh', 'i-sm')}<span>${issueLabel}</span></button>
-          <button type="button" class="btn btn-sm btn-ghost btn-danger-ghost" data-tok-revoke="${esc(t.name)}" ${isSelf ? 'disabled' : ''}>${icon('trash', 'i-sm')}<span>${english ? 'Revoke' : '吊销'}</span></button>
+          <button type="button" class="btn btn-sm" data-tok-edit="${esc(t.name)}" aria-label="${access} · @${esc(t.name)}">${icon('edit', 'i-sm')}<span>${access}</span></button>
+          <button type="button" class="btn btn-sm btn-ghost" data-toggle-devices aria-expanded="${open}" aria-controls="devices-${esc(t.name)}" aria-label="${devices} · @${esc(t.name)}" title="${devices}">${icon('key', 'i-sm')}<span>${devices}</span>${icon('chevron', 'i-sm')}</button>
         </div>
-        ${memberDevices(t)}
+        ${memberDevices(t, isSelf, open)}
       </div>
     `;
   };
@@ -300,9 +293,25 @@ export function renderTokensList() {
     return 3;
   };
 
+  // Show project-specific members first. Workspace-wide grants still count.
+  if (project) {
+    filtered.sort((a,b) => Number(a.group.key === '__global__') - Number(b.group.key === '__global__') || a.member.name.localeCompare(b.member.name));
+    el.innerHTML = filtered.map(renderMemberRow).join('');
+    if (outside.length) el.insertAdjacentHTML('beforeend',
+      `<div class="field-label">${english ? 'Other members without access' : '尚未授权的成员'}</div>` + outside.map(renderMemberRow).join(''));
+    return;
+  }
+  const groups = new Map();
+  for (const item of filtered) {
+    if (!groups.has(item.group.key)) groups.set(item.group.key, { ...item.group, items: [] });
+    groups.get(item.group.key).items.push(item);
+  }
+  const sortedGroups = Array.from(groups.values()).sort((a, b) =>
+    (a.rank - b.rank) || a.label.localeCompare(b.label)
+  );
   el.innerHTML = sortedGroups.map(g => {
     g.items.sort((a, b) => (rankMember(a) - rankMember(b)) || a.member.name.localeCompare(b.member.name));
-    const isOpen = Boolean(query || selectedProject) || !collapsedMemberGroups.has(g.key);
+    const isOpen = Boolean(query) || !collapsedMemberGroups.has(g.key);
     return `
       <details class="member-group" data-member-group="${esc(g.key)}" ${isOpen ? 'open' : ''}>
         <summary class="member-group-head">
@@ -318,7 +327,6 @@ export function renderTokensList() {
       </details>
     `;
   }).join('');
-  el.querySelectorAll('[data-devices]').forEach(d => { d.open = expanded.has(d.dataset.devices); });
 }
 
 function clearIssuedToken() {
@@ -389,7 +397,7 @@ function closeAccessForm() {
   $('membersHome').hidden = false;
   state.tokenEditName = null;
   if ($('membersDlg').open) {
-    (returnTo?.isConnected ? returnTo : $('memberSearchInput')).focus({preventScroll:true});
+    (returnTo?.isConnected ? returnTo : $('memberSearchInput')).focus();
   }
   returnTo = null;
 }
@@ -446,6 +454,7 @@ export async function loadAdminTokens() {
   const load = ++memberLoad;
   const current = () => session === memberSession && load === memberLoad && $('membersDlg').open;
   const retry = $('reloadMembers');
+  const editing = document.activeElement?.dataset.tokEdit;
   retry.hidden = true;
   $('grantRoomToggleBtn').disabled = true;
   $('tokensList').inert = true;
@@ -458,6 +467,10 @@ export async function loadAdminTokens() {
     renderTokensList();
     $('tokensList').inert = false;
     $('grantRoomToggleBtn').disabled = !members.length;
+    if (editing && !$('membersHome').hidden && !document.activeElement?.closest('#membersHome')) {
+      const row = [...$('tokensList').querySelectorAll('[data-tok-edit]')].find(b => b.dataset.tokEdit === editing);
+      (row || $('memberSearchInput')).focus();
+    }
   } catch (err) {
     if (!current()) return;
     state.adminTokens = [];
@@ -465,6 +478,7 @@ export async function loadAdminTokens() {
     $('membersToolbar').hidden = true;
     $('memberCountMeta').textContent = english ? 'Could not refresh members.' : '成员列表刷新失败。';
     retry.hidden = false;
+    if (!$('membersHome').hidden) retry.focus();
   }
 }
 
@@ -558,6 +572,7 @@ function wireAdmin() {
     $('memberProjectFilter').replaceChildren();
     $('grantScopeSelect').replaceChildren();
     $('memberFeedback').textContent = '';
+    $('tokRoomsInput').defaultValue = '';
     $('tokenForm').reset();
     $('grantRoomForm').reset();
     $('accessCount').textContent = $('accessHint').textContent = '';
@@ -586,7 +601,10 @@ function wireAdmin() {
   });
 
   wireAccess();
-  $('memberProjectFilter').addEventListener('change', renderTokensList);
+  $('memberProjectFilter').addEventListener('change', () => {
+    $('memberFeedback').textContent = '';
+    renderTokensList();
+  });
   $('reloadMembers').onclick = loadAdminTokens;
   $('newTokenToggleBtn').addEventListener('click', () => openTokenForm());
   $('grantRoomToggleBtn').addEventListener('click', () => {
@@ -694,12 +712,23 @@ function wireAdmin() {
   });
 
   $('tokensList').addEventListener('click', async (e) => {
+    const toggle = e.target.closest('[data-toggle-devices]');
+    if (toggle) {
+      const panel = $(toggle.getAttribute('aria-controls'));
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden) toggle.closest('.token-row').scrollIntoView({block:'nearest'});
+      return;
+    }
     const details = e.target.closest('[data-devices]');
-    if (details) return handleDeviceAction(e, details);
+    if (details && e.target.closest('[data-device-join], [data-device-remove]')) return handleDeviceAction(e, details);
     const editBtn = e.target.closest('[data-tok-edit]');
     if (editBtn) {
       const target = state.adminTokens.find(t => t.name === editBtn.dataset.tokEdit);
-      if (target) openTokenForm(target);
+      if (target) {
+        openTokenForm(target);
+        returnTo = editBtn;
+      }
       return;
     }
     const rotBtn = e.target.closest('[data-tok-rotate]');

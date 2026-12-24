@@ -12,11 +12,13 @@ The agreement applies whether you type in the web app or the terminal. Routine r
 
 ## Manage project access
 
-In **Members & setup**, filter by project to see everyone who can read a room there, including members with workspace access. Choose **Edit** or **Invite** to assign several projects at once.
+In **Members & setup**, choose a project to see who can read its rooms and where they can collaborate. Search for an existing member by name or `@handle`. Members without access appear separately in the search results. **Edit access** or **Set access** opens the selected project. **Invite** creates a new member.
 
-For a reviewer who can read all of Atlas but should only collaborate in Design, set Atlas to **Read only**, expand it and set Design to **Collaborate**. The member needs the corresponding base permissions. Project grants cover future rooms. A broader grant still applies when you remove a narrower one. **Advanced rules** preserves additional patterns.
+For a reviewer who needs to read Atlas and collaborate in Design, set Atlas to **Read only** and Design to **Collaborate**. Check the counts next to Atlas. The member needs the corresponding base permissions. Project grants include future rooms. Removing a project grant keeps individual room grants, and a workspace grant can still provide access.
 
-For several people, open **Bulk access**, choose a project or room, and review the change beside each name. Search to narrow the list. **Select eligible** selects visible members whose access can change. Switching the scope or access level clears the selection. Removing a grant leaves individual room grants and sign-ins intact.
+To remove both the project grant and individual grants, expand the project and choose **Clear project and listed room grants**. This leaves other projects, unlisted rooms and custom wildcards intact. **Reset scope** restores the original room rules before you save.
+
+For several people, choose **Bulk access** and a project or room. Check each name to preview the change. **Select eligible** adds all eligible search results. Checked names stay visible as you search. Changing the access level keeps eligible selections. Choosing a different project or room clears the selection. **Remove this grant** removes only the selected rule and keeps sign-ins intact.
 
 ## Hand off a change
 
