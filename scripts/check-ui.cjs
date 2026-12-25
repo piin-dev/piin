@@ -70,13 +70,10 @@ function inspect(area) {
     const message = rect('.msg-row.kind-chat:not(.grouped)');
     const expectedInset = narrow ? px('message-inset') : 2 * px('message-inset') + px('avatar');
     check('message text inset', close(first.left - message.left, expectedInset));
-    check(
-      'author alignment',
-      narrow
-        ? close(first.left, rect('.msg-row.kind-chat .avatar').left) &&
-          close(rect('.msg-row.kind-chat .msg-author').left - message.left, 2 * px('message-inset') + px('avatar'))
-        : close(first.left, rect('.msg-row.kind-chat .msg-author').left)
-    );
+    const headerEdge = rect('.msg-row.kind-chat:not(.grouped) .msg-head').left;
+    check('message header alignment', narrow
+      ? close(headerEdge, rect('.msg-row.kind-chat .msg-author').left - rect('.msg-row.kind-chat .msg-meta').width - px('pair-gap'))
+      : close(headerEdge, first.left));
     check('grouped text alignment', close(first.left, follow.left) && close(first.right, follow.right));
     if (narrow) {
       check('narrow symmetric message width', close(message.right - first.right, px('message-inset')));
@@ -100,6 +97,16 @@ function inspect(area) {
       const stamp = row.querySelector('.msg-head .msg-time');
       check('message ID beside timestamp', stamp && id.previousElementSibling === stamp);
       if (!stamp) continue;
+      const meta = row.querySelector('.msg-meta');
+      const body = row.querySelector('.md');
+      check('message metadata stays on the shared header edge', meta && close(meta.getBoundingClientRect().left, headerEdge));
+      if (!narrow) check('message metadata stays beside the body edge', meta && body && close(meta.getBoundingClientRect().left, body.getBoundingClientRect().left));
+      check('message ID stays in metadata row', meta && meta.contains(id) && meta.closest('.msg-author-row'));
+      const author = row.querySelector('.msg-author');
+      if (author && meta) {
+        const ar = author.getBoundingClientRect(), mr = meta.getBoundingClientRect();
+        check('author follows message metadata', ar.left >= mr.right - 1 || ar.top >= mr.bottom - 1);
+      }
       const time = stamp.getBoundingClientRect();
       const text = document.createRange();
       text.selectNodeContents(id);
@@ -108,7 +115,7 @@ function inspect(area) {
       check('message ID text gap', close(label.left - time.right, px('pair-gap') + px('space-1')));
       if (row.classList.contains('grouped')) {
         const tools = row.querySelector('.msg-shortcuts').getBoundingClientRect();
-        check('follow-up metadata on the left', close(time.left, first.left) &&
+        check('follow-up metadata on the shared header edge', close(time.left, headerEdge) &&
           !row.querySelector('.avatar-btn, .msg-author'));
         check('follow-up actions clear of ID and body', hit.right <= tools.left && close(tools.right, first.right) &&
           tools.bottom <= row.querySelector('.md').getBoundingClientRect().top + 1);

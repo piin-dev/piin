@@ -623,6 +623,12 @@ export function renderMessageHTML(m, prev, animate) {
   const idLabel = (canPost ? (english ? 'Quote message' : '引用消息') : (english ? 'Copy link' : '复制消息链接')) + ' #' + m.id;
   const idButton = `<button type="button" class="msg-id-btn" data-action="${canPost ? 'ref-msg' : 'copy-link'}" data-id="${m.id}"
     aria-label="${idLabel}" title="${idLabel}">#${m.id}</button>`;
+  const metaHTML = `<span class="msg-meta">
+    <span class="inline-row">
+      <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
+      ${idButton}
+    </span>
+  </span>`;
   const tools = isEditing ? '' : `
     <div class="msg-shortcuts">
       ${canPost ? `<button type="button" class="icon-btn icon-btn-sm msg-tools" data-action="reply-msg" data-id="${m.id}"
@@ -648,12 +654,9 @@ export function renderMessageHTML(m, prev, animate) {
         <div class="msg-content">
           <div class="msg-head">
             <div class="msg-author-row">
+              ${metaHTML}
               ${grouped ? '' : `<span class="msg-author">${esc(m.author)}</span>`}
               ${badge}
-              <span class="inline-row">
-                <time class="msg-time" datetime="${esc(m.created_at)}" title="${esc(formatFullTime(m.created_at))}">${formatTime(m.created_at)}</time>
-                ${idButton}
-              </span>
               ${editedHTML}
             </div>
             ${tools}

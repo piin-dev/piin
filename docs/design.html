@@ -161,8 +161,8 @@
             <div class="msg-content">
               <div class="msg-head">
                 <div class="msg-author-row">
+                  <span class="msg-meta"><span class="inline-row"><time class="msg-time">10:24</time><button type="button" class="msg-id-btn">#1</button></span></span>
                   <span class="msg-author">Alex</span>
-                  <span class="inline-row"><time class="msg-time">10:24</time><button type="button" class="msg-id-btn">#1</button></span>
                 </div>
                 <div class="msg-shortcuts" aria-hidden="true">
               <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
@@ -178,7 +178,7 @@
             <div class="msg-content">
               <div class="msg-head">
                 <div class="msg-author-row">
-                  <span class="inline-row"><time class="msg-time">10:25</time><button type="button" class="msg-id-btn">#2</button></span>
+                  <span class="msg-meta"><span class="inline-row"><time class="msg-time">10:25</time><button type="button" class="msg-id-btn">#2</button></span></span>
                 </div>
                 <div class="msg-shortcuts" aria-hidden="true">
                   <span class="icon-btn icon-btn-sm msg-tools"><svg class="i" aria-hidden="true"><use href="#i-reply"/></svg></span>
@@ -278,8 +278,8 @@ const sections = [
      'Allow 12px before a new author and 2px within a group. Show the avatar and author once. Keep the time and ID on the left of every message, with Reply and the menu on the right. The body uses the full line below.',
      '.msg-row.grouped .msg-gutter .msg-id-btn .msg-shortcuts .msg-tools'],
     ['时间与消息编号','Time and message ID','pair-gap space-1 hit-inline',
-     '时间和编号一起换行。编号文字靠起始边，6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
-     'Keep the time and ID together on wrap. Align the ID to the start. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
+     '时间和编号固定在消息头的起始边，作者紧随其后。6px 组内间距加 4px 按钮内边距，长短编号都离时间 10px。多出的点击空间留在文字后面。',
+     'Keep the time and ID at the shared start of every message header, followed by the author. A 6px gap and 4px of button padding keep digits 10px from the time. Extra target space follows the label.',
      '.msg-time .msg-id-btn .inline-row'],
     ['行内与组间距','Inline and group spacing','space-1 pair-gap space-2 space-3',
      '4px 把说明贴近字段。6px 把图标和文字、同组操作连成一组。8px 分隔弹窗里的两个选择。12px 隔开下一组字段。父容器用 gap 排列同级项，子项不再叠加外边距。',

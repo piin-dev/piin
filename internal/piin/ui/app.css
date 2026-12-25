@@ -495,7 +495,9 @@
     display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
     margin-bottom: var(--space-1);
   }
-  .msg-author-row { display: flex; align-items: center; gap: var(--pair-gap); flex-wrap: wrap; }
+  .msg-author-row { display: flex; align-items: center; gap: var(--pair-gap); flex-wrap: wrap; min-width: 0; }
+  .msg-meta { flex: none; }
+  .msg-meta .inline-row { vertical-align: top; }
   .msg-author { font-weight: var(--weight-strong); font-size: var(--fs-ui); color: var(--text); }
   .msg-time { font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
   .msg-id-btn {
@@ -509,7 +511,6 @@
   .msg-tools { flex: none; color: var(--muted); opacity: 0; }
   .msg-row:hover .msg-tools, .msg-row:focus-within .msg-tools { opacity: 1; }
 
-  .msg-head .msg-author-row { min-width: 0; }
   .msg-author { overflow-wrap: anywhere; }
   .grouped .msg-head { margin-bottom: 0; }
   .msg-shortcuts { display: flex; align-self: start; flex: none; }
@@ -545,7 +546,9 @@
     .msg-content { display: contents; }
     .msg-gutter { grid-column: 1; grid-row: 1; }
     .msg-head { grid-column: 2; grid-row: 1; min-width: 0; }
-    .grouped .msg-head, .msg-content > :not(.msg-head) { grid-column: 1 / -1; min-width: 0; }
+    .msg-content > :not(.msg-head) { grid-column: 1 / -1; min-width: 0; }
+    /* Keep grouped and ungrouped metadata on the same header edge. The body still spans the full row. */
+    .grouped .msg-head { grid-column: 2; }
   }
 
   .resolved-details { margin-top: var(--space-1); }
