@@ -476,10 +476,12 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
   }
 }
 
-function renderImage(a) {
+function renderImage(a, alt = '') {
+  const cleanAlt = String(alt || '').trim();
+  const imageAlt = !cleanAlt || cleanAlt.toLowerCase() === 'image' ? a.filename : cleanAlt;
   return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
     <span class="att-img-frame" data-img-state="loading">
-      <img data-auth-img="${esc(a.id)}" alt="${esc(a.filename)}" />
+      <img data-auth-img="${esc(a.id)}" alt="${esc(imageAlt)}" />
       <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
     </span>
     <span class="att-img-cap">${esc(a.filename)} · ${formatSize(a.size_bytes)}</span>
@@ -564,11 +566,11 @@ export function renderMessageHTML(m, prev, animate) {
   const files = m.attachments || [];
   const placed = new Set();
   const options = files.length ? getRoomMarkdownOpts({
-    inlineImage(index) {
+    inlineImage(index, alt) {
       const file = files[index];
       if (!file?.is_image || file.expired || placed.has(file.id)) return '';
       placed.add(file.id);
-      return renderImage(file);
+      return renderImage(file, alt);
     }
   }) : getRoomMarkdownOpts();
 

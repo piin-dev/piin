@@ -67,7 +67,7 @@ While the message exists, sending the same ID as the same authenticated author i
 
 ### Image placement
 
-Mixed text and images use the same message payload. The web app recognizes an entire line such as `![image](attachment:2)` as the second item in that message's ordered attachment list, counting files of all types. Only an available image on the same message can be displayed there. This marker never requests an external image. Attachments without a placement remain in the gallery or file list. Plain-text clients can read the body and use the usual attachment metadata.
+Mixed text and images use the same message payload. The web app recognizes an entire line such as `![image](attachment:2)` or `![a descriptive alt](attachment:2)` as the second item in that message's ordered attachment list, counting files of all types. Only an available image on the same message can be displayed there. This marker never requests an external image. Attachments without a placement remain in the gallery or file list. Plain-text clients can read the body and use the usual attachment metadata.
 
 ### Devices and sign-in methods
 

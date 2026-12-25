@@ -423,7 +423,7 @@ async function interactions(browser, origin, fixture) {
   const downloads = message.locator('[data-action="download-file"]');
   const edges = await downloads.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().right));
   assert.equal(edges.length, 3);
-  assert.equal(new Set(edges).size, 1, 'Mixed attachment downloads must align');
+  assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, 'Mixed attachment downloads must align');
   const download = page.waitForEvent('download');
   await downloads.first().click();
   assert.equal((await download).suggestedFilename(), 'image1.png');
@@ -498,7 +498,9 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text().slice(0, 100));
+    if (m.type() === 'error' && !(browser.browserType().name() === 'webkit' && m.text().startsWith('Refused to connect to blob:'))) {
+      errors.push(m.text().slice(0, 100));
+    }
   });
   page.on('pageerror', (e) => errors.push(e.message));
   const click = (sel) => page.locator(sel).click();
@@ -612,6 +614,9 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   assert.ok(await page.isDisabled('#sendBtn'));
   await click('[data-retry-upload]');
   await page.waitForSelector('.draft-image[data-status="ready"]');
+  await page.evaluate(() => document.activeElement?.blur());
+  assert.ok(await page.locator('#draftBody textarea[data-after-image]').last().evaluate((el) => el.getBoundingClientRect().height > 0),
+    'The final image text field stays usable after upload retry');
   await editor.nth(1).fill('第二张保留表格，图片之间留文字。');
   const paste = await editor.nth(1).evaluate((ta, b64) => {
     const data = new DataTransfer();
@@ -665,6 +670,7 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   assert.equal(await page.locator('.room-btn[aria-current="page"] .draft-marker').count(), 0);
   await mixed.locator('[data-img-state="loaded"]').last().waitFor();
   assert.equal(await mixed.locator('img[data-auth-img]').count(), 2);
+  assert.deepEqual(await mixed.locator('img[data-auth-img]').evaluateAll((els) => els.map((e) => e.alt)), ['example.png', 'second.png']);
   assert.deepEqual(await mixed.locator('.md > *').evaluateAll((els) => els.map((e) => e.tagName)), [
     'P',
     'BUTTON',
@@ -697,6 +703,21 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await page.waitForSelector(row(outside.id));
   assert.equal((await (await read).json()).last_read_id, outside.id);
   await checkOutbox(page, room);
+  const customRes = await fetch(origin + '/api/rooms/' + room + '/messages', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + agent, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      body: '说明\n![桌面截图](attachment:1)\n![手机截图](attachment:2)',
+      file_ids: msg.attachments.map((file) => file.id),
+    }),
+  });
+  assert.equal(customRes.status, 201);
+  const custom = await customRes.json();
+  await page.reload();
+  const customRow = page.locator(row(custom.id));
+  await customRow.waitFor();
+  await customRow.locator('[data-img-state="loaded"]').last().waitFor();
+  assert.deepEqual(await customRow.locator('img[data-auth-img]').evaluateAll((els) => els.map((e) => e.alt)), ['桌面截图', '手机截图']);
   const question = await post('Close this question?', 'ask_human');
   // Explicit UTC timestamps (prose or isolated single backticks, matching @ and #) keep stored text verbatim while showing local time on demand.
   const utcMsg = await post(

@@ -197,6 +197,15 @@ export function syncComposerMode() {
 }
 
 export function autoGrowInput(ta = currentInput()) {
+  if (ta.dataset.afterImage === 'true') {
+    const hasLaterImage = ta.nextElementSibling?.classList.contains('draft-image');
+    const empty = hasLaterImage && !ta.value && document.activeElement !== ta;
+    ta.classList.toggle('draft-after-empty', empty);
+    if (empty) {
+      ta.style.height = '0px';
+      return;
+    }
+  }
   ta.style.height = 'auto';
   ta.style.height = ta.scrollHeight + 'px';
 }
@@ -251,10 +260,13 @@ function insertImage(item, previous) {
   } else img.hidden = true;
   const field = $('msgInput').cloneNode(false);
   field.id = 'after-' + item.tempId;
+  field.classList.add('draft-after');
+  field.dataset.afterImage = 'true';
   field.value = item.after;
   field.placeholder = '';
   field.setAttribute('aria-label', (english ? 'Text after ' : '图片后的文字 ') + item.name);
   previous.after(box, field);
+  if (previous.dataset.afterImage === 'true') autoGrowInput(previous);
   autoGrowInput(field);
   return field;
 }
@@ -284,6 +296,7 @@ export function renderPendingFiles() {
     }
   }
   $('pendingFiles').innerHTML = files.join('');
+  for (const field of $('draftBody').querySelectorAll('textarea[data-after-image]')) autoGrowInput(field);
   syncSendState();
 }
 
@@ -764,7 +777,10 @@ function applyMentionChoice(choice) {
 function wireComposer() {
   const editor = $('draftBody');
   editor.addEventListener('focusin', e => {
-    if (e.target.matches('textarea')) activePart = e.target;
+    if (e.target.matches('textarea')) {
+      activePart = e.target;
+      autoGrowInput(e.target);
+    }
   });
   editor.addEventListener('input', () => {
     autoGrowInput();
@@ -773,7 +789,10 @@ function wireComposer() {
     saveRoomDraft(state.currentRoom);
   });
   editor.addEventListener('click', updateMentionAutocomplete);
-  editor.addEventListener('focusout', () => setTimeout(closeMentionMenu, 140));
+  editor.addEventListener('focusout', e => {
+    if (e.target.matches('textarea')) autoGrowInput(e.target);
+    setTimeout(closeMentionMenu, 140);
+  });
   editor.addEventListener('keydown', (e) => {
     const ta = e.target;
     if (!ta.matches('textarea') || ta.readOnly || e.isComposing || e.keyCode === 229) return;

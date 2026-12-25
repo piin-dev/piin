@@ -129,7 +129,7 @@ export function stripMd(s) {
     out += withoutFences[i++];
   }
   out = out
-    .replace(/!\[image\]\(attachment:\d+\)/g, english ? '[image]' : '[图片]')
+    .replace(/!\[[^\]]*\]\(attachment:\d+\)/g, english ? '[image]' : '[图片]')
     .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
@@ -468,10 +468,10 @@ export function renderMarkdown(raw, opts = null) {
 
     // 2. Standalone inline attachment image
     if (opts?.inlineImage) {
-      const marker = line.trim().match(/^!\[image\]\(attachment:([1-9]\d*)\)$/);
+      const marker = line.trim().match(/^!\[([^\]]*)\]\(attachment:([1-9]\d*)\)$/);
       if (marker) {
         closeAllBlocks();
-        out.push(opts.inlineImage(Number(marker[1]) - 1) || (english ? '[Image unavailable]' : '【图片不可用】'));
+        out.push(opts.inlineImage(Number(marker[2]) - 1, marker[1]) || (english ? '[Image unavailable]' : '【图片不可用】'));
         continue;
       }
     }

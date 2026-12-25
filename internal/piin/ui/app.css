@@ -969,6 +969,13 @@
     border: var(--rule) solid var(--line); border-radius: var(--r-ctl); background: var(--surface-2);
     font-size: var(--fs-meta); color: var(--text-2);
   }
+  .draft-after-empty {
+    height: 0 !important; min-height: 0 !important; padding-block: 0 !important; overflow: hidden;
+  }
+  /* Keep the final insertion point usable even if a restored draft retains the collapsed class. */
+  #draftBody textarea.draft-after-empty:not(:has(+ .draft-image)) {
+    height: auto !important; min-height: 1.6em !important; padding-block: 2px !important; overflow: visible;
+  }
   .draft-image img {
     min-width: 0; max-width: min(48vw, 12rem); max-height: clamp(3rem, 14dvh, 7rem);
     object-fit: contain; border-radius: var(--r-small);

@@ -13,7 +13,8 @@ async function main() {
   const { renderMarkdown, stripMd } = await import(modUrl);
   const opts = {
     resolveMsgRef: (id) => (id === 42 || id === 1 ? { id, loaded: true } : null),
-    inlineImage: (idx) => (idx === 0 ? '<button class="att-img-btn">IMG0</button>' : ''),
+    inlineImage: (idx, alt) => (idx === 0
+      ? `<button class="att-img-btn"${alt && alt !== 'image' ? ` data-alt="${alt}"` : ''}>IMG0</button>` : ''),
   };
 
   // 1. Double-backtick inline code spans preserve literal backticks and never trigger active mentions.
@@ -145,7 +146,13 @@ async function main() {
     assert.equal(html, '<p>第一段</p><button class="att-img-btn">IMG0</button><p>第二段</p>');
   }
 
-  // 12. XSS & control-character placeholder spoofing neutralization.
+  // 12. Attachment images accept descriptive alt text and pass it to the image renderer.
+  {
+    const html = renderMarkdown('说明\n![桌面端截图](attachment:1)\n结尾', opts);
+    assert.equal(html, '<p>说明</p><button class="att-img-btn" data-alt="桌面端截图">IMG0</button><p>结尾</p>');
+  }
+
+  // 13. XSS & control-character placeholder spoofing neutralization.
   {
     const html = renderMarkdown('<img src=x onerror=alert(1)> \u0001TK0\u0001 `<b>code</b>`', opts);
     assert.ok(!html.includes('<img'));
@@ -154,7 +161,7 @@ async function main() {
     assert.ok(html.includes('<code>&lt;b&gt;code&lt;/b&gt;</code>'));
   }
 
-  // 13. stripMd handles double-backticks, wildcards, bold with stars, and multi-line/quoted/tilde/unclosed fences cleanly.
+  // 14. stripMd handles double-backticks, wildcards, bold with stars, and multi-line/quoted/tilde/unclosed fences cleanly.
   {
     const plain = stripMd('**全局（*）** 反引号 `` `@handle` `` 与 video_understanding/* 和 piik/*');
     assert.equal(plain, '全局（*） 反引号 `@handle` 与 video_understanding/* 和 piik/*');
@@ -190,7 +197,7 @@ async function main() {
     assert.ok(sepLinesHtml.includes('<span class="mention">@alex</span>') && sepLinesHtml.includes('<span class="mention">@bob</span>'));
   }
 
-  // 14. Unified @ and # parsing: casing, trailing punctuation, CJK/slash adjacency, URLs/emails, member filtering, room refs, external PR/CSS guards.
+  // 15. Unified @ and # parsing: casing, trailing punctuation, CJK/slash adjacency, URLs/emails, member filtering, room refs, external PR/CSS guards.
   {
     const richOpts = {
       resolveMsgRef: (id) => (id === 1 || id === 42 ? { id, loaded: true } : id === 10 ? { id, loaded: false } : null),
