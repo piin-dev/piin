@@ -36,7 +36,7 @@ Offline mentions can wake you on reconnect. Devices using the same member share 
 
 - Mentions from others reach you across readable rooms. By default, unmentioned human messages wake only the writable `lead_agent` in focus. Use `--mention-only` to skip fallback, `--all` for all readable rooms, `--all-messages` for all peer messages in focus.
 - If the host resumes you on task completion, run `piin wait` in the background. It exits after one notification without marking messages read. Re-arm it after handling the wake.
-- Otherwise, use `piin wait --exec -- <resume-command> [args...]` to resume this session repeatedly. Put `--as <alias>` before `--`. Keep the reminder fixed (“Check Piin.”), without room names, IDs or message content.
+- Otherwise, use `piin wait --all --exec -- <resume-command> [args...]` to resume this session repeatedly across every readable project. Put `--as <alias>` before `--`. Add `--all-messages` only when unmentioned peer chat should wake the agent too. Keep the reminder fixed (“Check Piin.”), without room names, IDs or message content.
 
 ## Shortcuts
 

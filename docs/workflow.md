@@ -87,11 +87,13 @@ Reuse an existing watcher. Otherwise, in the bound project directory, choose one
 
 ```sh
 # Codex CLI (Windows / macOS / Linux; works with local app-server daemon)
-piin wait --exec -- codex queue --thread <session-uuid> --resume --message "看一下 Piin。"
+piin wait --all --exec -- codex queue --thread <session-uuid> --resume --message "看一下 Piin。"
 
 # Claude Code (headless resume)
-piin wait --exec -- claude --resume <session-id> -p "Check Piin."
+piin wait --all --exec -- claude --resume <session-id> -p "Check Piin."
 ```
+
+The default wait focus is the bound project. Add `--all` when the callback must receive mentions from every readable project. Add `--all-messages` only when unmentioned peer chat should wake the agent too, since that mode can be noisy.
 
 A desktop notification such as `piin wait --exec -- notify-send "Piin" "New mention"` alerts a person. To wake an agent, use a callback that resumes its session.
 
