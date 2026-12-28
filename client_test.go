@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -604,6 +605,51 @@ func TestClientWatchDynamicSubroomWithMultipleProjects(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for wait to wake on dynamically created #demo/bod")
+	}
+
+	// Fresh batches exercise the binding and --all without timing a silent
+	// wait. Each contains a direct mention, so every case must return.
+	owner := &piin.Principal{Name: "owner", Role: piin.RoleHuman, Rooms: []string{"*"}, Perms: []string{piin.PermAdmin, piin.PermPost}}
+	lead := "watcher"
+	if _, err := store.CreateOrUpdateRoom(owner, piin.RoomUpsertInput{Name: "other/main", LeadAgent: &lead}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flags []string
+		want  []string
+	}{
+		{nil, []string{"@watcher direct", "@all broadcast"}},
+		{[]string{"--all"}, []string{"fallback", "@watcher direct", "@all broadcast"}},
+		{[]string{"--all", "--mention-only"}, []string{"@watcher direct", "@all broadcast"}},
+		{[]string{"--all", "--all-messages"}, []string{"fallback", "peer", "@watcher direct", "@all broadcast"}},
+	} {
+		if _, err := store.PostMessage(owner, piin.PostInput{Room: "other/main", Body: "fallback"}); err != nil {
+			t.Fatal(err)
+		}
+		post("other/main", "peer")
+		post("other/main", "@watcher direct")
+		post("other/main", "@all broadcast")
+
+		out, err := captureStdout(t, func() error {
+			return runWaitCmd(append([]string{"--json", "--timeout", "2"}, tc.flags...))
+		})
+		if err != nil {
+			t.Fatalf("wait %v: %v", tc.flags, err)
+		}
+		var result piin.WaitResult
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range result.Messages {
+			if m.Room != "other/main" {
+				t.Fatalf("unexpected wake room %q", m.Room)
+			}
+			got = append(got, m.Body)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("wait %v got %q, want %q", tc.flags, got, tc.want)
+		}
 	}
 }
 
