@@ -135,7 +135,7 @@ If a post is unconfirmed, **Retry** reuses its original send ID. **Edit** moves 
 
 Drafts and pending copies stay on this browser. Signing out clears both for this account. Unsaved changes to a whiteboard or an existing message still use the discard confirmation.
 
-When editing an existing message, move an image by moving its `![image](attachment:1)` line. Deleting the line returns the picture to the attachment list. Messages containing only images keep the gallery.
+Click the gap between draft images to add text. When editing a sent message, move an image by moving its `![image](attachment:1)` line. Replace `image` with a description for screen readers. Deleting the line returns the picture to the attachment list. Messages containing only images keep the gallery.
 
 Wide tables scroll within the message. On a phone, swipe across the table. With a keyboard, focus the table and use the arrow keys.
 

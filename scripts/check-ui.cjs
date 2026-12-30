@@ -412,18 +412,38 @@ async function interactions(browser, origin, fixture) {
     { name: 'sample'.repeat(30) + '.txt', mimeType: 'text/plain', buffer: Buffer.from('test') },
   ]);
   await page.waitForFunction(() => !document.getElementById('sendBtn').disabled);
+  const draftFields = page.locator('#draftBody textarea');
+  const gap = draftFields.nth(1);
+  const last = draftFields.last();
+  assert.equal(await draftFields.count(), 3);
+  assert.ok(await gap.evaluate(el => el.clientHeight > 0 && el.clientHeight < parseFloat(getComputedStyle(el).lineHeight)));
+  await gap.click();
+  assert.ok(await gap.evaluate(el => el === document.activeElement));
+  await gap.fill('Between the images');
+  await last.fill('One\nTwo\nThree\nFour');
+  await last.blur();
+  assert.equal(await gap.inputValue(), 'Between the images');
+  assert.ok(await last.evaluate(el => el.clientHeight >= el.scrollHeight - 1), 'Trailing lines stay visible after blur');
+  await gap.fill('');
+  await last.fill('');
   const uploaded = page.waitForResponse((res) => res.url().endsWith('/messages') && res.request().method() === 'POST');
   await click('#sendBtn');
   const filesMessage = await (await uploaded).json();
   // An upload without body text keeps both images with the ordinary file.
   const message = page.locator(`[data-msg-id="${filesMessage.id}"]`);
   await message.locator('.att-list [data-img-state="loaded"]').nth(1).waitFor();
-  await resize(320, 640);
-  await noOverflow('#timeline,.att-grid,.att-toolbar,.att-chip,.att-chip-size,.att-detail');
   const downloads = message.locator('[data-action="download-file"]');
-  const edges = await downloads.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().right));
-  assert.equal(edges.length, 3);
-  assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, 'Mixed attachment downloads must align');
+  for (const width of [320, 600, 390, 844, 320]) {
+    await resize(width, 640);
+    await noOverflow('#timeline,.att-grid,.att-toolbar,.att-chip,.att-chip-size,.att-detail');
+    const edges = await message.locator('.att-list').evaluate(list => {
+      const css = getComputedStyle(list);
+      const right = list.getBoundingClientRect().right - parseFloat(css.paddingRight) - parseFloat(css.borderRightWidth);
+      return [right, ...Array.from(list.querySelectorAll('.pick-files,.att-download'), b => b.getBoundingClientRect().right)];
+    });
+    assert.equal(edges.length, 5);
+    assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `Attachment edges at ${width}px: ${edges}`);
+  }
   const download = page.waitForEvent('download');
   await downloads.first().click();
   assert.equal((await download).suggestedFilename(), 'image1.png');
@@ -498,9 +518,7 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('console', (m) => {
-    if (m.type() === 'error' && !(browser.browserType().name() === 'webkit' && m.text().startsWith('Refused to connect to blob:'))) {
-      errors.push(m.text().slice(0, 100));
-    }
+    if (m.type() === 'error') errors.push(m.text().slice(0, 200));
   });
   page.on('pageerror', (e) => errors.push(e.message));
   const click = (sel) => page.locator(sel).click();
@@ -615,7 +633,7 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   await click('[data-retry-upload]');
   await page.waitForSelector('.draft-image[data-status="ready"]');
   await page.evaluate(() => document.activeElement?.blur());
-  assert.ok(await page.locator('#draftBody textarea[data-after-image]').last().evaluate((el) => el.getBoundingClientRect().height > 0),
+  assert.ok(await editor.last().evaluate((el) => el.getBoundingClientRect().height > 0),
     'The final image text field stays usable after upload retry');
   await editor.nth(1).fill('第二张保留表格，图片之间留文字。');
   const paste = await editor.nth(1).evaluate((ta, b64) => {
@@ -713,11 +731,26 @@ async function checkConversation(browser, origin, { owner, agent, room, original
   });
   assert.equal(customRes.status, 201);
   const custom = await customRes.json();
-  await page.reload();
   const customRow = page.locator(row(custom.id));
-  await customRow.waitFor();
-  await customRow.locator('[data-img-state="loaded"]').last().waitFor();
-  assert.deepEqual(await customRow.locator('img[data-auth-img]').evaluateAll((els) => els.map((e) => e.alt)), ['桌面截图', '手机截图']);
+  // Check the live event before navigating away. Reloading during decode can
+  // interrupt WebKit's pending blob loads and hide a broken live render.
+  const checkInlineImages = async () => {
+    await customRow.locator('.md [data-img-state="loaded"]').nth(1).waitFor();
+    assert.deepEqual(await customRow.locator('img[data-auth-img]').evaluateAll(els => els.map(e => e.alt)), ['桌面截图', '手机截图']);
+    assert.doesNotMatch(await customRow.innerText(), /attachment:/);
+  };
+  await checkInlineImages();
+  await page.reload();
+  await checkInlineImages();
+  const galleryRes = await fetch(origin + '/api/rooms/' + room + '/messages', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + agent, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_ids: msg.attachments.map(file => file.id) }),
+  });
+  assert.equal(galleryRes.status, 201);
+  const gallery = page.locator(row((await galleryRes.json()).id) + ' .att-gallery');
+  await gallery.locator('[data-img-state="loaded"]').nth(1).waitFor();
+  assert.deepEqual(await gallery.locator('img').evaluateAll(els => els.map(e => e.alt)), ['example.png', 'second.png']);
   const question = await post('Close this question?', 'ask_human');
   // Explicit UTC timestamps (prose or isolated single backticks, matching @ and #) keep stored text verbatim while showing local time on demand.
   const utcMsg = await post(

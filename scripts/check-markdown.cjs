@@ -150,6 +150,11 @@ async function main() {
   {
     const html = renderMarkdown('说明\n![桌面端截图](attachment:1)\n结尾', opts);
     assert.equal(html, '<p>说明</p><button class="att-img-btn" data-alt="桌面端截图">IMG0</button><p>结尾</p>');
+    assert.equal(stripMd('说明\n![桌面端截图](attachment:1)\n结尾'), '说明 [图片] 结尾');
+    for (const literal of ['正文 ![图](attachment:1)', '![图](attachment:0)', '![开头\n中间说明\n![图](attachment:1)']) {
+      assert.ok(stripMd(literal).includes(literal.split('\n')[0]));
+    }
+    assert.equal(stripMd('`![图](attachment:1)`'), '![图](attachment:1)');
   }
 
   // 13. XSS & control-character placeholder spoofing neutralization.
@@ -264,7 +269,7 @@ async function main() {
     assert.ok(dotHtml.includes('<span class="mention">@all.</span> and <span class="mention">@all.</span>.. and <span class="mention">@codex</span>.'));
   }
 
-  // 15. A UTC preview annotates explicit instants in prose or isolated single backticks (parity with @ and #), keeping the original text.
+  // 16. A UTC preview annotates explicit instants in prose or isolated single backticks (parity with @ and #), keeping the original text.
   {
     const stamp = '2028-02-29T23:58:30.123Z';
     const labels = md => [...renderMarkdown(md, opts).matchAll(/<time class="md-utc" datetime="([^"]+)" tabindex="0">([^<]+)<\/time>/g)]
@@ -282,7 +287,7 @@ async function main() {
     ]) assert.deepEqual(labels(sample), [], sample);
   }
 
-  console.log('ALL MARKDOWN PARSER TESTS PASSED (15 suites)');
+  console.log('ALL MARKDOWN PARSER TESTS PASSED (16 suites)');
 }
 
 main().catch((err) => {

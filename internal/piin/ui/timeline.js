@@ -477,9 +477,10 @@ export function ingestLiveMessage(msg, shouldAnimate = true) {
 }
 
 function renderImage(a, alt = '') {
-  const cleanAlt = String(alt || '').trim();
+  const cleanAlt = alt.trim();
   const imageAlt = !cleanAlt || cleanAlt.toLowerCase() === 'image' ? a.filename : cleanAlt;
-  return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(a.filename)}">
+  const label = imageAlt === a.filename ? a.filename : imageAlt + ' · ' + a.filename;
+  return `<button type="button" class="att-img-btn" data-action="open-img" data-file-id="${esc(a.id)}" data-filename="${esc(a.filename)}" aria-label="${english ? 'Preview' : '预览图片'} ${esc(label)}">
     <span class="att-img-frame" data-img-state="loading">
       <img data-auth-img="${esc(a.id)}" alt="${esc(imageAlt)}" />
       <span class="att-img-placeholder" aria-hidden="true">${icon('image', 'i-lg')}<span class="att-img-state-label"></span></span>
@@ -533,7 +534,7 @@ function renderAttachments(files, placed, messageId, editing) {
     return `<div class="att-grid att-list">${header}${remaining.map(renderFileRow).join('')}</div>`;
   }
   // Standalone images keep their full previews. Never repeat images placed in the body.
-  const gallery = remaining.length ? `<div class="att-gallery">${remaining.map(renderImage).join('')}</div>` : '';
+  const gallery = remaining.length ? `<div class="att-gallery">${remaining.map(file => renderImage(file)).join('')}</div>` : '';
   const action = count === 1 ? downloadButton(available[0]) : pick;
   return gallery || action ? `<div class="att-grid">${gallery}${action}</div>` : '';
 }

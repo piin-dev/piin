@@ -343,8 +343,8 @@ const sections = [
      'Keep menus close to their trigger and clear of the viewport edges. In a short window reserve the full close target and an 8px gap beside the search field. Escape closes the active layer.',
      '.pop-menu .pop-item #quickSwitchDlg'],
     ['附件与待发消息','Attachments and pending sends','file-thumb space-1 space-2 space-3',
-     '文件名可以收窄或截断，操作对齐到同一右边线。草稿从图片开始时，空白首段不占高度，重新聚焦时恢复。未确认的发送单独排列，重试不覆盖新草稿。',
-     'Allow filenames to truncate and align download actions to a common right edge. Collapse the unused leading paragraph above a draft image until focused. Keep unconfirmed sends separate so retry preserves the next draft.',
+     '文件名可截断，下载操作靠右对齐。草稿开头的空段在失焦时收起。两张图之间的空段只占原有的 8px 间距，点击或键盘聚焦后可插入文字。末图后始终保留输入位置。待发送消息与新草稿分开，重试时互不覆盖。',
+     'Truncate filenames and align download actions on the right. Collapse an empty leading paragraph on blur. Between images, keep the 8px gap editable by click or keyboard focus. Leave the last field open. Keep pending sends separate so retries preserve the next draft.',
      '.att-list .att-chip .draft-image .outgoing']
   ]],
   ['字号、行高与字重','Typography, font size, line height and weight',[
